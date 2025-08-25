@@ -1,0 +1,54 @@
+# --- Python ---
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.sqlite3
+*.db
+
+# --- Environnements Virtuels ---
+venv/
+env/
+.venv/
+.env
+
+# --- Logs et fichiers temporaires ---
+logs/
+*.log
+debug.log
+nohup.out
+
+# --- Configurations locales ---
+*.ini
+*.cfg
+*.bak
+.DS_Store
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# --- Données sensibles ---
+.env
+secrets.json
+config.yaml
+instance/
+
+# --- Migrations SQLAlchemy ---
+migrations/
+alembic/
+
+# --- Machine Learning ---
+ml/model.pkl
+ml/__pycache__/
+ml/*.h5
+ml/*.onnx
+
+# --- Docker ---
+*.dockerfile
+docker-compose.override.yml
+
+# --- Node.js (si le frontend est dans le même repo) ---
+node_modules/
+dist/
+*.lock
