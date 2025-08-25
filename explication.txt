@@ -1,0 +1,34 @@
+1. Objectif du Projet
+Créer un moteur de scoring Instagram modulaire, robuste et scalable, spécialisé dans l’évaluation multi-dimensionnelle de profils dans un contexte religieux.
+
+2. Architecture
+Structure très détaillée : séparation claire des modules (profil, contenu, social, comportemental, composite, calibration, validation, optimisation, utils, API, scripts, configs, tests).
+Modularité : chaque score est développé dans son propre fichier, facilitant la maintenance et l’extension.
+Configuration centralisée : usage de fichiers YAML pour la gestion des paramètres, poids et seuils.
+
+3. Phases de Développement
+11 phases/semaine : chaque phase cible une catégorie ou une fonctionnalité précise (infrastructure, scores, calibration, optimisation, API).
+Livrables clairs : chaque tâche est associée à un fichier ou une fonctionnalité à livrer.
+
+4. Types de Scores
+Profil : influence, autorité, engagement, activité.
+Contenu : religieux, qualité, authenticité, sentiment.
+Social : réseau, centralité, communauté, portée.
+Comportemental : réceptivité, interaction, fidélité, croissance.
+Composite : pondérés, ensemble, adaptatifs.
+
+5. Fonctionnalités Avancées
+Calibration automatique (normalisation, scaling, validation croisée).
+Détection de dérive (concept drift, monitoring).
+Optimisation bayésienne des poids et seuils.
+API REST pour scoring temps réel et batch.
+Monitoring et visualisation des scores.
+
+6. Technologies
+Python (pandas, numpy, scikit-learn, transformers, torch, networkx, optuna, fastapi, celery, redis, etc.).
+Outils d’interprétabilité (SHAP, LIME).
+Monitoring (plotly, dash).
+
+7. KPIs
+Techniques : précision, stabilité, performance, scalabilité, calibration.
+Business : couverture, réactivité, actionabilité, interprétabilité, ROI.

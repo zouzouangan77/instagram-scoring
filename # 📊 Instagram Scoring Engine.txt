@@ -1,0 +1,136 @@
+# 📊 Instagram Scoring Engine
+
+Système modulaire et scalable pour le scoring multi-dimensionnel de profils Instagram, avec focus sur l’analyse religieuse, sociale, comportementale et de contenu.
+
+---
+
+## 🚀 Fonctionnalités principales
+
+- **Scores de Profil** : Influence, autorité, engagement, activité
+- **Scores de Contenu** : Religieux, qualité, authenticité, sentiment
+- **Scores Sociaux** : Réseau, centralité, communauté, portée
+- **Scores Comportementaux** : Réceptivité, interaction, fidélité, croissance
+- **Scores Composites** : Pondération, ensemble, adaptatif
+- **Calibration & Validation** : Normalisation, détection de dérive, robustesse
+- **Optimisation** : Poids, seuils, performance
+- **API REST** : Scoring temps réel et batch
+- **Monitoring** : Dashboard, alertes, métriques
+
+---
+
+## 🏗️ Structure du projet
+
+```
+instagram-scoring-engine/
+├── data/
+├── src/
+│   ├── scoring/
+│   ├── classification/
+│   ├── features/
+│   ├── calibration/
+│   ├── validation/
+│   ├── optimization/
+│   └── utils/
+├── api/
+├── notebooks/
+├── scripts/
+├── configs/
+├── tests/
+├── requirements.txt
+├── setup.py
+├── README.md
+└── .env
+```
+
+---
+
+## ⚡ Installation
+
+1. **Cloner le dépôt**
+   ```
+   git clone https://github.com/ton-organisation/instagram-scoring-engine.git
+   cd instagram-scoring-engine
+   ```
+
+2. **Installer les dépendances**
+   ```
+   pip install -r requirements.txt
+   ```
+
+3. **Configurer les fichiers YAML**
+   - Modifier les fichiers dans `configs/` selon vos besoins.
+
+4. **Lancer l’API**
+   ```
+   uvicorn api.scoring_api:app --reload
+   ```
+
+---
+
+## 🛠️ Utilisation
+
+- **Calculer les scores pour un utilisateur**
+  ```python
+  from src.scoring.core.score_pipeline import ScorePipeline
+  pipeline = ScorePipeline(config_path="configs/scoring_config.yaml")
+  scores = pipeline.calculate_all_scores(user_id="123456")
+  print(scores)
+  ```
+
+- **API REST**
+  - `GET /score/user/<user_id>` : Récupère les scores d’un utilisateur
+  - `POST /score/batch` : Scoring par lot
+
+---
+
+## 📚 Documentation
+
+- Voir les notebooks dans `notebooks/` pour des exemples d’utilisation et d’analyse.
+- Les scripts dans `scripts/` permettent le calcul, la calibration, la validation et le monitoring des scores.
+
+---
+
+## 🧪 Tests
+
+Lancer tous les tests unitaires :
+```
+pytest tests/
+```
+
+---
+
+## 🏆 KPIs & Métriques
+
+- Précision, stabilité, performance, calibration, couverture, actionabilité, interprétabilité.
+
+---
+
+## 📦 Déploiement Docker
+
+1. **Construire l’image**
+   ```
+   docker build -t instagram-scoring-engine .
+   ```
+2. **Lancer le conteneur**
+   ```
+   docker run -p 8000:8000 instagram-scoring-engine
+   ```
+
+---
+
+## 👥 Contribuer
+
+- Fork, pull request, issues bienvenus !
+- Voir le guide de contribution dans `CONTRIBUTING.md`.
+
+---
+
+## 📄 Licence
+
+MIT ou autre selon ton choix.
+
+---
+
+## ✉️ Contact
+
+Pour toute question :

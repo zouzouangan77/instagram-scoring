@@ -1,0 +1,16 @@
+composite_scores:
+  gospel_receptivity:
+    religious_score: 0.35
+    network_score: 0.25
+    behavioral_score: 0.25
+    content_score: 0.15
+  evangelization_potential:
+    receptivity_score: 0.4
+    influence_score: 0.3
+    network_reach: 0.2
+    authenticity_score: 0.1
+  global_score:
+    profile: 0.25
+    content: 0.25
+    social: 0.25
+    behavioral: 0.25
