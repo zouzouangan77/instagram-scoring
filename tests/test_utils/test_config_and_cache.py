@@ -1,7 +1,4 @@
-import sys
 import os
-sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '../../src')))
-
 from src.utils.config_manager import ConfigManager
 from src.utils.cache_manager import SimpleCache
 
@@ -18,3 +15,18 @@ def test_simple_cache():
     assert cache.get("x") == 42
     cache.clear()
     assert cache.get("x") is None
+
+def test_project_structure():
+    expected_paths = [
+        "src/scoring/core/base_scorer.py",
+        "src/scoring/core/score_registry.py",
+        "src/scoring/core/score_pipeline.py",
+        "src/utils/config_manager.py",
+        "src/utils/cache_manager.py",
+        "src/utils/monitoring.py",
+        "configs/scoring_config.yaml",
+
+        
+    ]
+    for path in expected_paths:
+        assert os.path.exists(path), f"Missing: {path}"
