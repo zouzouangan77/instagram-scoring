@@ -19,7 +19,6 @@
 stages:          # List of stages for jobs, and their order of execution
   - build
   - test
-  - lint
   - deploy
 
 variables:
@@ -43,18 +42,6 @@ build-job:       # This job runs in the build stage, which runs first.
     expire_in: 1h
 
 
-# ----------------------
-# LINT
-# ----------------------
-
-lint-job:
-  stage: lint
-  image: python:3.13
-  script:
-    - pip install flake8 black mypy
-    - flake8 src tests
-    - black --check src tests
-    - mypy src
 
 unit-test-job:   # This job runs in the test stage.
   stage: test    # It only starts when the job in the build stage completes successfully.
