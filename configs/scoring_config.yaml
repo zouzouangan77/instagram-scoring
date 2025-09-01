@@ -1,92 +1,210 @@
+# Configuration principale pour tous les scorers du système
+# Version: 1.0
+# Environnement: Development
+
+# Configuration globale
+global:
+  version: "1.0"
+  environment: "${ENVIRONMENT:development}"
+  logging_level: "${LOG_LEVEL:INFO}"
+  
+# Configuration des scorers individuels
 scores:
+  # === SCORERS DE PROFIL ===
   influence:
     enabled: true
     version: "1.0"
-    weights:
-      followers: 0.4
-      ratio: 0.3
-      activity: 0.3
+    description: "Score d'influence basé sur followers, ratio et activité"
     normalization: "minmax"
+    min_score: 0.0
+    max_score: 1.0
+    weights:
+      followers: 0.4        # Impact du nombre de followers
+      ratio: 0.3           # Impact du ratio followers/following
+      activity: 0.3        # Impact de l'activité (posts)
+    parameters:
+      max_followers_log: 6.0     # log10(1M followers) = score max
+      max_ratio: 10.0            # ratio max considéré
+      max_posts: 1000            # nombre posts pour score max
+    required_fields:
+      - "followers_count"
+      - "following_count" 
+      - "posts_count"
   authority:
     enabled: true
     version: "1.0"
-    weights:
-      verification: 0.4
-      business: 0.2
-      url: 0.2
-      seniority: 0.1
-      consistency: 0.1
+    description: "Score d'autorité basé sur vérification et professionnalisme"
     normalization: "minmax"
+    weights:
+      verified: 0.4           # Compte vérifié
+      business: 0.3           # Compte business
+      external_url: 0.2       # URL externe professionnelle
+      profile_completeness: 0.1  # Complétude du profil
+    parameters:
+      verified_bonus: 0.8     # Bonus si compte vérifié
+      business_bonus: 0.6     # Bonus si compte business
+    required_fields:
+      - "is_verified"
+      - "is_business"
+      - "external_url"
+      - "bio"
   engagement:
     enabled: true
     version: "1.0"
+    description: "Score d'engagement basé sur interactions moyennes"
+    normalization: "sigmoid"   # Sigmoid pour gérer les outliers
     weights:
-      likes: 0.4
-      comments: 0.3
-      regularity: 0.2
-      quality: 0.1
-    normalization: "minmax"
+      likes_ratio: 0.4        # Ratio likes/followers
+      comments_ratio: 0.4     # Ratio commentaires/followers
+      consistency: 0.2        # Régularité de l'engagement
+    parameters:
+      min_posts_for_analysis: 5    # Minimum de posts pour calculer
+      engagement_window_days: 30   # Fenêtre d'analyse en jours
+      outlier_threshold: 3.0       # Seuil de détection outliers (écarts-types)
+    required_fields:
+      - "recent_posts"
+      - "followers_count"
   activity:
     enabled: true
     version: "1.0"
-    weights:
-      frequency: 0.4
-      regularity: 0.3
-      diversity: 0.2
-      features: 0.1
+    description: "Score d'activité basé sur fréquence et régularité des posts"
     normalization: "minmax"
+    weights:
+      posting_frequency: 0.4   # Fréquence de publication
+      regularity: 0.3         # Régularité temporelle
+      content_diversity: 0.3   # Diversité des types de contenu
+    parameters:
+      optimal_posts_per_week: 5    # Fréquence optimale
+      regularity_window_days: 90   # Fenêtre pour analyser régularité
+    required_fields:
+      - "recent_posts"
+  # === SCORERS DE CONTENU ===
   religious:
     enabled: true
-    version: "1.2"
-    keywords_weight: 0.3
-    content_weight: 0.4
-    hashtags_weight: 0.3
-    bert_model: "distilbert-multilingual-cased"
+    version: "1.0"
+    description: "Score de contenu religieux basé sur NLP"
+    normalization: "sigmoid"
+    weights:
+      bio_keywords: 0.3       # Mots-clés religieux dans bio
+      content_analysis: 0.4   # Analyse NLP du contenu
+      hashtags: 0.2          # Hashtags religieux
+      semantic_similarity: 0.1  # Similarité sémantique BERT
+    parameters:
+      bert_model: "distilbert-multilingual-cased"
+      confidence_threshold: 0.7
+      max_posts_analyze: 20
+    keywords:
+      french:
+        - "dieu"
+        - "jésus"
+        - "christ"
+        - "évangile"
+        - "foi"
+        - "prière"
+        - "église"
+        - "bible"
+        - "spirituel"
+        - "chrétien"
+        - "bénédiction"
+        - "salvation"
+      english:
+        - "god"
+        - "jesus"
+        - "christ"
+        - "gospel"
+        - "faith"
+        - "prayer"
+        - "church"
+        - "bible"
+        - "spiritual"
+        - "christian"
+        - "blessing"
+        - "salvation"
+    hashtags:
+      - "#foi"
+      - "#jesus"
+      - "#dieu"
+      - "#évangile"
+      - "#prière"
+      - "#bible"
+      - "#chrétien"
+      - "#faith"
+      - "#god"
+      - "#gospel"
+      - "#christian"
+      - "#blessed"
+    required_fields:
+      - "bio"
+      - "recent_posts"
   quality:
     enabled: true
     version: "1.0"
-    weights:
-      length: 0.3
-      language: 0.3
-      originality: 0.2
-      thematic: 0.2
+    description: "Score de qualité du contenu"
     normalization: "minmax"
+    weights:
+      text_quality: 0.3       # Qualité linguistique
+      content_length: 0.2     # Longueur appropriée
+      originality: 0.3        # Originalité (non duplicate)
+      coherence: 0.2          # Cohérence thématique
+    parameters:
+      min_caption_length: 10
+      max_caption_length: 2000
+      duplicate_threshold: 0.8  # Seuil similarité pour duplicata
+    required_fields:
+      - "recent_posts"
   authenticity:
     enabled: true
-    version: "1.0"
-    weights:
-      sponsored: 0.3
-      personality: 0.3
-      consistency: 0.2
-      natural: 0.2
+    version: "1.0" 
+    description: "Score d'authenticité du contenu"
     normalization: "minmax"
+    weights:
+      organic_vs_sponsored: 0.4  # Contenu organique vs sponsorisé
+      personality_consistency: 0.3  # Cohérence personnalité
+      natural_patterns: 0.3     # Patterns de comportement naturel
+    parameters:
+      sponsored_keywords: ["#ad", "#sponsored", "#partenaire", "#partnership"]
+    required_fields:
+      - "recent_posts"
+      - "bio"
   sentiment:
     enabled: true
     version: "1.0"
+    description: "Score de sentiment et tonalité spirituelle"
+    normalization: "sigmoid"
     weights:
-      global: 0.4
-      emotions: 0.3
-      spirituality: 0.2
-      evolution: 0.1
-    normalization: "minmax"
+      positive_sentiment: 0.4    # Sentiment positif général
+      spiritual_emotions: 0.4    # Émotions spirituelles (joie, espoir, gratitude)
+      spiritual_vs_material: 0.2 # Tonalité spirituelle vs matérielle
+    parameters:
+      sentiment_model: "cardiffnlp/twitter-roberta-base-sentiment"
+      emotion_model: "j-hartmann/emotion-english-distilroberta-base"
+    required_fields:
+      - "recent_posts"
+      - "bio"
+  # === SCORERS DE RÉSEAU SOCIAL ===
   network:
-    enabled: true
+    enabled: false  # Nécessite données de réseau complet
     version: "1.0"
-    weights:
-      religious_connections: 0.4
-      diversity: 0.3
-      quality: 0.2
-      reciprocity: 0.1
+    description: "Score de réseau social basé sur connexions religieuses"
     normalization: "minmax"
+    weights:
+      religious_connections_ratio: 0.4  # % connexions religieuses
+      network_diversity: 0.3           # Diversité du réseau
+      connection_quality: 0.3          # Qualité des connexions
+    required_fields:
+      - "following_list"
+      - "followers_list"
   centrality:
-    enabled: true
+    enabled: false  # Nécessite graphe social complet
     version: "1.0"
-    weights:
-      pagerank: 0.3
-      betweenness: 0.3
-      eigenvector: 0.2
-      clustering: 0.2
+    description: "Score de centralité dans le réseau"
     normalization: "minmax"
+    weights:
+      pagerank: 0.4
+      betweenness: 0.3
+      eigenvector: 0.3
+    required_fields:
+      - "social_graph"
   community:
     enabled: true
     version: "1.0"
@@ -103,37 +221,107 @@ scores:
       propagation: 0.3
       influence: 0.2
     normalization: "minmax"
+  # === SCORERS SPIRITUELS ET COMPORTEMENTAUX ===
   receptivity:
     enabled: true
-    version: "2.0"
-    components:
-      content_openness: 0.25
-      social_context: 0.30
-      behavioral_patterns: 0.25
-      demographic_factors: 0.20
+    version: "1.0"
+    description: "Score de réceptivité à l'évangile - SCORE PRINCIPAL"
+    normalization: "sigmoid"
+    weights:
+      content_openness: 0.25     # Ouverture spirituelle dans contenu
+      social_context: 0.30       # Contexte social religieux
+      behavioral_patterns: 0.25  # Patterns comportementaux
+      demographic_factors: 0.20  # Facteurs démographiques
+    parameters:
+      openness_indicators:
+        - "questions spirituelles"
+        - "recherche de sens"
+        - "curiosité religieuse"
+        - "vulnérabilité émotionnelle"
+      social_indicators:
+        - "amis chrétiens"
+        - "intérêt contenu religieux"
+        - "participation discussions spirituelles"
+      behavioral_indicators:
+        - "régularité interactions positives"
+        - "temps passé sur contenu spirituel"
+        - "partage contenu inspirant"
+    required_fields:
+      - "recent_posts"
+      - "bio" 
+      - "interactions_history"
   interaction:
     enabled: true
     version: "1.0"
+    description: "Score de propension à l'interaction avec contenu religieux"
+    normalization: "sigmoid"
     weights:
-      engagement_prob: 0.4
-      patterns: 0.3
-      reactivity: 0.2
-      response_time: 0.1
-    normalization: "minmax"
+      religious_engagement: 0.5   # Engagement avec contenu religieux
+      interaction_quality: 0.3    # Qualité des interactions
+      response_time: 0.2          # Réactivité
+    required_fields:
+      - "interactions_history"
   loyalty:
     enabled: true
     version: "1.0"
-    weights:
-      stability: 0.4
-      consistency: 0.3
-      evolution: 0.2
-      resistance: 0.1
+    description: "Score de fidélité et stabilité spirituelle"
     normalization: "minmax"
+    weights:
+      connection_stability: 0.4   # Stabilité des connexions religieuses
+      content_consistency: 0.4    # Constance dans contenu spirituel
+      growth_trajectory: 0.2      # Trajectoire de croissance spirituelle
+    parameters:
+      analysis_period_months: 6
+    required_fields:
+      - "historical_data"
   growth:
     enabled: true
-    version: "1.0"
+    version: "1.0" 
+    description: "Score de potentiel de croissance spirituelle"
+    normalization: "sigmoid"
     weights:
-      potential: 0.4
-      trajectory: 0.3
-      receptivity_new: 0.3
-    normalization: "minmax"
+      openness_to_change: 0.4     # Ouverture au changement
+      learning_indicators: 0.3    # Indicateurs d'apprentissage
+      spiritual_curiosity: 0.3    # Curiosité spirituelle
+    required_fields:
+      - "recent_posts"
+      - "bio"
+      - "behavioral_changes"
+
+
+# Configuration des scores composites (définis dans weights_config.yaml)
+composite_scores:
+  enabled: true
+  gospel_receptivity_composite:
+    description: "Score composite principal pour réceptivité évangile"
+    components:
+      - "religious"
+      - "receptivity" 
+      - "sentiment"
+      - "authenticity"
+  
+  evangelization_potential:
+    description: "Potentiel d'évangélisation (réceptivité + influence)"
+    components:
+      - "gospel_receptivity_composite"
+      - "influence"
+      - "network"
+      - "engagement"
+
+# Configuration de performance
+performance:
+  cache_enabled: true
+  cache_ttl_seconds: 3600        # 1 heure
+  parallel_processing: true
+  max_workers: 4
+  batch_size: 100
+  timeout_seconds: 30
+
+# Configuration de monitoring
+monitoring:
+  enabled: true
+  metrics_retention_days: 30
+  alert_thresholds:
+    error_rate: 0.05             # 5% d'erreurs max
+    calculation_time_p95: 2.0    # 2 secondes max pour 95% des calculs
+    score_drift_threshold: 0.1   # Alerte si dérive > 10%
