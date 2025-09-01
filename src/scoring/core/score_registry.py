@@ -1,20 +1,371 @@
-class ScoreRegistry:
+"""
+Registre centralisé pour tous les scorers du système de scoring Instagram.
+
+Ce module gère l'enregistrement, la découverte et l'instantiation
+des scorers disponibles dans le système.
+"""
+
+from typing import Dict, Any, Optional, List, Type, Set
+from collections import defaultdict, OrderedDict
+import logging
+import importlib
+import inspect
+from pathlib import Path
+
+from .base_scorer import BaseScorer
+from ...utils.config_manager import config_manager
+
+logger = logging.getLogger(__name__)
+
+
+class ScorerRegistry:
+    """
+    Registre centralisé des scorers disponibles.
+    
+    Fonctionnalités:
+    - Enregistrement automatique des scorers
+    - Gestion des dépendances entre scores
+    - Instantiation configurée des scorers
+    - Validation de cohérence
+    - Métadonnées des scores
+    """
+    
     def __init__(self):
-        self._scorers = {}
-        self._metadata = {}
-
-    def register(self, name, scorer_cls, metadata=None, dependencies=None):
-        self._scorers[name] = {
-            'class': scorer_cls,
-            'dependencies': dependencies or [],
+        """Initialise le registre des scorers."""
+        self._scorers: Dict[str, Type[BaseScorer]] = {}
+        self._instances: Dict[str, BaseScorer] = {}
+        self._dependencies: Dict[str, Set[str]] = defaultdict(set)
+        self._metadata: Dict[str, Dict[str, Any]] = {}
+        self._categories: Dict[str, Set[str]] = {
+            'profile': set(),
+            'content': set(), 
+            'social': set(),
+            'behavioral': set(),
+            'composite': set()
         }
-        self._metadata[name] = metadata or {}
+        
+        logger.info("ScorerRegistry initialisé")
+    
+    def register_scorer(self, scorer_class: Type[BaseScorer], 
+                       category: str = 'profile',
+                       dependencies: Optional[List[str]] = None) -> str:
+        """
+        Enregistre un scorer dans le registre.
+        
+        Args:
+            scorer_class: Classe du scorer à enregistrer
+            category: Catégorie du scorer
+            dependencies: Liste des scores requis pour ce scorer
+            
+        Returns:
+            Nom du scorer enregistré
+            
+        Raises:
+            ValueError: Si le scorer est invalide ou déjà enregistré
+        """
+        if not issubclass(scorer_class, BaseScorer):
+            raise ValueError(f"{scorer_class.__name__} doit hériter de BaseScorer")
+        
+        scorer_name = self._get_scorer_name(scorer_class)
+        
+        if scorer_name in self._scorers:
+            logger.warning(f"Scorer {scorer_name} déjà enregistré, remplacement")
+        
+        # Enregistrement
+        self._scorers[scorer_name] = scorer_class
+        self._categories[category].add(scorer_name)
+        
+        # Gestion des dépendances
+        if dependencies:
+            self._dependencies[scorer_name] = set(dependencies)
+        
+        # Métadonnées
+        self._metadata[scorer_name] = self._extract_metadata(scorer_class, category)
+        
+        logger.info(f"Scorer enregistré: {scorer_name} (catégorie: {category})")
+        return scorer_name
+    
+    def get_scorer(self, scorer_name: str, force_new: bool = False) -> Optional[BaseScorer]:
+        """
+        Récupère une instance de scorer configurée.
+        
+        Args:
+            scorer_name: Nom du scorer
+            force_new: Force la création d'une nouvelle instance
+            
+        Returns:
+            Instance du scorer ou None si non trouvé
+        """
+        if scorer_name not in self._scorers:
+            logger.error(f"Scorer non enregistré: {scorer_name}")
+            return None
+        
+        # Réutilisation d'instance existante
+        if not force_new and scorer_name in self._instances:
+            return self._instances[scorer_name]
+        
+        try:
+            # Chargement de la configuration
+            config = config_manager.get_scorer_config(scorer_name)
+            
+            # Vérification que le scorer est activé
+            if not config.get('enabled', True):
+                logger.info(f"Scorer désactivé: {scorer_name}")
+                return None
+            
+            # Instantiation
+            scorer_class = self._scorers[scorer_name]
+            instance = scorer_class(config)
+            
+            # Mise en cache
+            self._instances[scorer_name] = instance
+            
+            logger.debug(f"Instance créée pour {scorer_name}")
+            return instance
+            
+        except Exception as e:
+            logger.error(f"Erreur création instance {scorer_name}: {str(e)}")
+            return None
+    
+    def get_available_scorers(self, category: Optional[str] = None,
+                            enabled_only: bool = True) -> List[str]:
+        """
+        Retourne la liste des scorers disponibles.
+        
+        Args:
+            category: Filtrer par catégorie
+            enabled_only: Inclure seulement les scorers activés
+            
+        Returns:
+            Liste des noms de scorers
+        """
+        if category:
+            scorers = list(self._categories.get(category, set()))
+        else:
+            scorers = list(self._scorers.keys())
+        
+        if enabled_only:
+            enabled_scorers = []
+            for scorer_name in scorers:
+                config = config_manager.get_scorer_config(scorer_name)
+                if config.get('enabled', True):
+                    enabled_scorers.append(scorer_name)
+            return enabled_scorers
+        
+        return scorers
+    
+    def get_execution_order(self, scorer_names: Optional[List[str]] = None) -> List[str]:
+        """
+        Détermine l'ordre d'exécution optimal des scorers selon leurs dépendances.
+        
+        Args:
+            scorer_names: Liste de scorers à ordonner (tous si None)
+            
+        Returns:
+            Liste ordonnée des noms de scorers
+            
+        Raises:
+            ValueError: Si dépendances circulaires détectées
+        """
+        if scorer_names is None:
+            scorer_names = self.get_available_scorers(enabled_only=True)
+        
+        # Tri topologique des dépendances
+        ordered = []
+        visited = set()
+        visiting = set()
+        
+        def visit(scorer_name: str):
+            if scorer_name in visiting:
+                raise ValueError(f"Dépendance circulaire détectée avec {scorer_name}")
+            
+            if scorer_name in visited:
+                return
+            
+            visiting.add(scorer_name)
+            
+            # Visiter les dépendances en premier
+            for dependency in self._dependencies.get(scorer_name, set()):
+                if dependency in scorer_names:  # Seulement si dans la liste demandée
+                    visit(dependency)
+            
+            visiting.remove(scorer_name)
+            visited.add(scorer_name)
+            ordered.append(scorer_name)
+        
+        for scorer_name in scorer_names:
+            visit(scorer_name)
+        
+        return ordered
+    
+    def validate_dependencies(self) -> Dict[str, List[str]]:
+        """
+        Valide que toutes les dépendances sont satisfaites.
+        
+        Returns:
+            Dictionnaire des erreurs par scorer
+        """
+        errors = {}
+        
+        for scorer_name, deps in self._dependencies.items():
+            scorer_errors = []
+            
+            for dependency in deps:
+                if dependency not in self._scorers:
+                    scorer_errors.append(f"Dépendance non enregistrée: {dependency}")
+                elif not config_manager.get_scorer_config(dependency).get('enabled', True):
+                    scorer_errors.append(f"Dépendance désactivée: {dependency}")
+            
+            if scorer_errors:
+                errors[scorer_name] = scorer_errors
+        
+        return errors
+    
+    def get_scorer_metadata(self, scorer_name: str) -> Optional[Dict[str, Any]]:
+        """
+        Récupère les métadonnées d'un scorer.
+        
+        Args:
+            scorer_name: Nom du scorer
+            
+        Returns:
+            Métadonnées ou None si scorer non trouvé
+        """
+        return self._metadata.get(scorer_name)
+    
+    def get_registry_summary(self) -> Dict[str, Any]:
+        """
+        Récupère un résumé de l'état du registre.
+        
+        Returns:
+            Dictionnaire avec les informations du registre
+        """
+        enabled_scorers = self.get_available_scorers(enabled_only=True)
+        dependency_errors = self.validate_dependencies()
+        
+        category_counts = {
+            cat: len([s for s in scorers if s in enabled_scorers])
+            for cat, scorers in self._categories.items()
+        }
+        
+        return {
+            'total_registered': len(self._scorers),
+            'total_enabled': len(enabled_scorers),
+            'categories': category_counts,
+            'has_dependency_errors': len(dependency_errors) > 0,
+            'dependency_errors': dependency_errors,
+            'instantiated_scorers': list(self._instances.keys())
+        }
+    
+    def auto_discover_scorers(self, base_path: Optional[str] = None):
+        """
+        Découverte automatique des scorers dans les modules.
+        
+        Args:
+            base_path: Chemin de base pour la recherche
+        """
+        if base_path is None:
+            base_path = Path(__file__).parent.parent / "scoring"
+        else:
+            base_path = Path(base_path)
+        
+        discovered_count = 0
+        
+        # Parcours des dossiers de catégories
+        for category_dir in base_path.iterdir():
+            if not category_dir.is_dir() or category_dir.name.startswith('_'):
+                continue
+                
+            category_name = category_dir.name
+            if category_name == 'core':
+                continue
+            
+            # Import des modules dans cette catégorie
+            for py_file in category_dir.glob("*.py"):
+                if py_file.name.startswith('_'):
+                    continue
+                
+                try:
+                    # Construction du nom de module
+                    module_path = f"src.scoring.{category_name}.{py_file.stem}"
+                    module = importlib.import_module(module_path)
+                    
+                    # Recherche des classes BaseScorer
+                    for name, obj in inspect.getmembers(module, inspect.isclass):
+                        if (issubclass(obj, BaseScorer) and 
+                            obj != BaseScorer and
+                            obj.__module__ == module.__name__):
+                            
+                            self.register_scorer(obj, category_name)
+                            discovered_count += 1
+                            
+                except Exception as e:
+                    logger.warning(f"Erreur import {py_file}: {str(e)}")
+        
+        logger.info(f"Découverte automatique: {discovered_count} scorers trouvés")
+    
+    def _get_scorer_name(self, scorer_class: Type[BaseScorer]) -> str:
+        """Extrait le nom du scorer depuis la classe."""
+        name = scorer_class.__name__
+        if name.endswith('Scorer'):
+            name = name[:-6]  # Enlève "Scorer"
+        return name.lower()
+    
+    def _extract_metadata(self, scorer_class: Type[BaseScorer], 
+                         category: str) -> Dict[str, Any]:
+        """Extrait les métadonnées d'une classe scorer."""
+        return {
+            'class_name': scorer_class.__name__,
+            'module': scorer_class.__module__,
+            'category': category,
+            'description': getattr(scorer_class, '__doc__', '').strip().split('\n')[0] if scorer_class.__doc__ else '',
+            'required_fields': getattr(scorer_class, 'REQUIRED_FIELDS', []),
+            'output_range': getattr(scorer_class, 'OUTPUT_RANGE', (0.0, 1.0)),
+            'dependencies': list(self._dependencies.get(self._get_scorer_name(scorer_class), set()))
+        }
+    
+    def clear_instances(self):
+        """Vide le cache des instances de scorers."""
+        self._instances.clear()
+        logger.info("Cache des instances vidé")
+    
+    def reload_scorer(self, scorer_name: str):
+        """
+        Recharge une instance de scorer avec une nouvelle configuration.
+        
+        Args:
+            scorer_name: Nom du scorer à recharger
+        """
+        if scorer_name in self._instances:
+            del self._instances[scorer_name]
+        
+        # Force le rechargement de la configuration
+        config_manager.load_config('scoring_config', reload=True)
+        
+        # Nouvelle instance
+        self.get_scorer(scorer_name, force_new=True)
+        logger.info(f"Scorer rechargé: {scorer_name}")
 
-    def get_scorer(self, name):
-        return self._scorers.get(name, {}).get('class')
 
-    def get_metadata(self, name):
-        return self._metadata.get(name, {})
+# Instance globale du registre
+scorer_registry = ScorerRegistry()
 
-    def get_dependencies(self, name):
-        return self._scorers.get(name, {}).get('dependencies', [])
+
+def register_scorer(category: str = 'profile', 
+                   dependencies: Optional[List[str]] = None):
+    """
+    Décorateur pour enregistrer automatiquement un scorer.
+    
+    Usage:
+        @register_scorer(category='profile', dependencies=['influence'])
+        class MyScorer(BaseScorer):
+            pass
+    
+    Args:
+        category: Catégorie du scorer
+        dependencies: Dépendances du scorer
+    """
+    def decorator(scorer_class: Type[BaseScorer]):
+        scorer_registry.register_scorer(scorer_class, category, dependencies)
+        return scorer_class
+    return decorator
