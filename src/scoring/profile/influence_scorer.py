@@ -78,22 +78,18 @@ class InfluenceScorer(BaseScorer):
             logger.debug("Utilisation des données JSON complètes")
         else:
             # Fallback sur les champs directs si JSON non disponible
-            followers = self._safe_get(user_data, 'nbFollowers', 0)
-            following = self._safe_get(user_data, 'nbFollowings', 0)
-            posts = self._safe_get(user_data, 'nbPublications', 0)
+            followers = self._safe_get(user_data, 'followers_count', 0)
+            following = self._safe_get(user_data, 'following_count', 0)
+            posts = self._safe_get(user_data, 'posts_count', 0)
             
             logger.debug("Utilisation des champs directs (JSON non disponible)")
         
-        # Extraction des métriques spécifiques Instagram
-        followers = self._safe_get(user_info, 'edge_followed_by', {}).get('count', 0)
-        following = self._safe_get(user_info, 'edge_follow', {}).get('count', 0)
-        posts = self._safe_get(user_info, 'edge_owner_to_timeline_media', {}).get('count', 0)
-        
+
         # Calcul des scores composants
         follower_score = self._calculate_follower_score(followers)
         ratio_score = self._calculate_ratio_score(followers, following)
         activity_score = self._calculate_activity_score(posts)
-        
+      
         # Score composite pondéré
         influence_score = (
             self.weight_followers * follower_score +
@@ -206,9 +202,9 @@ class InfluenceScorer(BaseScorer):
             logger.debug("Utilisation des données JSON complètes")
         else:
             # Fallback sur les champs directs si JSON non disponible
-            followers = self._safe_get(user_data, 'nbFollowers', 0)
-            following = self._safe_get(user_data, 'nbFollowings', 0)
-            posts = self._safe_get(user_data, 'nbPublications', 0)
+            followers = self._safe_get(user_data, 'followers_count', 0)
+            following = self._safe_get(user_data, 'following_count', 0)
+            posts = self._safe_get(user_data, 'posts_count', 0)
             
             logger.debug("Utilisation des champs directs (JSON non disponible)")
         
@@ -271,7 +267,7 @@ class InfluenceScorer(BaseScorer):
             logger.debug("Utilisation des données JSON complètes")
         else:
             # Fallback sur les champs directs si JSON non disponible
-            followers = self._safe_get(user_data, 'nbFollowers', 0)
+            followers = self._safe_get(user_data, 'followers_count', 0)
             
             logger.debug("Utilisation des champs directs (JSON non disponible)")
         
