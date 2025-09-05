@@ -33,7 +33,7 @@ class EngagementScorer(BaseScorer):
     Score final: combinaison pondérée avec normalisation sigmoid pour gérer les outliers
     """
     
-    REQUIRED_FIELDS = ['recent_posts', 'followers_count']
+    #REQUIRED_FIELDS = ['recent_posts', 'followers_count']
     OUTPUT_RANGE = (0.0, 1.0)
     
     def __init__(self, config: Dict[str, Any]):
@@ -80,7 +80,17 @@ class EngagementScorer(BaseScorer):
         """
         # Extraction des données
         recent_posts = self._safe_get(user_data, 'recent_posts', [])
-        followers_count = self._safe_get(user_data, 'followers_count', 0)
+        user_json = self._safe_get(user_data, 'json', {})
+        
+        if user_json and user_json.get('data', {}).get('user'):
+            # Utilisation de la structure JSON complète
+            user_info = user_json['data']['user']
+            followers_count = self._safe_get(user_info, 'edge_followed_by', {}).get('count', 0)
+            logger.debug("Utilisation des données JSON complètes")
+        else:
+            # Fallback sur les champs directs si JSON non disponible
+            followers_count = self._safe_get(user_data, 'followers_count', 0)
+            logger.debug("Utilisation des champs directs (JSON non disponible)")
         
         # Validation des données minimales
         if not recent_posts or len(recent_posts) < self.min_posts_for_analysis:
@@ -330,9 +340,7 @@ class EngagementScorer(BaseScorer):
             # Interpolation linéaire entre 0 et average
             return min(0.5 * (ratio / average), 0.5)
     
-    def get_required_fields(self) -> List[str]:
-        """Retourne les champs requis pour ce scorer."""
-        return self.REQUIRED_FIELDS
+    
     
     def get_engagement_breakdown(self, user_data: Dict[str, Any]) -> Dict[str, Any]:
         """
@@ -345,7 +353,17 @@ class EngagementScorer(BaseScorer):
             Dictionnaire avec le détail des métriques d'engagement
         """
         recent_posts = self._safe_get(user_data, 'recent_posts', [])
-        followers_count = self._safe_get(user_data, 'followers_count', 0)
+        user_json = self._safe_get(user_data, 'json', {})
+        
+        if user_json and user_json.get('data', {}).get('user'):
+            # Utilisation de la structure JSON complète
+            user_info = user_json['data']['user']
+            followers_count = self._safe_get(user_info, 'edge_followed_by', {}).get('count', 0)
+            logger.debug("Utilisation des données JSON complètes")
+        else:
+            # Fallback sur les champs directs si JSON non disponible
+            followers_count = self._safe_get(user_data, 'followers_count', 0)
+            logger.debug("Utilisation des champs directs (JSON non disponible)")
         
         if not recent_posts or followers_count <= 0:
             return {'error': 'Données insuffisantes pour analyse engagement'}
@@ -515,7 +533,18 @@ class EngagementScorer(BaseScorer):
     def _analyze_engagement_trends(self, user_data: Dict[str, Any]) -> Dict[str, Any]:
         """Analyse les tendances temporelles d'engagement."""
         recent_posts = self._safe_get(user_data, 'recent_posts', [])
-        followers_count = self._safe_get(user_data, 'followers_count', 1)
+        user_json = self._safe_get(user_data, 'json', {})
+        
+        if user_json and user_json.get('data', {}).get('user'):
+            # Utilisation de la structure JSON complète
+            user_info = user_json['data']['user']
+            followers_count = self._safe_get(user_info, 'edge_followed_by', {}).get('count', 0)
+            logger.debug("Utilisation des données JSON complètes")
+        else:
+            # Fallback sur les champs directs si JSON non disponible
+            followers_count = self._safe_get(user_data, 'followers_count', 0)
+            logger.debug("Utilisation des champs directs (JSON non disponible)")
+        
         
         if len(recent_posts) < 5:
             return {'insufficient_data': True}
