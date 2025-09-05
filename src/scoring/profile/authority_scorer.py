@@ -58,19 +58,36 @@ class AuthorityScorer(BaseScorer):
         
         # Domaines considérés comme professionnels
         self.professional_domains = {
+             # Domaines professionnels
             'linkedin.com', 'youtube.com', 'twitter.com', 'facebook.com',
             'tiktok.com', 'website.com', 'blog.com', 'portfolio.com',
-            'company.com', 'organization.org', 'institution.edu'
+            'company.com', 'organization.org', 'institution.edu',
+
+            # Domaines religieux (français et anglais)
+            'eglise.fr', 'eglise.com', 'paroisse.fr', 'temple.fr', 'ministère.fr',
+            'church.org', 'church.com', 'parish.org', 'temple.org', 'ministry.org',
+            'mosque.org', 'synagogue.org', 'cathedral.org', 'religion.org'
         }
         
         # Mots-clés professionnels dans la bio
         self.professional_keywords = {
+            # Mots-clés professionnels classiques
             'ceo', 'founder', 'entrepreneur', 'business', 'company',
             'organization', 'official', 'verified', 'authentic',
             'professional', 'expert', 'specialist', 'consultant',
             'coach', 'trainer', 'speaker', 'author', 'writer',
-            'artist', 'creator', 'influencer', 'brand'
+            'artist', 'creator', 'influencer', 'brand', 'agency',
+            'studio', 'photographer', 'designer', 'developer',
+            'marketer', 'strategist', 'planner', 'manager',
+            'director', 'producer', 'editor', 'journalist',
+            'blogger', 'vlogger', 'podcaster', 'educator', 'teacher',
+            
+            # Mots-clés religieux / chrétiens
+            'church', 'nonprofit', 'ngo', 'charity',
+            'community', 'eglise', 'association', 'collectif',
+            'pastor', 'priest', 'reverend', 'minister', 'bishop', 'vicar', 'pastoral'
         }
+
         
         logger.debug(f"AuthorityScorer initialisé avec poids: verified={self.weight_verified}, business={self.weight_business}")
     
@@ -88,7 +105,6 @@ class AuthorityScorer(BaseScorer):
         is_verified = self._safe_get(user_data, 'is_verified', False)
         is_business = self._safe_get(user_data, 'is_business', False)
         external_url = self._safe_get(user_data, 'external_url', '')
-        bio = self._safe_get(user_data, 'bio', '')
         
         # Calcul des scores composants
         verified_score = self._calculate_verification_score(is_verified)
@@ -207,7 +223,29 @@ class AuthorityScorer(BaseScorer):
         completeness_factors = []
         
         # Bio présente et substantielle
-        bio = self._safe_get(user_data, 'bio', '')
+        user_json = self._safe_get(user_data, 'json', {})
+        
+        if user_json and user_json.get('data', {}).get('user'):
+            # Utilisation de la structure JSON complète
+            user_info = user_json['data']['user']
+            bio = self._safe_get(user_info, 'biography', '')
+            profile_pic_url = self._safe_get(user_data, 'profile_pic_url', '')
+            full_name = self._safe_get(user_data, 'full_name', '')
+            email = self._safe_get(user_data, 'public_email', '')
+            phone = self._safe_get(user_data, 'public_phone_number', '')
+            category = self._safe_get(user_data, 'category_name', '')
+            logger.debug("Utilisation des données JSON complètes")
+        else:
+            # Fallback sur les champs directs si JSON non disponible
+            bio = self._safe_get(user_data, 'bio', '')
+            profile_pic_url = self._safe_get(user_data, 'profile_pic_url', '')
+            full_name = self._safe_get(user_data, 'username', '')
+            email = self._safe_get(user_data, 'public_email', '')
+            phone = self._safe_get(user_data, 'public_phone_number', '')
+            category = self._safe_get(user_data, 'category', '')
+            logger.debug("Utilisation des champs directs (JSON non disponible)")
+
+
         if bio and len(bio.strip()) > 10:
             completeness_factors.append(0.3)
             
@@ -217,31 +255,23 @@ class AuthorityScorer(BaseScorer):
                 completeness_factors.append(0.2)
         
         # Photo de profil présente
-        profile_pic_url = self._safe_get(user_data, 'profile_pic_url', '')
         if profile_pic_url and 'default' not in profile_pic_url.lower():
             completeness_factors.append(0.2)
         
         # Nom complet présent
-        full_name = self._safe_get(user_data, 'full_name', '')
         if full_name and len(full_name.strip()) > 2:
             completeness_factors.append(0.1)
         
         # Informations de contact
-        email = self._safe_get(user_data, 'public_email', '')
-        phone = self._safe_get(user_data, 'public_phone_number', '')
         if email or phone:
             completeness_factors.append(0.1)
         
         # Catégorie définie
-        category = self._safe_get(user_data, 'category', '')
         if category:
             completeness_factors.append(0.1)
         
         return min(sum(completeness_factors), 1.0)
     
-    def get_required_fields(self) -> List[str]:
-        """Retourne les champs requis pour ce scorer."""
-        return self.REQUIRED_FIELDS
     
     def get_authority_breakdown(self, user_data: Dict[str, Any]) -> Dict[str, Any]:
         """
