@@ -26,10 +26,6 @@ scores:
       max_followers_log: 6.0     # log10(1M followers) = score max
       max_ratio: 10.0            # ratio max considéré
       max_posts: 1000            # nombre posts pour score max
-    required_fields:
-      - "followers_count"
-      - "following_count" 
-      - "posts_count"
   authority:
     enabled: true
     version: "1.0"
