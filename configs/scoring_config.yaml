@@ -39,11 +39,6 @@ scores:
     parameters:
       verified_bonus: 0.8     # Bonus si compte vérifié
       business_bonus: 0.6     # Bonus si compte business
-    required_fields:
-      - "is_verified"
-      - "is_business"
-      - "external_url"
-      - "bio"
   engagement:
     enabled: true
     version: "1.0"
