@@ -125,13 +125,13 @@ class InstagramDataLoader:
 
   
     def load_all_users(self, limit: Optional[int] = 10, 
-                      order_by: str = "nbFollowers DESC") -> List[Dict[str, Any]]:
+                      order_by: str = '"nbFollowers" DESC') -> List[Dict[str, Any]]:
         """
         Charge tous les utilisateurs depuis la base de données PostgreSQL.
         
         Args:
             limit: Nombre maximum d'utilisateurs à charger
-            order_by: Clause ORDER BY pour le tri
+            order_by: Clause ORDER BY pour le tri (ATTENTION: doit inclure les guillemets pour PostgreSQL)
             
         Returns:
             Liste de tous les utilisateurs Instagram
@@ -139,7 +139,7 @@ class InstagramDataLoader:
         try:
             self.log_info("📥 Chargement de tous les utilisateurs depuis la base de données")
             
-            # Construction de la requête
+            # Construction de la requête avec paramètres préparés
             query = f"""
                 SELECT 
                     id as user_id,
@@ -163,12 +163,13 @@ class InstagramDataLoader:
                     "maxIdFollowing" as max_id_following,
                     json
                 FROM public."user"
-                WHERE enable = true
+                WHERE enable = %s
                 ORDER BY {order_by}
-                LIMIT {limit};
+                LIMIT %s
             """
-            # Chargement depuis la base de données
-            users = self.load_from_database(query)
+            
+            # Chargement avec paramètres préparés
+            users = self.load_from_database(query, params=(True, limit))
             
             self.log_info(f"✅ {len(users)} utilisateurs chargés depuis la base de données")
             return users
@@ -177,12 +178,41 @@ class InstagramDataLoader:
             self.log_error(f"Erreur lors du chargement de tous les utilisateurs: {e}")
             raise
 
-    def load_user_by_id(self, user_id: Union[str, int]) -> Optional[Dict[str, Any]]:
+    def load_user_by_username(self, username: str) -> Optional[Dict[str, Any]]:
+        try:
+            cache_key = f"user_data:{username}"
+            if self.cache_manager:
+                cached_user = self.cache_manager.get(cache_key)
+                if cached_user:
+                    self.log_info(f"👤 Utilisateur {username} récupéré du cache")
+                    return cached_user
+
+            query = """
+                SELECT *
+                FROM public."user"
+                WHERE name = %s AND enable = %s
+            """
+            users = self.load_from_database(query, params=(username, True))
+            user = users[0] if users else None
+
+            if user and self.cache_manager:
+                self.cache_manager.set(cache_key, user, ttl=self.config.cache_ttl_seconds)
+
+            self.log_info(f"👤 Utilisateur {username} {'trouvé' if user else 'non trouvé'}")
+            return user
+
+        except Exception as e:
+            self.log_error(f"Erreur chargement utilisateur {username}: {e}")
+            return None
+
+    
+    
+    def load_user_by_id(self, user_id: Optional[str]) -> Optional[Dict[str, Any]]:
         """
         Charge un utilisateur spécifique par son ID.
         
         Args:
-            user_id: ID de l'utilisateur
+            user_id: ID de l'utilisateur (str ou int)
             
         Returns:
             Données de l'utilisateur ou None si non trouvé
@@ -195,8 +225,9 @@ class InstagramDataLoader:
                 if cached_user:
                     self.log_info(f"👤 Utilisateur {user_id} récupéré du cache")
                     return cached_user
-            
-            query = f"""
+
+            # Requête avec paramètre préparé (plus sûr contre l'injection SQL)
+            query = """
                 SELECT 
                     id as user_id,
                     name as username,
@@ -219,44 +250,24 @@ class InstagramDataLoader:
                     "maxIdFollowing" as max_id_following,
                     json
                 FROM public."user"
-                WHERE id = {user_id} AND enable = true
+                WHERE id = %s AND enable = %s
             """
-            
-            users = self.load_from_database(query)
+
+            # Utilisation de paramètres préparés
+            users = self.load_from_database(query, params=(user_id, True))
             user = users[0] if users else None
-            
+
             if user and self.cache_manager:
                 self.cache_manager.set(cache_key, user, ttl=self.config.cache_ttl_seconds)
-            
+
             self.log_info(f"👤 Utilisateur {user_id} {'trouvé' if user else 'non trouvé'}")
             return user
-            
+
         except Exception as e:
             self.log_error(f"Erreur chargement utilisateur {user_id}: {e}")
-            return None
+    
    
-   
-    def _load_from_sqlite(self, query: str, db_config: Dict,params: Optional[Tuple] = None) -> List[Dict[str, Any]]:
-        """Charge depuis SQLite"""
-        try:
-            db_path = db_config.get('sqlite_path', db_config.get('database', 'instagram.db'))
-            conn = sqlite3.connect(db_path, timeout=self.config.timeout_seconds)
-            conn.row_factory = sqlite3.Row
-
-            with conn:
-                cursor = conn.execute(query,params or ())
-                results = cursor.fetchall()
-                users = [dict(row) for row in results]
-
-            conn.close()
-            self.log_info(f"{len(users)} utilisateurs chargés depuis SQLite")
-            return users
-
-        except Exception as e:
-            self.log_error(f"Erreur SQLite: {e}")
-            raise
-
-    def _load_from_postgresql(self, query: str, db_config: Dict,params: Optional[Tuple] = None) -> List[Dict[str, Any]]:
+    def _load_from_postgresql(self, query: str, db_config: Dict, params: Optional[Tuple] = None) -> List[Dict[str, Any]]:
         """Charge depuis PostgreSQL"""
         try:
             conn = psycopg2.connect(
@@ -269,7 +280,8 @@ class InstagramDataLoader:
             )
 
             with conn.cursor(cursor_factory=RealDictCursor) as cursor:
-                cursor.execute(query,params or ())
+                self.log_info(f"🔍 Exécution avec params: {params}")
+                cursor.execute(query, params or ())
                 results = cursor.fetchall()
                 users = [dict(row) for row in results]
 
@@ -279,6 +291,27 @@ class InstagramDataLoader:
 
         except Exception as e:
             self.log_error(f"Erreur PostgreSQL: {e}")
+            raise
+
+
+    def _load_from_sqlite(self, query: str, db_config: Dict, params: Optional[Tuple] = None) -> List[Dict[str, Any]]:
+        """Charge depuis SQLite"""
+        try:
+            db_path = db_config.get('sqlite_path', db_config.get('database', 'instagram.db'))
+            conn = sqlite3.connect(db_path, timeout=self.config.timeout_seconds)
+            conn.row_factory = sqlite3.Row
+
+            with conn:
+                cursor = conn.execute(query, params or ())
+                results = cursor.fetchall()
+                users = [dict(row) for row in results]
+
+            conn.close()
+            self.log_info(f"{len(users)} utilisateurs chargés depuis SQLite")
+            return users
+
+        except Exception as e:
+            self.log_error(f"Erreur SQLite: {e}")
             raise
 
     def load_from_database(self, query: str, db_config: Optional[Dict] = None, params: Optional[Tuple] = None) -> List[Dict[str, Any]]:
@@ -295,13 +328,15 @@ class InstagramDataLoader:
         """
         try:
             self.log_info(f"📥 Chargement des données depuis la base de données")
+            self.log_info(f"🔍 Requête: {query[:100]}...")
+            self.log_info(f"🔍 Params: {params}")
             
             db_config = db_config or self.config.database.__dict__
             
             if db_config.get('type') == 'postgresql':
-                return self._load_from_postgresql(query, db_config,params)
+                return self._load_from_postgresql(query, db_config, params)
             elif db_config.get('type') == 'sqlite':
-                return self._load_from_sqlite(query, db_config,params)
+                return self._load_from_sqlite(query, db_config, params)
             else:
                 raise ValueError(f"Type de base de données non supporté: {db_config.get('type')}")
 
