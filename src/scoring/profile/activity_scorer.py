@@ -10,7 +10,7 @@ Ce scorer évalue l'activité d'un compte Instagram en analysant:
 
 import numpy as np
 from typing import Dict, Any, List, Optional
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta,timezone
 from collections import defaultdict, Counter
 import logging
 from statistics import mean, stdev
@@ -34,7 +34,7 @@ class ActivityScorer(BaseScorer):
     Score final: combinaison pondérée normalisée entre 0 et 1
     """
     
-    REQUIRED_FIELDS = ['recent_posts']
+    #REQUIRED_FIELDS = ['recent_posts']
     OUTPUT_RANGE = (0.0, 1.0)
     
     def __init__(self, config: Dict[str, Any]):
@@ -76,7 +76,7 @@ class ActivityScorer(BaseScorer):
         
         logger.debug(f"ActivityScorer initialisé avec fréquence optimale: {self.optimal_posts_per_week} posts/semaine")
     
-    def calculate(self, user_data: Dict[str, Any]) -> float:
+    def calculate(self, user_data: Dict[str, Any], user_posts: List[Dict[str, Any]]) -> float:
         """
         Calcule le score d'activité pour un utilisateur.
         
@@ -87,23 +87,24 @@ class ActivityScorer(BaseScorer):
             Score d'activité entre 0 et 1
         """
         # Extraction des posts récents
-        recent_posts = self._safe_get(user_data, 'recent_posts', [])
+        recent_posts = user_posts if user_posts else []
+        
         
         if not recent_posts:
             logger.debug("Aucun post récent disponible")
             return 0.0
         
         # Filtrage dans la fenêtre d'analyse
-        analyzed_posts = self._filter_posts_by_timeframe(recent_posts)
+        #analyzed_posts = self._filter_posts_by_timeframe(recent_posts)
         
-        if len(analyzed_posts) < 2:
-            logger.debug(f"Pas assez de posts pour analyse: {len(analyzed_posts)}")
-            return 0.1  # Score minimal pour présence d'au moins un post
+        #if len(analyzed_posts) < 2:
+        #    logger.debug(f"Pas assez de posts pour analyse: {len(analyzed_posts)}")
+        #    return 0.1  # Score minimal pour présence d'au moins un post
         
         # Calcul des scores composants
-        frequency_score = self._calculate_frequency_score(analyzed_posts)
-        regularity_score = self._calculate_regularity_score(analyzed_posts)
-        diversity_score = self._calculate_diversity_score(analyzed_posts)
+        frequency_score = self._calculate_frequency_score(recent_posts)
+        regularity_score = self._calculate_regularity_score(recent_posts)
+        diversity_score = self._calculate_diversity_score(recent_posts)
         
         # Score composite pondéré
         activity_score = (
@@ -129,16 +130,29 @@ class ActivityScorer(BaseScorer):
         Returns:
             Posts dans la fenêtre d'analyse
         """
-        cutoff_date = datetime.now() - timedelta(days=self.regularity_window_days)
+        # Make cutoff_date timezone-naive for consistent comparison
+        cutoff_date = datetime.now().replace(tzinfo=None) - timedelta(days=self.regularity_window_days)
         filtered_posts = []
         
         for post in posts:
+            if not isinstance(post, dict):
+                continue
+                
             post_date = self._extract_post_date(post)
-            if post_date and post_date >= cutoff_date:
-                # Ajout de la date extraite au post pour faciliter les analyses ultérieures
-                post_copy = post.copy()
-                post_copy['_extracted_date'] = post_date
-                filtered_posts.append(post_copy)
+            if post_date:
+                try:
+                    # Ensure post_date is timezone-naive
+                    if post_date.tzinfo is not None:
+                        post_date = post_date.replace(tzinfo=None)
+                    
+                    if post_date >= cutoff_date:
+                        # Ajout de la date extraite au post pour faciliter les analyses ultérieures
+                        post_copy = post.copy()
+                        post_copy['_extracted_date'] = post_date
+                        filtered_posts.append(post_copy)
+                except Exception as e:
+                    logger.debug(f"Erreur lors de la comparaison de dates: {e}")
+                    continue
         
         # Tri par date (plus ancien en premier pour analyses de régularité)
         filtered_posts.sort(key=lambda p: p.get('_extracted_date', datetime.min))
@@ -146,26 +160,70 @@ class ActivityScorer(BaseScorer):
         return filtered_posts
     
     def _extract_post_date(self, post: Dict[str, Any]) -> Optional[datetime]:
-        """Extrait la date de publication d'un post."""
-        date_fields = ['taken_at', 'created_time', 'timestamp', 'date', 'published_at']
-        
+        """Extrait la date de publication d'un post Instagram."""
+        # Liste des champs possibles, ordre de priorité
+        date_fields = [
+            "posted_at",
+            "created_at",
+            ("json", "taken_at"),
+            ("json", "caption", "created_at")
+        ]
+
         for field in date_fields:
-            if field in post and post[field]:
-                try:
-                    if isinstance(post[field], datetime):
-                        return post[field]
-                    elif isinstance(post[field], (int, float)):
-                        return datetime.fromtimestamp(post[field])
-                    elif isinstance(post[field], str):
-                        # Formats de date courants
-                        for fmt in ['%Y-%m-%d', '%Y-%m-%d %H:%M:%S', '%Y-%m-%dT%H:%M:%S', '%Y-%m-%dT%H:%M:%S.%fZ']:
-                            try:
-                                return datetime.strptime(post[field].replace('Z', ''), fmt.replace('.%fZ', ''))
-                            except ValueError:
-                                continue
-                except Exception as e:
-                    logger.debug(f"Erreur parsing date {post[field]}: {str(e)}")
-        
+            try:
+                # Gestion des champs imbriqués
+                if isinstance(field, tuple):
+                    value = post
+                    for f in field:
+                        value = value.get(f)
+                        if value is None:
+                            break
+                else:
+                    value = post.get(field)
+
+                if not value:
+                    continue
+
+                # Si déjà datetime
+                if isinstance(value, datetime):
+                    # Normalize timezone - make it timezone-naive for consistent comparison
+                    if value.tzinfo is not None:
+                        return value.replace(tzinfo=None)
+                    return value
+
+                # Si timestamp int/float
+                if isinstance(value, (int, float)):
+                    if value > 1e10:  # probable millisecondes
+                        value = value / 1000
+                    return datetime.fromtimestamp(value)
+
+                # Si string ISO ou classique
+                if isinstance(value, str):
+                    # Essai ISO avec timezone
+                    try:
+                        dt = datetime.fromisoformat(value)
+                        # Remove timezone info for consistency
+                        if dt.tzinfo is not None:
+                            dt = dt.replace(tzinfo=None)
+                        return dt
+                    except ValueError:
+                        pass
+
+                    # Autres formats courants
+                    for fmt in [
+                        "%Y-%m-%d %H:%M:%S.%f",  # microsecondes
+                        "%Y-%m-%d %H:%M:%S",
+                        "%Y-%m-%dT%H:%M:%S"
+                    ]:
+                        try:
+                            return datetime.strptime(value, fmt)
+                        except ValueError:
+                            continue
+
+            except Exception as e:
+                logger.debug(f"Erreur parsing date pour '{field}': {e}")
+
+        logger.debug(f"Aucune date trouvée pour le post {post.get('post_id')}")
         return None
     
     def _calculate_frequency_score(self, posts: List[Dict[str, Any]]) -> float:
@@ -182,7 +240,15 @@ class ActivityScorer(BaseScorer):
             return 0.0
         
         # Calcul de la période totale couverte
-        dates = [p.get('_extracted_date') for p in posts if p.get('_extracted_date')]
+        dates = []
+        for p in posts:
+            if isinstance(p, dict):
+                date = p.get('_extracted_date')
+                if date is None:
+                    date = self._extract_post_date(p)
+                if date:
+                    dates.append(date)
+        
         if len(dates) < 2:
             return 0.3  # Score par défaut pour un seul post
         
@@ -223,7 +289,15 @@ class ActivityScorer(BaseScorer):
             return 0.5  # Score neutre si pas assez de données
         
         # Calcul des intervalles entre posts
-        dates = [p.get('_extracted_date') for p in posts if p.get('_extracted_date')]
+        dates = []
+        for p in posts:
+            if isinstance(p, dict):
+                date = p.get('_extracted_date')
+                if date is None:
+                    date = self._extract_post_date(p)
+                if date:
+                    dates.append(date)
+        
         dates.sort()
         
         intervals_hours = []
@@ -315,11 +389,23 @@ class ActivityScorer(BaseScorer):
     def _extract_content_format(self, post: Dict[str, Any]) -> str:
         """Extrait le format spécifique du contenu."""
         # Vérification des indicateurs de format
-        is_carousel = self._safe_get(post, 'carousel_media_count', 0) > 1
+        post_json = self._safe_get(post, 'json', {})
+        is_carousel = self._safe_get(post_json, 'carousel_media_count', 0) > 1
         is_reel = 'reel' in self._safe_get(post, 'media_type', '').lower()
         has_music = bool(self._safe_get(post, 'music_metadata', {}))
         has_location = bool(self._safe_get(post, 'location', {}))
-        has_hashtags = '#' in self._safe_get(post, 'caption', {}).get('text', '')
+        
+        # Safe extraction of caption text - handle direct string storage
+        caption = self._safe_get(post, 'caption', '')
+        if isinstance(caption, dict):
+            caption_text = caption.get('text', '')
+        elif isinstance(caption, str):
+            caption_text = caption
+        else:
+            caption_text = str(caption) if caption else ''
+        
+        # Check for hashtags in caption text or in separate hashtags field
+        has_hashtags = '#' in caption_text or bool(self._safe_get(post, 'hashtags', []))
         
         # Classification du format
         if is_carousel:
@@ -334,7 +420,7 @@ class ActivityScorer(BaseScorer):
             return 'hashtag_content'
         else:
             return 'standard'
-    
+        
     def _calculate_diversity_index(self, counts: Dict[str, int], total: int) -> float:
         """
         Calcule un index de diversité (Shannon diversity adapté).
@@ -363,11 +449,9 @@ class ActivityScorer(BaseScorer):
         
         return entropy / max_entropy
     
-    def get_required_fields(self) -> List[str]:
-        """Retourne les champs requis pour ce scorer."""
-        return self.REQUIRED_FIELDS
     
-    def get_activity_breakdown(self, user_data: Dict[str, Any]) -> Dict[str, Any]:
+    
+    def get_activity_breakdown(self, user_posts: List[Dict[str, Any]]) -> Dict[str, Any]:
         """
         Fournit une décomposition détaillée du score d'activité.
         
@@ -377,34 +461,33 @@ class ActivityScorer(BaseScorer):
         Returns:
             Dictionnaire avec le détail des métriques d'activité
         """
-        recent_posts = self._safe_get(user_data, 'recent_posts', [])
+        recent_posts = user_posts if user_posts else []
         
         if not recent_posts:
             return {'error': 'Aucun post récent disponible'}
         
-        analyzed_posts = self._filter_posts_by_timeframe(recent_posts)
+        #analyzed_posts = self._filter_posts_by_timeframe(recent_posts)
         
-        if not analyzed_posts:
-            return {'error': 'Aucun post dans la fenêtre d\'analyse'}
+        
         
         # Calcul des métriques détaillées
-        frequency_score = self._calculate_frequency_score(analyzed_posts)
-        regularity_score = self._calculate_regularity_score(analyzed_posts)
-        diversity_score = self._calculate_diversity_score(analyzed_posts)
+        frequency_score = self._calculate_frequency_score(recent_posts)
+        regularity_score = self._calculate_regularity_score(recent_posts)
+        diversity_score = self._calculate_diversity_score(recent_posts)
         
         # Analyse de la fréquence
-        dates = [p.get('_extracted_date') for p in analyzed_posts if p.get('_extracted_date')]
+        dates = [p.get('_extracted_date') for p in recent_posts if p.get('_extracted_date')]
         if len(dates) >= 2:
             oldest_date = min(dates)
             newest_date = max(dates)
             days_covered = max((newest_date - oldest_date).days, 1)
-            posts_per_week = (len(analyzed_posts) / days_covered) * 7
+            posts_per_week = (len(recent_posts) / days_covered) * 7
         else:
             days_covered = self.regularity_window_days
             posts_per_week = 0
         
         # Analyse des types de contenu
-        content_analysis = self._analyze_content_distribution(analyzed_posts)
+        content_analysis = self._analyze_content_distribution(recent_posts)
         
         final_score = (
             self.weight_frequency * frequency_score +
@@ -417,7 +500,7 @@ class ActivityScorer(BaseScorer):
             'analysis_period': {
                 'days_analyzed': self.regularity_window_days,
                 'days_with_posts': days_covered,
-                'posts_analyzed': len(analyzed_posts),
+                'posts_analyzed': len(recent_posts),
                 'total_recent_posts': len(recent_posts)
             },
             'frequency_metrics': {
@@ -428,7 +511,7 @@ class ActivityScorer(BaseScorer):
             },
             'regularity_metrics': {
                 'regularity_score': regularity_score,
-                'posting_pattern': self._analyze_posting_pattern(analyzed_posts)
+                'posting_pattern': self._analyze_posting_pattern(recent_posts)
             },
             'diversity_metrics': {
                 'diversity_score': diversity_score,
@@ -476,12 +559,23 @@ class ActivityScorer(BaseScorer):
         hours = []
         
         for post in posts:
+            if not isinstance(post, dict):
+                continue
+                
             date = post.get('_extracted_date')
+            if date is None:
+                date = self._extract_post_date(post)
+            
             if date:
+                # Ensure date is timezone-naive
+                if hasattr(date, 'tzinfo') and date.tzinfo is not None:
+                    date = date.replace(tzinfo=None)
+                
                 weekdays.append(date.weekday())  # 0=Lundi, 6=Dimanche
                 hours.append(date.hour)
         
         # Analyse des patterns
+        from collections import Counter
         weekday_distribution = Counter(weekdays)
         hour_distribution = Counter(hours)
         
@@ -545,7 +639,7 @@ class ActivityScorer(BaseScorer):
             'most_used_type': max(content_types.items(), key=lambda x: x[1])[0] if content_types else 'Unknown'
         }
     
-    def analyze_activity_level(self, user_data: Dict[str, Any]) -> Dict[str, Any]:
+    def analyze_activity_level(self, user_data: Dict[str, Any], user_posts: List[Dict[str, Any]]) -> Dict[str, Any]:
         """
         Analyse complète du niveau d'activité avec insights et recommandations.
         
@@ -555,11 +649,11 @@ class ActivityScorer(BaseScorer):
         Returns:
             Analyse détaillée de l'activité
         """
-        score = self.calculate_safe(user_data)
+        score = self.calculate_safe(user_data, user_posts)
         if score is None:
             return {'error': 'Impossible de calculer le score d\'activité'}
         
-        breakdown = self.get_activity_breakdown(user_data)
+        breakdown = self.get_activity_breakdown(user_posts)
         if 'error' in breakdown:
             return breakdown
         
@@ -595,7 +689,7 @@ class ActivityScorer(BaseScorer):
         recommendations = self._generate_activity_recommendations(breakdown)
         
         # Analyse des tendances
-        trend_analysis = self._analyze_activity_trends(user_data)
+        trend_analysis = self._analyze_activity_trends(user_posts)
         
         return {
             'activity_score': score,
@@ -656,11 +750,11 @@ class ActivityScorer(BaseScorer):
         
         return recommendations
     
-    def _analyze_activity_trends(self, user_data: Dict[str, Any]) -> Dict[str, Any]:
+    def _analyze_activity_trends(self, user_posts: List[Dict[str, Any]]) -> Dict[str, Any]:
         """Analyse les tendances d'activité au cours du temps."""
-        recent_posts = self._safe_get(user_data, 'recent_posts', [])
+        recent_posts = user_posts if user_posts else []
         
-        if len(recent_posts) < 10:
+        if len(recent_posts) < 3:
             return {'insufficient_data': True}
         
         # Division des posts en deux périodes

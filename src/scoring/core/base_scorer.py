@@ -12,6 +12,7 @@ import pandas as pd
 from datetime import datetime
 import logging
 import warnings
+import inspect
 
 logger = logging.getLogger(__name__)
 
@@ -50,8 +51,29 @@ class BaseScorer(ABC):
         self.calculation_count = 0
         self.error_count = 0
         self.last_calculation_time = None
+
+        # Détection automatique de la signature de calculate()
+        self._supports_user_posts = self._check_calculate_signature()
         
         logger.info(f"Initializing {self.name} v{self.version}")
+
+    
+    def _check_calculate_signature(self) -> bool:
+        """
+        Vérifie si la méthode calculate() de cette classe supporte le paramètre user_posts.
+        
+        Returns:
+            True si calculate() accepte user_posts, False sinon
+        """
+        try:
+            # Récupère la signature de la méthode calculate de la classe fille
+            sig = inspect.signature(self.calculate)
+            params = list(sig.parameters.keys())
+            
+            # Vérifie si user_posts est dans les paramètres (en excluant 'self')
+            return 'user_posts' in params or len(params) > 2  # self + user_data + autre paramètre
+        except Exception:
+            return False
     
     @abstractmethod
     def calculate(self, user_data: Dict[str, Any]) -> float:
@@ -63,18 +85,24 @@ class BaseScorer(ABC):
             
         Returns:
             Score calculé (float entre 0 et 1 après normalisation)
+
+        Note:
+            Les classes filles peuvent override cette méthode avec une signature étendue:
+            calculate(self, user_data: Dict[str, Any], user_posts: List[Dict[str, Any]] = None)
+            
             
         Raises:
             NotImplementedError: Doit être implémentée par les classes filles
         """
         pass
     
-    def calculate_safe(self, user_data: Dict[str, Any]) -> Optional[float]:
+    def calculate_safe(self, user_data: Dict[str, Any], user_posts: Optional[List[Dict[str, Any]]] = None) -> Optional[float]:
         """
-        Version sécurisée du calcul de score avec gestion d'erreurs.
+        Version sécurisée du calcul de score avec gestion d'erreurs et rétrocompatibilité.
         
         Args:
             user_data: Données utilisateur
+            user_posts: Posts de l'utilisateur (optionnel, pour les nouveaux scorers)
             
         Returns:
             Score calculé ou None en cas d'erreur
@@ -91,8 +119,11 @@ class BaseScorer(ABC):
                 logger.warning(f"Données invalides pour {self.name}")
                 return None
             
-            # Calcul du score
-            raw_score = self.calculate(user_data)
+            # Calcul du score avec gestion de la rétrocompatibilité
+            raw_score = self._calculate_with_compatibility(user_data, user_posts)
+            
+            if raw_score is None:
+                return None
             
             # Normalisation
             normalized_score = self.normalize(raw_score)
@@ -117,6 +148,64 @@ class BaseScorer(ABC):
             self.error_count += 1
             logger.error(f"Erreur dans {self.name}: {str(e)}", exc_info=True)
             return None
+        
+
+    def _calculate_with_compatibility(self, user_data: Dict[str, Any], 
+                                    user_posts: Optional[List[Dict[str, Any]]] = None) -> Optional[float]:
+        """
+        Appelle calculate() avec gestion de la rétrocompatibilité.
+        
+        Args:
+            user_data: Données utilisateur
+            user_posts: Posts de l'utilisateur (optionnel)
+            
+        Returns:
+            Score calculé ou None en cas d'erreur
+        """
+        try:
+            # Inspection de la signature de calculate() au runtime
+            sig = inspect.signature(self.calculate)
+            params = list(sig.parameters.keys())
+            
+            # Méthode 1: Si calculate() accepte user_posts explicitement
+            if 'user_posts' in params:
+                logger.debug(f"{self.name} utilise la nouvelle signature avec user_posts")
+                return self.calculate(user_data, user_posts)
+            
+            # Méthode 2: Si calculate() accepte **kwargs
+            elif any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()):
+                logger.debug(f"{self.name} utilise **kwargs")
+                return self.calculate(user_data, user_posts=user_posts)
+            
+            # Méthode 3: Si calculate() a plus de 2 paramètres (self, user_data, autre)
+            elif len(params) > 2:  # self + user_data + au moins un autre
+                logger.debug(f"{self.name} utilise signature étendue")
+                return self.calculate(user_data, user_posts)
+            
+            # Méthode 4: Ancienne signature (rétrocompatibilité)
+            else:
+                logger.debug(f"{self.name} utilise l'ancienne signature")
+                # Si user_posts est fourni, l'ajouter temporairement à user_data
+                if user_posts is not None:
+                    # Copie pour ne pas modifier l'original
+                    enhanced_user_data = user_data.copy()
+                    enhanced_user_data['posts'] = user_posts
+                    return self.calculate(enhanced_user_data)
+                else:
+                    return self.calculate(user_data)
+                    
+        except TypeError as e:
+            # Si erreur de signature, essayer la méthode de fallback
+            if "unexpected keyword argument" in str(e) or "takes" in str(e):
+                logger.debug(f"{self.name} fallback vers ancienne signature")
+                if user_posts is not None:
+                    enhanced_user_data = user_data.copy()
+                    enhanced_user_data['posts'] = user_posts
+                    return self.calculate(enhanced_user_data)
+                else:
+                    return self.calculate(user_data)
+            else:
+                raise e
     
     def normalize(self, score: float) -> float:
         """

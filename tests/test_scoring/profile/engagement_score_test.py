@@ -70,12 +70,15 @@ def create_loader_config() -> LoaderConfig:
         database=create_database_config()
     )
 
-def test_influence_scorer():
+def test_engagement_scorer():
     try:
         config=create_loader_config()
         cache_manager = SimpleCacheManager()
         loader = InstagramDataLoader(config, cache_manager)
-        users = loader.load_all_users(limit=5)
+        #users = loader.load_all_users(limit=5)load_user_by_id
+        myuser = loader.load_user_by_username(username="gavi_pierre_junior")
+        posts = loader.get_posts(user_id="gavi_pierre_junior")
+    
         config1 = {
             "enabled": "true",
             "version": "1.0",
@@ -94,14 +97,14 @@ def test_influence_scorer():
         }
         scorer = EngagementScorer(config1)
         output = []
-        for user_data in users:
-            result = {
-                "username": user_data.get("name") or user_data.get("username"),
-                "engagement_score": scorer.calculate(user_data),
-                "breakdown": scorer.get_engagement_breakdown(user_data),
-                "analysis": scorer.analyze_engagement_quality(user_data)
-            }
-            output.append(result)
+        
+        result = {
+            "username": myuser.get("name") or myuser.get("username"),
+            "engagement_score": scorer.calculate(myuser,posts),
+            "breakdown": scorer.get_engagement_breakdown(myuser,posts),
+            "analysis": scorer.analyze_engagement_quality(myuser,posts)
+        }
+        output.append(result)
 
         # Export vers JSON bien formaté
         with open("engagement_scores.json", "w", encoding="utf-8") as f:
@@ -114,4 +117,4 @@ def test_influence_scorer():
         return False
     
 if __name__ == "__main__":
-    test_influence_scorer()
+    test_engagement_scorer()

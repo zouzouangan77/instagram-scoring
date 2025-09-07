@@ -75,7 +75,8 @@ def test_influence_scorer():
         config=create_loader_config()
         cache_manager = SimpleCacheManager()
         loader = InstagramDataLoader(config, cache_manager)
-        users = loader.load_all_users(limit=5)
+        #users = loader.load_all_users(limit=5)
+        myuser = loader.load_user_by_username(username="gavi_pierre_junior")
         config1 = {
             "enabled": "true",
             "version": "1.0",
@@ -90,20 +91,19 @@ def test_influence_scorer():
             },
             "parameters": {
                 "max_followers_log": 6.0,  # jusqu'à 1M
-                "max_ratio": 10.0,
+                "max_ratio": 10.0, 
                 "max_posts": 1000
             }
         }
         scorer = InfluenceScorer(config1)
         output = []
-        for user_data in users:
-            result = {
-                "username": user_data.get("name") or user_data.get("username"),
-                "influence_score": scorer.calculate(user_data),
-                "breakdown": scorer.get_score_breakdown(user_data),
-                "analysis": scorer.analyze_influence_tier(user_data)
-            }
-            output.append(result)
+        result = {
+            "username": myuser.get("name") or myuser.get("username"),
+            "influence_score": scorer.calculate(myuser),
+            "breakdown": scorer.get_score_breakdown(myuser),
+            "analysis": scorer.analyze_influence_tier(myuser)
+        }
+        output.append(result)
 
         # Export vers JSON bien formaté
         with open("influence_scores.json", "w", encoding="utf-8") as f:

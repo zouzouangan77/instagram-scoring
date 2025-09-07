@@ -10,9 +10,11 @@ Ce scorer évalue la qualité de l'engagement d'un compte en analysant:
 
 import numpy as np
 from typing import Dict, Any, List, Optional
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import logging
 from statistics import mean, median, stdev
+
+
 
 from ..core.base_scorer import BaseScorer
 from ..core.score_registry import register_scorer
@@ -68,20 +70,22 @@ class EngagementScorer(BaseScorer):
         
         logger.debug(f"EngagementScorer initialisé avec {self.min_posts_for_analysis} posts minimum")
     
-    def calculate(self, user_data: Dict[str, Any]) -> float:
+    def calculate(self, user_data: Dict[str, Any], user_posts: List[Dict[str, Any]]) -> float:
         """
         Calcule le score d'engagement pour un utilisateur.
         
         Args:
             user_data: Données utilisateur contenant recent_posts et followers_count
+            user_posts: Liste des posts récents de l'utilisateur
             
         Returns:
             Score d'engagement entre 0 et 1
         """
         # Extraction des données
-        recent_posts = self._safe_get(user_data, 'recent_posts', [])
+        recent_posts = user_posts if user_posts else []
         user_json = self._safe_get(user_data, 'json', {})
-        
+
+       
         if user_json and user_json.get('data', {}).get('user'):
             # Utilisation de la structure JSON complète
             user_info = user_json['data']['user']
@@ -91,8 +95,7 @@ class EngagementScorer(BaseScorer):
             # Fallback sur les champs directs si JSON non disponible
             followers_count = self._safe_get(user_data, 'followers_count', 0)
             logger.debug("Utilisation des champs directs (JSON non disponible)")
-        
-        # Validation des données minimales
+   
         if not recent_posts or len(recent_posts) < self.min_posts_for_analysis:
             logger.debug(f"Pas assez de posts récents: {len(recent_posts)} < {self.min_posts_for_analysis}")
             return 0.0
@@ -101,16 +104,13 @@ class EngagementScorer(BaseScorer):
             logger.debug("Pas de followers, engagement non calculable")
             return 0.0
         
-        # Filtrage des posts dans la fenêtre d'analyse
-        relevant_posts = self._filter_recent_posts(recent_posts)
-        if not relevant_posts:
-            return 0.0
+       
         
         # Calcul des métriques d'engagement
-        likes_ratio = self._calculate_likes_engagement_ratio(relevant_posts, followers_count)
-        comments_ratio = self._calculate_comments_engagement_ratio(relevant_posts, followers_count)
-        consistency_score = self._calculate_consistency_score(relevant_posts, followers_count)
-        
+        likes_ratio = self._calculate_likes_engagement_ratio(recent_posts, followers_count)
+        comments_ratio = self._calculate_comments_engagement_ratio(recent_posts, followers_count)
+        consistency_score = self._calculate_consistency_score(recent_posts, followers_count)
+      
         # Score composite pondéré
         engagement_score = (
             self.weight_likes_ratio * likes_ratio +
@@ -125,51 +125,67 @@ class EngagementScorer(BaseScorer):
         
         return engagement_score
     
-    def _filter_recent_posts(self, posts: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-        """
-        Filtre les posts dans la fenêtre d'analyse temporelle.
-        
-        Args:
-            posts: Liste de tous les posts récents
-            
-        Returns:
-            Posts dans la fenêtre d'analyse
-        """
-        if not posts:
-            return []
-        
-        cutoff_date = datetime.now() - timedelta(days=self.engagement_window_days)
-        filtered_posts = []
-        
-        for post in posts:
-            post_date = self._extract_post_date(post)
-            if post_date and post_date >= cutoff_date:
-                filtered_posts.append(post)
-        
-        return filtered_posts
     
     def _extract_post_date(self, post: Dict[str, Any]) -> Optional[datetime]:
-        """Extrait la date de publication d'un post."""
-        date_fields = ['taken_at', 'created_time', 'timestamp', 'date']
-        
+        """Extrait la date de publication d'un post Instagram."""
+        # Liste des champs possibles, ordre de priorité
+        date_fields = [
+            "posted_at",
+            "created_at",
+            ("json", "taken_at"),
+            ("json", "caption", "created_at")
+        ]
+
         for field in date_fields:
-            if field in post and post[field]:
-                try:
-                    if isinstance(post[field], datetime):
-                        return post[field]
-                    elif isinstance(post[field], (int, float)):
-                        return datetime.fromtimestamp(post[field])
-                    elif isinstance(post[field], str):
-                        # Tentative de parsing de différents formats
-                        for fmt in ['%Y-%m-%d', '%Y-%m-%d %H:%M:%S', '%Y-%m-%dT%H:%M:%S']:
-                            try:
-                                return datetime.strptime(post[field], fmt)
-                            except ValueError:
-                                continue
-                except Exception as e:
-                    logger.debug(f"Erreur parsing date {post[field]}: {str(e)}")
-        
+            try:
+                # Gestion des champs imbriqués
+                if isinstance(field, tuple):
+                    value = post
+                    for f in field:
+                        value = value.get(f)
+                        if value is None:
+                            break
+                else:
+                    value = post.get(field)
+
+                if not value:
+                    continue
+
+                # Si déjà datetime
+                if isinstance(value, datetime):
+                    return value
+
+                # Si timestamp int/float
+                if isinstance(value, (int, float)):
+                    if value > 1e10:  # probable millisecondes
+                        value = value / 1000
+                    return datetime.fromtimestamp(value)
+
+                # Si string ISO ou classique
+                if isinstance(value, str):
+                    # Essai ISO avec timezone
+                    try:
+                        return datetime.fromisoformat(value)
+                    except ValueError:
+                        pass
+
+                    # Autres formats courants
+                    for fmt in [
+                        "%Y-%m-%d %H:%M:%S.%f",  # microsecondes
+                        "%Y-%m-%d %H:%M:%S",
+                        "%Y-%m-%dT%H:%M:%S"
+                    ]:
+                        try:
+                            return datetime.strptime(value, fmt)
+                        except ValueError:
+                            continue
+
+            except Exception as e:
+                logger.debug(f"Erreur parsing date pour '{field}': {e}")
+
+        logger.debug(f"Aucune date trouvée pour le post {post.get('post_id')}")
         return None
+
     
     def _calculate_likes_engagement_ratio(self, posts: List[Dict[str, Any]], 
                                         followers_count: int) -> float:
@@ -186,7 +202,7 @@ class EngagementScorer(BaseScorer):
         likes_ratios = []
         
         for post in posts:
-            likes_count = self._safe_get(post, 'like_count', 0)
+            likes_count = self._safe_get(post, 'likes_count', 0)
             if isinstance(likes_count, (int, float)) and likes_count >= 0:
                 ratio = likes_count / followers_count
                 likes_ratios.append(ratio)
@@ -220,7 +236,7 @@ class EngagementScorer(BaseScorer):
         comments_ratios = []
         
         for post in posts:
-            comments_count = self._safe_get(post, 'comment_count', 0)
+            comments_count = self._safe_get(post, 'comments_count', 0)
             if isinstance(comments_count, (int, float)) and comments_count >= 0:
                 ratio = comments_count / followers_count
                 comments_ratios.append(ratio)
@@ -258,8 +274,8 @@ class EngagementScorer(BaseScorer):
         engagement_ratios = []
         
         for post in posts:
-            likes = self._safe_get(post, 'like_count', 0)
-            comments = self._safe_get(post, 'comment_count', 0)
+            likes = self._safe_get(post, 'likes_count', 0)
+            comments = self._safe_get(post, 'comments_count', 0)
             
             # Engagement total pondéré (commentaires valent plus)
             total_engagement = likes + (comments * 5)  # 1 commentaire = 5 likes
@@ -342,7 +358,7 @@ class EngagementScorer(BaseScorer):
     
     
     
-    def get_engagement_breakdown(self, user_data: Dict[str, Any]) -> Dict[str, Any]:
+    def get_engagement_breakdown(self, user_data: Dict[str, Any], user_posts:List[Dict[str, Any]]) -> Dict[str, Any]:
         """
         Fournit une décomposition détaillée du score d'engagement.
         
@@ -352,7 +368,7 @@ class EngagementScorer(BaseScorer):
         Returns:
             Dictionnaire avec le détail des métriques d'engagement
         """
-        recent_posts = self._safe_get(user_data, 'recent_posts', [])
+        recent_posts = user_posts if user_posts else []
         user_json = self._safe_get(user_data, 'json', {})
         
         if user_json and user_json.get('data', {}).get('user'):
@@ -368,19 +384,15 @@ class EngagementScorer(BaseScorer):
         if not recent_posts or followers_count <= 0:
             return {'error': 'Données insuffisantes pour analyse engagement'}
         
-        relevant_posts = self._filter_recent_posts(recent_posts)
-        
-        if not relevant_posts:
-            return {'error': 'Aucun post dans la fenêtre d\'analyse'}
         
         # Calcul des métriques détaillées
         likes_ratios = []
         comments_ratios = []
         engagement_ratios = []
         
-        for post in relevant_posts:
-            likes = self._safe_get(post, 'like_count', 0)
-            comments = self._safe_get(post, 'comment_count', 0)
+        for post in recent_posts:
+            likes = self._safe_get(post, 'likes_count', 0)
+            comments = self._safe_get(post, 'comments_count', 0)
             
             likes_ratio = likes / followers_count
             comments_ratio = comments / followers_count
@@ -399,7 +411,7 @@ class EngagementScorer(BaseScorer):
         # Calcul des scores normalisés
         likes_score = self._normalize_engagement_ratio(avg_likes_ratio, 'likes')
         comments_score = self._normalize_engagement_ratio(avg_comments_ratio, 'comments')
-        consistency_score = self._calculate_consistency_score(relevant_posts, followers_count)
+        consistency_score = self._calculate_consistency_score(recent_posts, followers_count)
         
         final_score = (
             self.weight_likes_ratio * likes_score +
@@ -411,7 +423,7 @@ class EngagementScorer(BaseScorer):
             'final_score': final_score,
             'analysis_period': {
                 'days_analyzed': self.engagement_window_days,
-                'posts_analyzed': len(relevant_posts),
+                'posts_analyzed': len(recent_posts),
                 'total_recent_posts': len(recent_posts)
             },
             'raw_metrics': {
@@ -463,7 +475,7 @@ class EngagementScorer(BaseScorer):
             'comments_engagement_level': comments_level
         }
     
-    def analyze_engagement_quality(self, user_data: Dict[str, Any]) -> Dict[str, Any]:
+    def analyze_engagement_quality(self, user_data: Dict[str, Any],  user_posts: List[Dict[str, Any]]) -> Dict[str, Any]:
         """
         Analyse complète de la qualité d'engagement avec insights et recommandations.
         
@@ -473,11 +485,11 @@ class EngagementScorer(BaseScorer):
         Returns:
             Analyse détaillée de l'engagement
         """
-        score = self.calculate_safe(user_data)
+        score = self.calculate_safe(user_data,user_posts)
         if score is None:
             return {'error': 'Impossible de calculer le score d\'engagement'}
         
-        breakdown = self.get_engagement_breakdown(user_data)
+        breakdown = self.get_engagement_breakdown(user_data,user_posts)
         if 'error' in breakdown:
             return breakdown
         
@@ -499,7 +511,7 @@ class EngagementScorer(BaseScorer):
             description = 'Très faible engagement - Communauté inactive'
         
         # Analyse des tendances temporelles si possible
-        temporal_analysis = self._analyze_engagement_trends(user_data)
+        temporal_analysis = self._analyze_engagement_trends(user_data,user_posts)
         
         # Identification des forces et faiblesses
         normalized_scores = breakdown.get('normalized_scores', {})
@@ -527,12 +539,12 @@ class EngagementScorer(BaseScorer):
             'weaknesses': weaknesses,
             'recommendations': recommendations,
             'audience_activity_level': self._assess_audience_activity(breakdown),
-            'content_performance_insights': self._analyze_content_performance(user_data)
+            'content_performance_insights': self._analyze_content_performance(user_data,user_posts)
         }
     
-    def _analyze_engagement_trends(self, user_data: Dict[str, Any]) -> Dict[str, Any]:
+    def _analyze_engagement_trends(self, user_data: Dict[str, Any], user_posts: List[Dict[str, Any]]) -> Dict[str, Any]:
         """Analyse les tendances temporelles d'engagement."""
-        recent_posts = self._safe_get(user_data, 'recent_posts', [])
+        recent_posts = user_posts if user_posts else []
         user_json = self._safe_get(user_data, 'json', {})
         
         if user_json and user_json.get('data', {}).get('user'):
@@ -592,8 +604,8 @@ class EngagementScorer(BaseScorer):
         
         total_engagement = 0
         for post in posts:
-            likes = self._safe_get(post, 'like_count', 0)
-            comments = self._safe_get(post, 'comment_count', 0)
+            likes = self._safe_get(post, 'likes_count', 0)
+            comments = self._safe_get(post, 'comments_count', 0)
             total_engagement += likes + (comments * 5)  # Commentaires pondérés
         
         return total_engagement / (len(posts) * followers_count)
@@ -688,9 +700,9 @@ class EngagementScorer(BaseScorer):
         else:
             return 'surface_level'
     
-    def _analyze_content_performance(self, user_data: Dict[str, Any]) -> Dict[str, Any]:
+    def _analyze_content_performance(self, user_data: Dict[str, Any], user_posts: List[Dict[str, Any]]) -> Dict[str, Any]:
         """Analyse la performance du contenu pour identifier les patterns."""
-        recent_posts = self._safe_get(user_data, 'recent_posts', [])
+        recent_posts = user_posts if user_posts else []
         followers_count = self._safe_get(user_data, 'followers_count', 1)
         
         if len(recent_posts) < 3:
@@ -699,12 +711,12 @@ class EngagementScorer(BaseScorer):
         # Calcul des métriques par post
         post_performances = []
         for post in recent_posts:
-            likes = self._safe_get(post, 'like_count', 0)
-            comments = self._safe_get(post, 'comment_count', 0)
+            likes = self._safe_get(post, 'likes_count', 0)
+            comments = self._safe_get(post, 'comments_count', 0)
             engagement_ratio = (likes + comments * 5) / followers_count
             
             post_performances.append({
-                'post_id': self._safe_get(post, 'id', 'unknown'),
+                'post_id': self._safe_get(post, 'post_id', 'unknown'),
                 'engagement_ratio': engagement_ratio,
                 'likes': likes,
                 'comments': comments,
