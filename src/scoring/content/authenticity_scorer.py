@@ -37,7 +37,7 @@ class AuthenticityScorer(BaseScorer):
     Score final: combinaison pondérée normalisée entre 0 et 1
     """
     
-    REQUIRED_FIELDS = ['bio', 'recent_posts', 'follower_count', 'following_count']
+    #REQUIRED_FIELDS = ['bio', 'recent_posts', 'follower_count', 'following_count']
     OUTPUT_RANGE = (0.0, 1.0)
     
     def __init__(self, config: Dict[str, Any]):
@@ -148,7 +148,7 @@ class AuthenticityScorer(BaseScorer):
             'no_variance': 'Aucune variation dans les horaires'
         }
     
-    def calculate(self, user_data: Dict[str, Any]) -> float:
+    def calculate(self, user_data: Dict[str, Any], user_posts:List[Dict[str,Any]]) -> float:
         """
         Calcule le score d'authenticité pour un utilisateur.
         
@@ -158,11 +158,30 @@ class AuthenticityScorer(BaseScorer):
         Returns:
             Score d'authenticité entre 0 et 1
         """
+
+        # Tentative d'extraction depuis la structure JSON complète d'abord
+        user_json = self._safe_get(user_data, 'json', {})
+        
+        if user_json and user_json.get('data', {}).get('user'):
+            # Utilisation de la structure JSON complète
+            user_info = user_json['data']['user']
+            bio = self._safe_get(user_info, 'biography', '')    
+            follower_count = self._safe_get(user_info, 'edge_followed_by', {}).get('count', 0)
+            following_count = self._safe_get(user_info, 'edge_follow', {}).get('count', 0)
+            logger.debug("Utilisation des données JSON complètes")
+        else:
+            # Fallback sur les champs directs si JSON non disponible
+            bio = self._safe_get(user_data, 'bio', '')
+            following_count = self._safe_get(user_data, 'followers_count', 0)
+            following_count = self._safe_get(user_data, 'following_count', 0)
+      
+            
+            logger.debug("Utilisation des champs directs (JSON non disponible)")
+        
+
         # Extraction des données
-        bio = self._safe_get(user_data, 'bio', '')
-        recent_posts = self._safe_get(user_data, 'recent_posts', [])
-        follower_count = self._safe_get(user_data, 'follower_count', 0)
-        following_count = self._safe_get(user_data, 'following_count', 0)
+        recent_posts = user_posts if user_posts else []
+      
         
         if len(recent_posts) < self.min_posts_for_analysis:
             logger.warning(f"Pas assez de posts pour analyse authenticité: {len(recent_posts)}")
@@ -367,68 +386,123 @@ class AuthenticityScorer(BaseScorer):
         
         return min(avg_personality * 0.8 + consistency_bonus * 0.2, 1.0)
     
+
+    def _extract_post_timestamp(self, post: Dict[str, Any]) -> Optional[datetime]:
+        """Extrait le timestamp d'un post."""
+        timestamp_fields = [
+            "posted_at",
+            "created_at",
+            ("json", "taken_at"),
+            ("json", "caption", "created_at")
+        ]
+        
+        for field in timestamp_fields:
+            try:
+                # Gestion des champs imbriqués
+                if isinstance(field, tuple):
+                    value = post
+                    for f in field:
+                        if isinstance(value, dict):
+                            value = value.get(f)
+                        else:
+                            value = None
+                            break
+                else:
+                    value = post.get(field)
+
+                if not value:
+                    continue
+
+                # Si c'est déjà un datetime
+                if isinstance(value, datetime):
+                    return value
+
+                # Si c'est un timestamp int/float
+                if isinstance(value, (int, float)):
+                    # Conversion des millisecondes en secondes si nécessaire
+                    if value > 1e10:
+                        value = value / 1000
+                    return datetime.fromtimestamp(value)
+
+                # Si c'est une chaîne de caractères
+                if isinstance(value, str):
+                    # Essai ISO avec timezone
+                    try:
+                        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+                    except ValueError:
+                        pass
+
+                    # Autres formats courants
+                    for fmt in [
+                        "%Y-%m-%d %H:%M:%S.%f",  # microsecondes
+                        "%Y-%m-%d %H:%M:%S",
+                        "%Y-%m-%dT%H:%M:%S"
+                    ]:
+                        try:
+                            return datetime.strptime(value, fmt)
+                        except ValueError:
+                            continue
+
+            except Exception as e:
+                logger.debug(f"Erreur parsing timestamp pour '{field}': {e}")
+
+        logger.debug(f"Aucun timestamp trouvé pour le post {post.get('post_id')}")
+        return None
+
+
+
     def _analyze_temporal_spontaneity(self, posts: List[Dict[str, Any]]) -> float:
-        """Analyse la spontanéité temporelle des publications."""
+        """Analyse la spontanéité temporelle des publications Instagram."""
+        
         if len(posts) < 3:
             return 0.5
-        
-        # Extraction des timestamps
-        timestamps = []
+
+        # Extraction robuste des timestamps avec la même logique que _extract_post_timestamp
+        timestamps: List[datetime] = []
         for post in posts:
-            if 'timestamp' in post or 'created_at' in post:
-                timestamp_str = post.get('timestamp') or post.get('created_at')
-                if timestamp_str:
-                    try:
-                        if isinstance(timestamp_str, str):
-                            timestamp = datetime.fromisoformat(timestamp_str.replace('Z', '+00:00'))
-                        else:
-                            timestamp = timestamp_str
-                        timestamps.append(timestamp)
-                    except:
-                        continue
-        
+            ts = self._extract_post_timestamp(post) 
+            if ts:
+                timestamps.append(ts)
+
         if len(timestamps) < 3:
-            return 0.5  # Pas assez de données temporelles
-        
+            return 0.5  # Pas assez de données temporelles fiables
+
         # Tri chronologique
         timestamps.sort()
-        
-        # Analyse des patterns temporels
         spontaneity_score = 1.0
-        
-        # 1. Régularité excessive (suspect)
-        intervals = [(timestamps[i+1] - timestamps[i]).total_seconds() 
+
+        # 1. Régularité des intervalles
+        intervals = [(timestamps[i+1] - timestamps[i]).total_seconds()
                     for i in range(len(timestamps)-1)]
-        
+
         if len(intervals) > 1:
             interval_variance = np.var(intervals)
             interval_mean = np.mean(intervals)
-            
+
             if interval_mean > 0:
                 regularity_coefficient = interval_variance / (interval_mean ** 2)
-                
-                # Trop régulier = suspect
-                if regularity_coefficient < 0.1:
+
+                if regularity_coefficient < 0.1:  # Trop régulier
                     spontaneity_score -= 0.4
-                # Trop irrégulier = aussi suspect
-                elif regularity_coefficient > 10:
+                elif regularity_coefficient > 10:  # Trop aléatoire
                     spontaneity_score -= 0.2
-        
-        # 2. Publications nocturnes fréquentes (suspect pour profils normaux)
+
+        # 2. Activité nocturne (2h–5h du matin)
         night_posts = sum(1 for ts in timestamps if 2 <= ts.hour <= 5)
         night_ratio = night_posts / len(timestamps)
-        if night_ratio > 0.3:  # Plus de 30% de posts la nuit
+        if night_ratio > 0.3:
             spontaneity_score -= night_ratio * 0.3
-        
-        # 3. Rafales de publications (burst posting)
+
+        # 3. Rafales de posts
         burst_penalty = self._detect_burst_posting(timestamps)
         spontaneity_score -= burst_penalty
-        
+
         # 4. Variation dans les jours de la semaine
         weekday_distribution = self._analyze_weekday_distribution(timestamps)
         spontaneity_score += weekday_distribution * 0.2
-        
+
         return max(0.0, min(1.0, spontaneity_score))
+
     
     def _extract_profile_themes(self, text: str) -> Set[str]:
         """Extrait les thèmes d'un texte de profil."""
@@ -870,11 +944,8 @@ class AuthenticityScorer(BaseScorer):
                     return caption_data
         return ''
     
-    def get_required_fields(self) -> List[str]:
-        """Retourne les champs requis pour ce scorer."""
-        return self.REQUIRED_FIELDS
     
-    def get_authenticity_breakdown(self, user_data: Dict[str, Any]) -> Dict[str, Any]:
+    def get_authenticity_breakdown(self, user_data: Dict[str, Any], user_posts:List[Dict[str,Any]]) -> Dict[str, Any]:
         """
         Fournit une analyse détaillée du score d'authenticité.
         
@@ -884,13 +955,30 @@ class AuthenticityScorer(BaseScorer):
         Returns:
             Analyse détaillée de l'authenticité
         """
-        if not self._validate_input_data(user_data):
-            return {'error': 'Données insuffisantes pour analyse authenticité'}
         
-        bio = self._safe_get(user_data, 'bio', '')
-        recent_posts = self._safe_get(user_data, 'recent_posts', [])
-        follower_count = self._safe_get(user_data, 'follower_count', 0)
-        following_count = self._safe_get(user_data, 'following_count', 0)
+        
+        # Tentative d'extraction depuis la structure JSON complète d'abord
+        user_json = self._safe_get(user_data, 'json', {})
+        
+        if user_json and user_json.get('data', {}).get('user'):
+            # Utilisation de la structure JSON complète
+            user_info = user_json['data']['user']
+            bio = self._safe_get(user_info, 'biography', '')    
+            follower_count = self._safe_get(user_info, 'edge_followed_by', {}).get('count', 0)
+            following_count = self._safe_get(user_info, 'edge_follow', {}).get('count', 0)
+            logger.debug("Utilisation des données JSON complètes")
+        else:
+            # Fallback sur les champs directs si JSON non disponible
+            bio = self._safe_get(user_data, 'bio', '')
+            following_count = self._safe_get(user_data, 'followers_count', 0)
+            following_count = self._safe_get(user_data, 'following_count', 0)
+      
+            
+            logger.debug("Utilisation des champs directs (JSON non disponible)")
+        
+
+        # Extraction des données
+        recent_posts = user_posts if user_posts else []
         
         # Calcul des scores composants
         profile_consistency = self._analyze_profile_consistency(bio, recent_posts)

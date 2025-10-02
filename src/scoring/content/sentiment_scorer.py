@@ -224,7 +224,7 @@ class SentimentScorer(BaseScorer):
             re.compile(r'\bpourquoi\s+(je|i)\b|\bcomment\s+(je|i)\b', re.IGNORECASE)
         ]
     
-    def calculate(self, user_data: Dict[str, Any]) -> float:
+    def calculate(self, user_data: Dict[str, Any], user_posts:List[Dict[str,Any]]) -> float:
         """
         Calcule le score de sentiment pour un utilisateur.
         
@@ -236,7 +236,7 @@ class SentimentScorer(BaseScorer):
         """
         # Extraction des données
         bio = self._safe_get(user_data, 'bio', '')
-        recent_posts = self._safe_get(user_data, 'recent_posts', [])
+        recent_posts = user_posts if user_posts else []
         
         if not recent_posts:
             logger.warning("Aucun post récent pour analyse sentiment")
@@ -670,27 +670,66 @@ class SentimentScorer(BaseScorer):
     
     def _extract_post_timestamp(self, post: Dict[str, Any]) -> Optional[datetime]:
         """Extrait le timestamp d'un post."""
-        timestamp_fields = ['timestamp', 'created_at', 'taken_at']
+        timestamp_fields = [
+            "posted_at",
+            "created_at",
+            ("json", "taken_at"),
+            ("json", "caption", "created_at")
+        ]
         
         for field in timestamp_fields:
-            if field in post and post[field]:
-                try:
-                    timestamp_value = post[field]
-                    if isinstance(timestamp_value, str):
-                        # Tentative de parsing ISO format
-                        timestamp = datetime.fromisoformat(timestamp_value.replace('Z', '+00:00'))
-                    elif isinstance(timestamp_value, (int, float)):
-                        # Unix timestamp
-                        timestamp = datetime.fromtimestamp(timestamp_value)
-                    else:
-                        timestamp = timestamp_value
-                    
-                    return timestamp
-                except Exception as e:
-                    logger.debug(f"Erreur parsing timestamp {field}: {str(e)}")
+            try:
+                # Gestion des champs imbriqués
+                if isinstance(field, tuple):
+                    value = post
+                    for f in field:
+                        if isinstance(value, dict):
+                            value = value.get(f)
+                        else:
+                            value = None
+                            break
+                else:
+                    value = post.get(field)
+
+                if not value:
                     continue
-        
+
+                # Si c'est déjà un datetime
+                if isinstance(value, datetime):
+                    return value
+
+                # Si c'est un timestamp int/float
+                if isinstance(value, (int, float)):
+                    # Conversion des millisecondes en secondes si nécessaire
+                    if value > 1e10:
+                        value = value / 1000
+                    return datetime.fromtimestamp(value)
+
+                # Si c'est une chaîne de caractères
+                if isinstance(value, str):
+                    # Essai ISO avec timezone
+                    try:
+                        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+                    except ValueError:
+                        pass
+
+                    # Autres formats courants
+                    for fmt in [
+                        "%Y-%m-%d %H:%M:%S.%f",  # microsecondes
+                        "%Y-%m-%d %H:%M:%S",
+                        "%Y-%m-%dT%H:%M:%S"
+                    ]:
+                        try:
+                            return datetime.strptime(value, fmt)
+                        except ValueError:
+                            continue
+
+            except Exception as e:
+                logger.debug(f"Erreur parsing timestamp pour '{field}': {e}")
+
+        logger.debug(f"Aucun timestamp trouvé pour le post {post.get('post_id')}")
         return None
+
     
     def _detect_emotional_recovery(self, sentiments: List[float]) -> float:
         """Détecte la récupération émotionnelle après périodes difficiles."""
@@ -763,11 +802,8 @@ class SentimentScorer(BaseScorer):
                     return caption_data
         return ''
     
-    def get_required_fields(self) -> List[str]:
-        """Retourne les champs requis pour ce scorer."""
-        return self.REQUIRED_FIELDS
     
-    def get_sentiment_breakdown(self, user_data: Dict[str, Any]) -> Dict[str, Any]:
+    def get_sentiment_breakdown(self, user_data: Dict[str, Any], user_posts: List[Dict[str, Any]]) -> Dict[str, Any]:
         """
         Fournit une analyse détaillée du score de sentiment.
         
@@ -777,11 +813,9 @@ class SentimentScorer(BaseScorer):
         Returns:
             Analyse détaillée du sentiment
         """
-        if not self._validate_input_data(user_data):
-            return {'error': 'Données insuffisantes pour analyse sentiment'}
         
         bio = self._safe_get(user_data, 'bio', '')
-        recent_posts = self._safe_get(user_data, 'recent_posts', [])
+        recent_posts = user_posts if user_posts else []
         
         # Calcul des scores composants
         global_sentiment = self._analyze_global_sentiment(bio, recent_posts)

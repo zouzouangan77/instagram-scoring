@@ -161,7 +161,7 @@ class QualityScorer(BaseScorer):
             re.compile(r'(giveaway|concours|gratuit|free)', re.IGNORECASE)
         ]
     
-    def calculate(self, user_data: Dict[str, Any]) -> float:
+    def calculate(self, user_data: Dict[str, Any],user_posts:List[Dict[str,Any]]) -> float:
         """
         Calcule le score de qualité du contenu pour un utilisateur.
         
@@ -173,7 +173,7 @@ class QualityScorer(BaseScorer):
         """
         # Extraction des données textuelles
         bio = self._safe_get(user_data, 'bio', '')
-        recent_posts = self._safe_get(user_data, 'recent_posts', [])
+        recent_posts = user_posts if user_posts else []
         
         if not recent_posts:
             logger.warning("Aucun post récent pour l'analyse de qualité")
@@ -1083,7 +1083,7 @@ class QualityScorer(BaseScorer):
         """Retourne les champs requis pour ce scorer."""
         return self.REQUIRED_FIELDS
     
-    def get_quality_breakdown(self, user_data: Dict[str, Any]) -> Dict[str, Any]:
+    def get_quality_breakdown(self, user_data: Dict[str, Any], user_posts:List[Dict[str,Any]]) -> Dict[str, Any]:
         """
         Fournit une analyse détaillée du score de qualité.
         
@@ -1097,7 +1097,7 @@ class QualityScorer(BaseScorer):
             return {'error': 'Données insuffisantes pour analyse qualité'}
         
         bio = self._safe_get(user_data, 'bio', '')
-        recent_posts = self._safe_get(user_data, 'recent_posts', [])
+        recent_posts = user_posts if user_posts else []
         
         # Calcul des scores composants
         linguistic_score = self._analyze_linguistic_richness(bio, recent_posts)
