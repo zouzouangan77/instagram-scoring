@@ -18,6 +18,7 @@ from datetime import datetime, timedelta
 
 from ..core.base_scorer import BaseScorer
 from ..core.score_registry import register_scorer
+from ..core.keywords import KeywordManager, ProfileThemes
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +49,11 @@ class AuthenticityScorer(BaseScorer):
             config: Configuration contenant poids et paramètres d'analyse
         """
         super().__init__(config)
+
+        self.keyword_manager = KeywordManager()
+        self.profile_theme= ProfileThemes()
+
+        
         
         # Poids des composants
         self.weight_profile_consistency = self.weights.get('profile_consistency', 0.25)
@@ -63,91 +69,18 @@ class AuthenticityScorer(BaseScorer):
         self.commercial_threshold = self.params.get('commercial_threshold', 0.6)
         self.min_posts_for_analysis = self.params.get('min_posts_for_analysis', 5)
         
-        # Initialisation des patterns de détection
-        self._initialize_authenticity_patterns()
+        # Récupération des mots-clés et patterns du KeywordManager
+        self.commercial_patterns = self.keyword_manager.get_commercial_patterns()
+        self.bot_patterns = self.keyword_manager.get_bot_patterns()
+        self.personal_authenticity_indicators = self.keyword_manager.get_personal_authencity_patterns()
+        self.natural_language_indicators = self.keyword_manager.get_natural_language_patterns()
+        self.suspicious_temporal_patterns = self.keyword_manager.get_suspicious_temporal_patterns()
+        
+
         
         logger.debug("AuthenticityScorer initialisé")
     
-    def _initialize_authenticity_patterns(self):
-        """Initialise les patterns pour la détection d'authenticité."""
-        
-        # Patterns de contenu sponsorisé/commercial
-        self.commercial_patterns = [
-            # Mentions explicites
-            re.compile(r'\b(sponsorisé|sponsored|pub|ad|partenariat|partnership)\b', re.IGNORECASE),
-            re.compile(r'\b(promo|promotion|discount|réduction|offre)\b', re.IGNORECASE),
-            re.compile(r'\b(code\s+promo|promo\s+code|discount\s+code)\b', re.IGNORECASE),
-            
-            # Appels à l'achat
-            re.compile(r'\b(acheter|buy|shop|commande|order|purchase)\b', re.IGNORECASE),
-            re.compile(r'\b(lien\s+en\s+bio|link\s+in\s+bio|swipe\s+up)\b', re.IGNORECASE),
-            re.compile(r'\b(disponible\s+sur|available\s+at|shop\s+now)\b', re.IGNORECASE),
-            
-            # Hashtags commerciaux
-            re.compile(r'#(ad|pub|sponsored|promo|affiliate|collab)', re.IGNORECASE),
-            
-            # Language de marketing
-            re.compile(r'\b(révolutionnaire|revolutionary|innovation|breakthrough)\b', re.IGNORECASE),
-            re.compile(r'\b(garantie|guarantee|résultats|results|efficace|effective)\b', re.IGNORECASE)
-        ]
-        
-        # Patterns de contenu automatisé/bot
-        self.bot_patterns = [
-            # Répétitions mécaniques
-            re.compile(r'(.{10,50})\1{2,}'),  # Répétition de segments
-            re.compile(r'\b(follow\s+for\s+follow|f4f|l4l|like\s+for\s+like)\b', re.IGNORECASE),
-            
-            # Templates génériques
-            re.compile(r'\b(good\s+morning|bonjour)\s+(everyone|tous)', re.IGNORECASE),
-            re.compile(r'\b(have\s+a\s+great\s+day|bonne\s+journée)\b', re.IGNORECASE),
-            re.compile(r'\b(thanks\s+for\s+following|merci\s+de\s+me\s+suivre)\b', re.IGNORECASE),
-            
-            # Emojis excessifs (pattern approximatif)
-            re.compile(r'[\u{1F600}-\u{1F64F}][\u{1F600}-\u{1F64F}][\u{1F600}-\u{1F64F}]+'),
-            
-            # Hashtags excessifs
-            re.compile(r'(#\w+\s*){10,}')  # Plus de 10 hashtags consécutifs
-        ]
-        
-        # Indicators d'authenticité personnelle
-        self.personal_authenticity_indicators = [
-            # Expressions personnelles
-            re.compile(r'\b(je\s+pense|i\s+think|mon\s+opinion|my\s+opinion)\b', re.IGNORECASE),
-            re.compile(r'\b(pour\s+moi|for\s+me|à\s+mon\s+avis|in\s+my\s+view)\b', re.IGNORECASE),
-            re.compile(r'\b(j\'ai\s+vécu|i\s+experienced|ma\s+vie|my\s+life)\b', re.IGNORECASE),
-            
-            # Émotions authentiques
-            re.compile(r'\b(ému|touché|moved|grateful|reconnaissant)\b', re.IGNORECASE),
-            re.compile(r'\b(fier|proud|heureux|happy|triste|sad)\b', re.IGNORECASE),
-            
-            # Détails personnels
-            re.compile(r'\b(ma\s+famille|my\s+family|mes\s+enfants|my\s+kids)\b', re.IGNORECASE),
-            re.compile(r'\b(chez\s+moi|at\s+home|mon\s+travail|my\s+work)\b', re.IGNORECASE),
-        ]
-        
-        # Vocabulary naturel vs artificiel
-        self.natural_language_indicators = {
-            'contractions': [
-                r'\b(j\'ai|j\'étais|c\'est|n\'est|don\'t|can\'t|won\'t)\b',
-                r'\b(I\'m|you\'re|we\'re|they\'re|I\'ve|you\'ve)\b'
-            ],
-            'informal_expressions': [
-                r'\b(ouais|yeah|genre|like|vraiment|really|super|awesome)\b',
-                r'\b(du coup|so|alors|well|bon|good|ok|okay)\b'
-            ],
-            'hesitations': [
-                r'\b(euh|um|hmm|well|bon|enfin|actually)\b'
-            ]
-        }
-        
-        # Patterns temporels suspects
-        self.suspicious_temporal_patterns = {
-            'too_regular': 'Publications à intervalles trop réguliers',
-            'night_posting': 'Publications fréquentes la nuit',
-            'burst_posting': 'Rafales de publications',
-            'no_variance': 'Aucune variation dans les horaires'
-        }
-    
+   
     def calculate(self, user_data: Dict[str, Any], user_posts:List[Dict[str,Any]]) -> float:
         """
         Calcule le score d'authenticité pour un utilisateur.
@@ -172,7 +105,7 @@ class AuthenticityScorer(BaseScorer):
         else:
             # Fallback sur les champs directs si JSON non disponible
             bio = self._safe_get(user_data, 'bio', '')
-            following_count = self._safe_get(user_data, 'followers_count', 0)
+            follower_count = self._safe_get(user_data, 'followers_count', 0)
             following_count = self._safe_get(user_data, 'following_count', 0)
       
             
@@ -220,7 +153,7 @@ class AuthenticityScorer(BaseScorer):
             return 0.5  # Score neutre si pas de bio
         
         # Extraction des thèmes/intérêts de la bio
-        bio_themes = self._extract_profile_themes(bio)
+        bio_themes = self.profile_theme.extract_themes(bio)
         bio_tone = self._analyze_text_tone(bio)
         
         # Analyse des posts pour cohérence
@@ -232,7 +165,7 @@ class AuthenticityScorer(BaseScorer):
                 continue
             
             # Cohérence thématique
-            post_themes = self._extract_profile_themes(caption)
+            post_themes = self.profile_theme.extract_themes(caption)
             theme_overlap = len(bio_themes.intersection(post_themes))
             theme_consistency = theme_overlap / max(len(bio_themes), 1) if bio_themes else 0
             
@@ -357,11 +290,11 @@ class AuthenticityScorer(BaseScorer):
                     text_authenticity += 0.15
             
             # 2. Language naturel (contractions, expressions informelles)
-            for category, patterns in self.natural_language_indicators.items():
-                for pattern in patterns:
-                    if re.search(pattern, text, re.IGNORECASE):
-                        text_authenticity += 0.1
-                        break
+          
+            for pattern in self.natural_language_indicators:
+                if re.search(pattern, text):
+                    text_authenticity += 0.1
+                    break
             
             # 3. Vulnérabilité et authenticité émotionnelle
             vulnerability_score = self._detect_vulnerability_indicators(text)
@@ -504,32 +437,6 @@ class AuthenticityScorer(BaseScorer):
         return max(0.0, min(1.0, spontaneity_score))
 
     
-    def _extract_profile_themes(self, text: str) -> Set[str]:
-        """Extrait les thèmes d'un texte de profil."""
-        if not text:
-            return set()
-        
-        theme_keywords = {
-            'photography': r'\b(photo|photographie|photographer|appareil|camera)\b',
-            'travel': r'\b(voyage|travel|trip|aventure|explorer|discover)\b',
-            'food': r'\b(cuisine|food|restaurant|chef|cooking|manger)\b',
-            'fitness': r'\b(fitness|sport|gym|training|musculation|yoga)\b',
-            'fashion': r'\b(mode|fashion|style|look|outfit|clothes)\b',
-            'art': r'\b(art|artistique|créatif|design|painting|drawing)\b',
-            'music': r'\b(musique|music|musician|chant|guitar|piano)\b',
-            'business': r'\b(business|entrepreneur|company|startup|work)\b',
-            'family': r'\b(famille|family|kids|enfants|parents|maman|papa)\b',
-            'lifestyle': r'\b(lifestyle|vie|life|quotidien|daily|routine)\b'
-        }
-        
-        text_lower = text.lower()
-        detected_themes = set()
-        
-        for theme, pattern in theme_keywords.items():
-            if re.search(pattern, text_lower):
-                detected_themes.add(theme)
-        
-        return detected_themes
     
     def _analyze_text_tone(self, text: str) -> Dict[str, float]:
         """Analyse le ton d'un texte."""
@@ -765,7 +672,7 @@ class AuthenticityScorer(BaseScorer):
                 r'\bsa\b.*\bplace\b',  # "sa place" au lieu de "à sa place"
                 r'\ba\b.*\bsa\b.*\bplace\b',  # Correction possible
                 r'\bteh\b|\bthing\b',  # Typos anglais courants
-                r'\w{3,}\w\1+',  # Lettres doublées par erreur
+                r'\w{3,}\w+',  # Lettres doublées par erreur
             ]
             
             for pattern in typo_patterns:
@@ -970,7 +877,7 @@ class AuthenticityScorer(BaseScorer):
         else:
             # Fallback sur les champs directs si JSON non disponible
             bio = self._safe_get(user_data, 'bio', '')
-            following_count = self._safe_get(user_data, 'followers_count', 0)
+            follower_count = self._safe_get(user_data, 'followers_count', 0)
             following_count = self._safe_get(user_data, 'following_count', 0)
       
             
@@ -1155,11 +1062,12 @@ class AuthenticityScorer(BaseScorer):
             
             # Language naturel
             natural_count = 0
-            for category, patterns in self.natural_language_indicators.items():
-                for pattern in patterns:
-                    if re.search(pattern, text, re.IGNORECASE):
-                        natural_count += 1
-                        break
+             
+            for pattern in self.natural_language_indicators:
+                if re.search(pattern, text):
+                    natural_count += 1
+                    break
+                
             if natural_count > 0:
                 indicators['natural_language'] += 1
             
