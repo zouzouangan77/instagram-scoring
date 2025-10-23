@@ -5,7 +5,7 @@ Séparé pour faciliter la maintenance et les tests
 """
 
 import re
-from typing import List, Dict, Pattern, Set
+from typing import List, Dict, Pattern, Set, Optional, Any
 
 
 class ReligiousKeywords:
@@ -900,6 +900,354 @@ class StudentPatterns:
     def get_compiled_patterns(cls) -> List[Pattern]:
         """Retourne les patterns compilés"""
         return [re.compile(pattern, re.IGNORECASE) for pattern in cls.RAW_PATTERNS]
+
+
+class CityIndicators:
+    """Classe définissant les indicateurs géographiques par ville"""
+    
+    # Configuration des villes avec leurs indicateurs
+    CITIES_CONFIG = {
+        'rouen': {
+            'name': 'Rouen',
+            'aliases': [
+                'rouen', 'rouennais', 'rouennaise', 'rouannais', 'rouannaise',
+                'rouen city', 'ville de rouen', 'rouen centre', 'rouen métropole', 'rouen normandie'
+            ],
+            'region': [
+                'normandie', 'haute-normandie', 'metropole rouen normandie'
+            ],
+            'department': [
+                'seine-maritime', 'seinemaritime', '76', 'département 76'
+            ],
+            'postal_codes':list(range(76000, 77000)),
+            'landmarks': [
+                'cathédrale de rouen', 'cathédrale notre-dame de rouen', 'gros horloge',
+                'place du vieux marché', 'jardin des plantes', 'musée des beaux-arts',
+                'musée corneille', 'musée flandre', 'palais de justice de rouen',
+                'seine', 'pont flaubert', 'pont boieldieu', 'pont corneille',
+                'quai de seine', 'vieux rouen', 'rue eau de robec', 'aître saint-maclou',
+                'tour des archives', 'hôtel de ville de rouen', 'chapelle corneille',
+                'quais rive droite', 'quais rive gauche', 'église sainte-jeanne d’arc',
+                'panorama de la côte sainte-catherine'
+            ],
+            'universities': [
+                'université de rouen', 'université rouen normandie', 'insa rouen',
+                'insa rouen normandie', 'esigelec', 'neoma business school rouen',
+                'neoma rouen', 'esc rouen', 'iae rouen', 'cesi rouen', 'ensa rouen',
+                'esitpa', 'iscom rouen', 'iseg rouen', 'ecole supérieure de commerce rouen',
+                'ecole d’architecture de rouen', 'supinfo rouen', 'ehesp rouen',
+                'fac de droit rouen', 'fac de médecine rouen', 'fac de lettres rouen'
+            ],
+            'schools': [
+                'lycée corneille', 'lycée jeanne d’arc', 'lycée gustave flaubert',
+                'lycée val de seine', 'lycée emile zola', 'lycée jean-baptiste de la salle',
+                'lycée pierre corneille', 'lycée saint-victrice', 'lycée boieldieu',
+                'lycée descartes', 'collège camus', 'collège andré maurois', 'collège rol tundé'
+            ],
+            'neighborhoods': [
+                'centre-ville', 'saint-sever', 'grammont', 'saint-marc', 'croix de pierre',
+                'europe', 'sapins', 'jardin des plantes', 'bihorel', 'mont-saint-aignan',
+                'sotteville-lès-rouen', 'le petit-quevilly', 'le grand-quevilly',
+                'saint-étienne-du-rouvray', 'maromme', 'darnétal', 'bois-guillaume',
+                'bapeaume', 'chartreux', 'la grand-mare', 'rive gauche', 'rive droite'
+            ],
+            'transport': [
+                'métrobus', 'astuce', 'réseau astuce', 'bus astuce', 't1', 't2', 't3', 't4',
+                'teor', 'tram rouen', 'metro rouen', 'gare rouen rive droite', 'gare de rouen',
+                'gare rive gauche', 'arrêt théâtre des arts', 'arrêt hôtel de ville',
+                'arrêt saint-sever', 'station palais de justice', 'station boulingrin',
+                'station technopôle'
+            ],
+            'hashtags': [
+                '#rouen', '#rouencity', '#rouenmaville', '#rouennais', '#rouennaise',
+                '#jaimerouen', '#normandie', '#hautenormandie', '#seinemaritime',
+                '#iloverouen', '#rouenlife', '#rouenstyle', '#visitrouen', '#rouentourisme',
+                '#rouenbynight', '#rouenphoto', '#rouenmetropole', '#rouenarmada',
+                '#armadarouen', '#rouenlove', '#rouenimpressionniste', '#rouencentre'
+            ],
+            'local_expressions': [
+                'aller au vieux marché', 'monter la côte sainte-catherine',
+                'balade sur les quais', 'métro t1', 'marché saint-marc', 'boire un verre aux quais',
+                'se balader rue du gros horloge', 'manger au vieux marché', 'faire un tour à l’armada',
+                'prendre le teor', 'aller à saint-sever', 'prendre le métro astuce'
+            ],
+            'events': [
+                'armada', 'armada de rouen', 'foire saint-romain', 'panorama xxl',
+                'festival normandie impressionniste', 'rouen impressionnée',
+                'terrasses du vieux marché', 'noël à rouen', 'marché de noël rouen',
+                'rouen sur mer', 'les nuits impressionnistes', 'armada de la liberté',
+                'rouen capitale normande'
+            ],
+            'organizations': [
+                'rouen métropole', 'métropole rouen normandie', 'ville de rouen',
+                'office de tourisme de rouen', 'crous rouen', 'préfecture de seine-maritime',
+                'agglo rouennaise', 'mairie de rouen', 'cci rouen', 'palais des sports rouen',
+                'rouen business school', 'club des entrepreneurs de rouen',
+                'chambre des métiers de rouen'
+            ],
+            'sports': [
+                'rouen hockey élite 76', 'dragons de rouen', 'stade rouennais',
+                'fc rouen', 'fc rouen 1899', 'rouen métropole basket', 'rugby club de rouen',
+                'rc rouen', 'marathon de rouen', 'semi-marathon de rouen', 'trail de rouen',
+                'course de l’armada', 'basket club rouen', 'club nautique rouen'
+            ],
+            'cultural_references': [
+                'jeanne d’arc', 'claude monet', 'pierre corneille', 'gustave flaubert',
+                'armada de la liberté', 'impressionnisme rouen', 'théâtre des arts',
+                'opéra de rouen normandie', 'musée corneille', 'cinéma omnia', 'cinéma ugc rouen'
+            ],
+            'churches': [
+                'cathédrale notre-dame de rouen', 'église sainte-jeanne d’arc',
+                'église saint-maclou', 'église saint-ouen', 'paroisse saint-paul de rouen',
+                'église de la visitation', 'église saint-pierre du chatel', 'paroisse saint-jean bosco'
+            ],
+            'malls': [
+                'saint-sever centre commercial', 'docks 76', 'centre commercial dock 76',
+                'centre commercial saint-sever', 'carrefour mont-saint-aignan', 'ikea rouen'
+            ],
+            'parks': [
+                'jardin des plantes', 'square verdrel', 'parc pasteur', 'forêt verte',
+                'forêt de roumare', 'espace du cailly', 'quais de seine', 'square andré maurois'
+            ],
+            'media': [
+                'paris-normandie', 'tendance ouest', 'france bleu normandie', 'actu rouen',
+                'rouen.fr', 'normandie actu', 'courrier cauchois'
+            ],
+            'businesses': [
+                'renault cleon', 'sanofi rouen', 'matmut rouen', 'spie batignolles rouen',
+                'safran rouen', 'legrand rouen', 'edf normandie', 'suez rouen',
+                'orange rouen', 'le journal d’elbeuf'
+            ],
+            'food_and_drink': [
+                'les brasseries du vieux marché', 'restaurant la couronne', 'paul rouen',
+                'le quarante-quatre', 'le bistrot saint-marc', 'bar le 3 pièces',
+                'bar le milk', 'bistrot des quais', 'le petit zinc rouen', 'la place verte'
+            ]
+        },
+        
+        'toulouse': {
+            'name': 'Toulouse',
+            'aliases': [
+                'toulouse', 'toulousain', 'toulousaine', 'toulousains', 'toulousaines',
+                'ville rose', 'la ville rose', 'toulouse city', 'toulouse métropole',
+                'toulouse france', 'toulouse31'
+            ],
+            'region': [
+                'occitanie', 'midi-pyrénées', 'haute-garonne', 'sud-ouest'
+            ],
+            'department': [
+                'haute-garonne', '31', 'département 31'
+            ],
+            'postal_codes': [
+                '31000', '31100', '31200', '31300', '31400', '31500'
+            ],
+            'landmarks': [
+                'capitole', 'place du capitole', 'basilique saint-sernin', 'couvent des jacobins',
+                'pont neuf', 'garonne', 'canal du midi', 'canal de brienne', 'pont saint-pierre',
+                'quais de la daurade', 'quai de tounis', 'cité de l’espace', 'jardin japonais',
+                'musée des augustins', 'muséum d’histoire naturelle', 'halle aux grains',
+                'aéroscopia', 'jardin des plantes', 'grand rond', 'place saint-georges',
+                'place esquirol', 'place wilson', 'gare matabiau', 'île du ramier', 'piscine albert 1er'
+            ],
+            'universities': [
+                'université toulouse capitole', 'université toulouse 1 capitole', 'toulouse capitole',
+                'université toulouse jean jaurès', 'toulouse jean jaurès', 'université toulouse 2',
+                'université paul sabatier', 'université toulouse 3', 'insa toulouse', 'enseeiht',
+                'tbs education', 'tbs toulouse', 'toulouse business school', 'isae supaero',
+                'sup’aéro', 'ensat', 'ensa toulouse', 'institut catholique de toulouse',
+                'ict toulouse', 'irit', 'inpt toulouse', 'purpan', 'ecole d’architecture de toulouse',
+                'icam toulouse', 'cesi toulouse', 'enseeiht toulouse', 'ensica', 'onera toulouse'
+            ],
+            'schools': [
+                'lycée pierre-de-fermat', 'lycée ozenne', 'lycée saint-sernin', 'lycée des arènes',
+                'lycée sainte-marie de nevers', 'lycée raymond naves', 'lycée galilée', 
+                'lycée jean perrin', 'lycée polyvalent rive gauche', 'collège leclerc',
+                'collège bellefontaine', 'collège jean moulin', 'lycée agricole d’aucamville'
+            ],
+            'neighborhoods': [
+                'centre-ville', 'saint-cyprien', 'compans-caffarelli', 'les minimes',
+                'patte d’oie', 'arènes', 'croix-de-pierre', 'saint-michel', 'rangueil',
+                'mirail', 'bellefontaine', 'borderouge', 'lalande', 'roseraie',
+                'jolimont', 'ponts-jumeaux', 'matabiau', 'fermat', 'pouvourville',
+                'saint-agnan', 'saint-simon', 'lardenne', 'sesquières'
+            ],
+            'transport': [
+                'tisséo', 'tisseo', 'métro a', 'métro b', 'tram t1', 'tram t2', 'bus tisséo',
+                'gare matabiau', 'station capitole', 'station jean jaures', 'station esquirol',
+                'station palais de justice', 'station saint-cyprien rép', 'navette aéroport',
+                'aéroport blagnac', 'toulouse-blagnac', 'gare saint-agnes', 'velotoulouse'
+            ],
+            'hashtags': [
+                '#toulouse', '#toulousecity', '#toulousemaville', '#villederose', '#villederose🌸',
+                '#lavillerose', '#occitanie', '#hauteGaronne', '#toulousemetropole',
+                '#toulouselife', '#toulousestyle', '#toulouselover', '#toulousebyday',
+                '#toulousebynight', '#toulousephotography', '#toulousain', '#toulousaine',
+                '#igersToulouse', '#visitToulouse', '#toulouseforever', '#toulouselove'
+            ],
+            'local_expressions': [
+                'rdv place du capitole', 'boire un verre à saint-cyp', 'balade sur les quais de la daurade',
+                'manger un cassoulet', 'faire un tour à la cité de l’espace', 'prendre le métro jean jaures',
+                'faire un tour aux arènes', 'aller à la prairie des filtres', 'choper le tisséo', 'match au stadium'
+            ],
+            'events': [
+                'toulouse les orgues', 'violetta fest', 'rio loco', 'festival de toulouse',
+                'festival map photo', 'carnaval de toulouse', 'marathon de toulouse',
+                'toulouse game show', 'fête de la musique toulouse', 'noël à toulouse',
+                'marché de noël toulouse', 'soirée au bikini', 'soirée cri de la mouette'
+            ],
+            'organizations': [
+                'toulouse métropole', 'mairie de toulouse', 'ville de toulouse',
+                'préfecture de la haute-garonne', 'office de tourisme de toulouse',
+                'université fédérale toulouse midi-pyrénées', 'cci toulouse',
+                'tisséo voyageurs', 'métropole occitanie', 'toulouse business school'
+            ],
+            'sports': [
+                'toulouse football club', 'tfc', 'stade toulousain', 'rugby toulouse',
+                'stade ernest wallon', 'toulouse olympique', 'basket toulouse métropole',
+                'marathon de toulouse', 'semi-marathon de toulouse', 'tennis club toulouse',
+                'toulouse handball', 'patinoire toulouse'
+            ],
+            'cultural_references': [
+                'claude nougaro', 'violette de toulouse', 'capitole', 'garonne', 'occitanie',
+                'airbus', 'cassoulet', 'violet toulouse', 'pierre soulages', 'paul sabatier'
+            ],
+            'churches': [
+                'basilique saint-sernin', 'église des jacobins', 'église notre-dame du taur',
+                'église saint-pierre des chartreux', 'église saint-nicolas',
+                'cathédrale saint-étienne de toulouse', 'paroisse saint-esprit',
+                'paroisse sainte-germaine', 'église du sacré-coeur toulouse'
+            ],
+            'malls': [
+                'centre commercial blagnac', 'espace saint-georges', 'centre commercial gramont',
+                'centre commercial portet-sur-garonne', 'galeries lafayette toulouse',
+                'ikea roques', 'leclerc roques', 'roques sur garonne', 'compans caffarelli centre'
+            ],
+            'parks': [
+                'jardin japonais', 'prairie des filtres', 'jardin des plantes', 'grand rond',
+                'jardin royal', 'parc de la reynerie', 'parc de la maourine', 'canal du midi',
+                'bord de garonne', 'île du ramier', 'parc compans-caffarelli'
+            ],
+            'media': [
+                'ladepeche', 'la dépêche du midi', 'actu toulouse', 'france 3 occitanie',
+                'radio toulouse fm', '100% radio', 'toulouse actu', 'toulouse infos'
+            ],
+            'businesses': [
+                'airbus', 'airbus group', 'latécoère', 'thales toulouse', 'cnes',
+                'capgemini toulouse', 'orange toulouse', 'edf occitanie', 'safran toulouse',
+                'spie toulouse', 'continental toulouse', 'air france toulouse'
+            ],
+            'food_and_drink': [
+                'cassoulet', 'violette de toulouse', 'restaurant le bibent', 'maison pillon',
+                'chez émilie', 'l’entrecôte toulouse', 'le caribou', 'monsieur georges',
+                'au pois gourmand', 'le flower’s café', 'bar la couleur de la culotte',
+                'bar le saint des seins', 'le cri de la mouette', 'le bikini', 'l’usine à musique'
+            ]
+        },
+        
+       
+        'le_havre':{
+            'name': 'Le Havre',
+            'aliases': [
+                'le havre', 'havrais', 'havraise', 'lh', 'lehavre', 'ville du havre',
+                'havre city', 'ville-port', 'havre métropole'
+            ],
+            'region': ['normandie', 'haute-normandie', 'seine-maritime'],
+            'department': ['seine-maritime', '76'],
+            'postal_codes': ['76600', '76610', '76620'],
+            'major_cities': ['Le Havre', 'Sainte-Adresse', 'Bléville', 'Caucriauville', 'Sanvic', 'Mont-Gaillard'],
+            'landmarks': [
+                'port du havre', 'plage du havre', 'église saint-joseph', 'hôtel de ville du havre',
+                'musée malraux', 'muma', 'docks vauban', 'fort de sainte-adresse',
+                'jardins suspendus', 'gare du havre', 'quai de southampton', 'rue de paris',
+                'rue de paris piétonne', 'place de l’hôtel de ville', 'place océane', 'centre-ville du havre'
+            ],
+            'universities': [
+                'université du havre', 'université le havre normandie', 'iut du havre',
+                'inseec le havre', 'em normandie', 'greta le havre'
+            ],
+            'schools': [
+                'lycée François 1er', 'lycée Jules Lecesne', 'lycée Saint-Joseph', 'lycée Auguste Perret',
+                'lycée Sainte-Marie', 'lycée Maurice Utrillo', 'collège André Maurois', 'collège Jean Rostand'
+            ],
+            'neighborhoods': [
+                'sainte-marie', 'sainte-cécile', 'saint-vincent', 'graville', 'caucriauville',
+                'sanvic', 'mont-gaillard', 'bléville', 'les neiges', 'l’eure', 'coty', 'rouelles'
+            ],
+            'transport': [
+                'tram a', 'tram b', 'bus lianes', 'funiculaire du havre', 'gare du havre',
+                'port autonome', 'reseau liA', 'taxis du havre', 'navette aéroport',
+                'gare routière du havre', 'parking relais'
+            ],
+            'hashtags': [
+                '#lehavre', '#lh', '#havrais', '#havraise', '#portduhavre', '#plagedulehavre',
+                '#ilovelehavre', '#lehavrelife', '#lehavrestyle', '#seinemaritime', '#normandie',
+                '#lehavrecity', '#havrebythesea', '#lehavremetropole', '#igerslehavre', '#visitlehavre'
+            ],
+            'local_expressions': [
+                'aller à la plage du havre', 'prendre le tram a', 'monter à sanvic', 'descendre aux docks',
+                'faire un tour au port', 'sortir à coty', 'prendre un verre à sainte-marie',
+                'promenade aux jardins suspendus', 'marché aux poissons', 'fête de la mer'
+            ],
+            'events': [
+                'fête de la mer', 'mozonor festival', 'we love lh', 'festival mosaïque',
+                'fête du port', 'fête du thon', 'un été au havre', 'armada du havre',
+                'noël au havre', 'concerts sur les quais', 'exposition muma'
+            ],
+            'organizations': [
+                'lehavre métropole', 'mairie du havre', 'office de tourisme du havre',
+                'préfecture de seine-maritime', 'chambre de commerce du havre', 'port autonome du havre'
+            ],
+            'sports': [
+                'havre athletic club', 'hac football', 'havre rugby club', 'havre basket',
+                'natation havre', 'marathon du havre', 'semi-marathon du havre', 'club nautique du havre'
+            ],
+            'cultural_references': [
+                'auguste perret', 'muma', 'musée malraux', 'abbaye de graville', 'les docks vauban',
+                'église saint-joseph', 'ville reconstruite', 'architecture moderne', 'bâtiments perret',
+                'quartier Saint-François', 'quartier Saint-Vincent'
+            ],
+            'churches': [
+                'église saint-joseph', 'église sainte-cécile', 'église saint-vincent',
+                'chapelle saint-michel', 'église saint-marc', 'église saint-michel du havre'
+            ],
+            'malls': [
+                'docks vauban', 'centre commercial coty', 'espace caucriauville', 'centre commercial saint-vincent',
+                'carrefour mont-gaillard', 'ikea le havre', 'leclerc sainte-adresse'
+            ],
+            'parks': [
+                'jardins suspendus', 'parc de sainte-adresse', 'parc naturel du havre', 'jardin des plantes du havre',
+                'promenade du front de mer', 'parc du rouelles', 'square marcel bleuzen'
+            ],
+            'media': [
+                'le havre libre', 'paris-normandie', 'tendance ouest', 'havre fm', 'actu lehavre',
+                'france 3 normandie'
+            ],
+            'businesses': [
+                'port autonome du havre', 'renault cleon', 'sanofi le havre', 'matmut le havre',
+                'spie batignolles le havre', 'safran le havre', 'legrand le havre', 'edf normandie'
+            ],
+            'food_and_drink': [
+                'restaurant le richelieu', 'restaurant la potinière', 'brasserie les docks',
+                'bar le krakatoa', 'le bar du port', 'crêperie saint-joseph', 'pâtisserie valette',
+                'café de la plage', 'bistrot coty', 'restaurant le muma'
+            ]
+        },
+       
+       
+    }
+    
+
+    @classmethod
+    def get_city_config(cls, city_name: str) -> Optional[Dict[str, Any]]:
+        """Retourne la configuration d'une ville"""
+        return cls.CITIES_CONFIG.get(city_name.lower())
+    
+    @classmethod
+    def get_all_cities(cls) -> List[str]:
+        """Retourne la liste de toutes les villes configurées"""
+        return list(cls.CITIES_CONFIG.keys())
+
+
 
 
 

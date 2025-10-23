@@ -39,7 +39,7 @@ class ScorerRegistry:
         self._categories: Dict[str, Set[str]] = {
             'profile': set(),
             'content': set(), 
-            'social': set(),
+            'demographie': set(),
             'behavioral': set(),
             'composite': set()
         }

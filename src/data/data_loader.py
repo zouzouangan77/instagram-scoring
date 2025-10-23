@@ -8,20 +8,15 @@ Ce module gère le chargement des données Instagram depuis différentes sources
 - Cache pour optimiser les performances
 """
 
-import json
-import pandas as pd
-import numpy as np
-from pathlib import Path
+
+
 from typing import Dict, List, Optional, Union, Any, Tuple
 import logging
-from datetime import datetime, timedelta
 import psycopg2
 from psycopg2.extras import RealDictCursor
 import sqlite3
-import os
-import csv
-from dataclasses import dataclass, asdict
-import hashlib
+
+from dataclasses import dataclass
 
 
 @dataclass
@@ -123,7 +118,154 @@ class InstagramDataLoader:
         """Log un message d'avertissement."""
         self.logger.warning(message)
 
+
+    
+    def get_followers(self, user_id: Union[str, int]) -> List[Dict[str, Any]]:
+        """
+        Charge la liste des followers d'un utilisateur spécifique.
+        
+        Args:
+            user_id: ID de l'utilisateur (str ou int)
+            
+        Returns:
+            Liste des followers de l'utilisateur
+        """
+        try:
+
+            
+            query = """
+                SELECT 
+                    f.id as follower_id,
+                    f.name as follower_username,
+                    f."nbFollowers" as follower_followers_count,
+                    f."nbFollowings" as follower_following_count,
+                    f."nbPublications" as follower_posts_count,
+                    f.category as follower_category,
+                    f."profileUrl" as follower_profile_url,
+                    f."instagramId" as follower_instagram_id,
+                    f."createdAt" as follower_created_at,
+                    f."updatedAt" as follower_updated_at,
+                    f.enable as follower_enable
+                FROM public."user_followers" uf
+                JOIN public."user" f ON uf.follower_id = f.id
+                WHERE uf.user_id = %s AND f.enable = %s
+                ORDER BY f."createdAt" DESC
+            """
+
+            
+            followers = self.load_from_database(query, params=(user_id, True))
+            
+
+            return followers
+                
+        except Exception as e:
+            self.log_error(f"Erreur lors du chargement des followers pour l'utilisateur {user_id}: {e}")
+            raise
+
+    
+    def get_followings(self, user_id: Union[str, int]) -> List[Dict[str, Any]]:
+        """
+        Charge la liste des followings d'un utilisateur spécifique.
+        
+        Args:
+            user_id: ID de l'utilisateur (str ou int)
+            
+        Returns:
+            Liste des followings de l'utilisateur
+        """
+        try:
+
+            
+            query = """
+                SELECT 
+                    f.id as following_id,
+                    f.name as following_username,
+                    f."nbFollowers" as following_followers_count,
+                    f."nbFollowings" as following_following_count,
+                    f."nbPublications" as following_posts_count,
+                    f.category as following_category,
+                    f."profileUrl" as following_profile_url,
+                    f."instagramId" as following_instagram_id,
+                    f."createdAt" as following_created_at,
+                    f."updatedAt" as following_updated_at,
+                    f.enable as following_enable
+                FROM public."user_followings" uf
+                JOIN public."user" f ON uf.following_id = f.id
+                WHERE uf.user_id = %s AND f.enable = %s
+                ORDER BY f."createdAt" DESC
+            """
+
+            
+            followings = self.load_from_database(query, params=(user_id, True))
+            
+
+            return followings
+                
+        except Exception as e:
+            self.log_error(f"Erreur lors du chargement des followings pour l'utilisateur {user_id}: {e}")
+            raise
+
+    
+
+    def load_hobby_keywords_by_hobby_id(self,hobby_id: Union[str, int]) -> List[Dict[str, Any]]:
+        """
+        Charge les mots-clés associés à un hobby donné (ex: 1=chrétien, 2=université, 3=rouen, 4=highschool, 5=le_havre.)
+        
+        Returns:
+            Liste des mots-clés associés au hobby
+        """
+        try:
+            self.log_info("📥 Chargement des mots-clés de hobby depuis la base de données")
+            
+            query = """
+                SELECT keyword
+                FROM hobby_keywords
+                WHERE hobby_id = %s
+            """
+          
+            
+            # Chargement avec paramètres préparés
+            rows  = self.load_from_database(query, params=(hobby_id,))
+            keywords = [row['keyword'] for row in rows]
+            
+
+            return keywords
+        
+                
+        except Exception as e:
+            self.log_error(f"Erreur lors du chargement des mots-clés de hobby: {e}")
+            raise
+   
+     
   
+    def load_user_ids_by_hobby(self,hobby_id: Union[str, int]) -> List[str]:
+        """
+        Charge les identifiants d'utilisateurs associés à un hobby donné (ex: 1=chrétien, 2=université, 3=rouen, 4=highschool, 5=le_havre.)
+        
+        Returns:
+            Liste des comptes religieux Instagram
+        """
+        try:
+
+            query = """
+                SELECT DISTINCT user_id
+                FROM user_hobby
+                WHERE hobby_id = %s
+            """
+          
+            
+            # Chargement avec paramètres préparés
+            rows  = self.load_from_database(query, params=(hobby_id,True))
+            users = [str(row[0]) for row in rows]
+            
+
+            return users
+        
+                
+        except Exception as e:
+            self.log_error(f"Erreur lors du chargement des comptes religieux: {e}")
+            raise
+
     def load_all_users(self, limit: Optional[int] = 10, 
                       order_by: str = '"nbFollowers" DESC') -> List[Dict[str, Any]]:
         """
@@ -137,7 +279,7 @@ class InstagramDataLoader:
             Liste de tous les utilisateurs Instagram
         """
         try:
-            self.log_info("📥 Chargement de tous les utilisateurs depuis la base de données")
+
             
             # Construction de la requête avec paramètres préparés
             query = f"""
@@ -171,7 +313,7 @@ class InstagramDataLoader:
             # Chargement avec paramètres préparés
             users = self.load_from_database(query, params=(True, limit))
             
-            self.log_info(f"✅ {len(users)} utilisateurs chargés depuis la base de données")
+
             return users
                 
         except Exception as e:
@@ -184,13 +326,33 @@ class InstagramDataLoader:
             if self.cache_manager:
                 cached_user = self.cache_manager.get(cache_key)
                 if cached_user:
-                    self.log_info(f"👤 Utilisateur {username} récupéré du cache")
+
                     return cached_user
 
             query = """
-                SELECT *
+                SELECT 
+                 id as user_id,
+                    name as username,
+                    biography as bio,
+                    "nbFollowers" as followers_count,
+                    "nbFollowings" as following_count,
+                    "nbPublications" as posts_count,
+                    category,
+                    "externalUrl" as external_url,
+                    "profileUrl" as profile_url,
+                    "instagramId" as instagram_id,
+                    "facebookId" as facebook_id,
+                    "createdAt" as created_at,
+                    "updatedAt" as updated_at,
+                    enable,
+                    "hasInfo" as has_info,
+                    "hasFollowerProcess" as has_follower_process,
+                    "hasFollowingProcess" as has_following_process,
+                    "maxIdFollower" as max_id_follower,
+                    "maxIdFollowing" as max_id_following,
+                    json
                 FROM public."user"
-                WHERE name = %s AND enable = %s
+                WHERE id = %s AND enable = %s
             """
             users = self.load_from_database(query, params=(username, True))
             user = users[0] if users else None
@@ -198,14 +360,56 @@ class InstagramDataLoader:
             if user and self.cache_manager:
                 self.cache_manager.set(cache_key, user, ttl=self.config.cache_ttl_seconds)
 
-            self.log_info(f"👤 Utilisateur {username} {'trouvé' if user else 'non trouvé'}")
+
             return user
 
         except Exception as e:
             self.log_error(f"Erreur chargement utilisateur {username}: {e}")
             return None
 
-    
+
+    def get_posts(self, user_id: Union[str, int]) -> List[Dict[str, Any]]:
+        """
+        Récupère tous les posts d'un utilisateur donné (par son user_id)
+        avec des alias propres en snake_case
+        """
+        try:
+            query = """
+                SELECT 
+                    id as post_id,
+                    caption,
+                    hashtags,
+                    "createdAt" as created_at,
+                    "updatedAt" as updated_at,
+                    shortcode,
+                    "mediaType" as media_type,
+                    "mediaUrl" as media_url,
+                    "thumbnailUrl" as thumbnail_url,
+                    "likesCount" as likes_count,
+                    "commentsCount" as comments_count,
+                    location,
+                    mentions,
+                    "isVideo" as is_video,
+                    "videoDuration" as video_duration,
+                    children,
+                    "hasDetailedInfo" as has_detailed_info,
+                    posted_at,
+                    "instagramId" as instagram_id,
+                    json,
+                    "userId" as user_id,
+                    "postId" as ig_post_id
+                FROM public.post
+                WHERE "userId" = %s
+                ORDER BY posted_at DESC
+            """
+            
+            posts = self.load_from_database(query, params=(str(user_id),))
+
+            return posts
+        
+        except Exception as e:
+            self.log_error(f"Erreur lors de la récupération des posts: {e}")
+
     
     def load_user_by_id(self, user_id: Optional[str]) -> Optional[Dict[str, Any]]:
         """
@@ -223,7 +427,7 @@ class InstagramDataLoader:
             if self.cache_manager:
                 cached_user = self.cache_manager.get(cache_key)
                 if cached_user:
-                    self.log_info(f"👤 Utilisateur {user_id} récupéré du cache")
+
                     return cached_user
 
             # Requête avec paramètre préparé (plus sûr contre l'injection SQL)
@@ -260,13 +464,15 @@ class InstagramDataLoader:
             if user and self.cache_manager:
                 self.cache_manager.set(cache_key, user, ttl=self.config.cache_ttl_seconds)
 
-            self.log_info(f"👤 Utilisateur {user_id} {'trouvé' if user else 'non trouvé'}")
+
             return user
 
         except Exception as e:
             self.log_error(f"Erreur chargement utilisateur {user_id}: {e}")
     
-   
+
+
+
     def _load_from_postgresql(self, query: str, db_config: Dict, params: Optional[Tuple] = None) -> List[Dict[str, Any]]:
         """Charge depuis PostgreSQL"""
         try:
@@ -280,14 +486,14 @@ class InstagramDataLoader:
             )
 
             with conn.cursor(cursor_factory=RealDictCursor) as cursor:
-                self.log_info(f"🔍 Exécution avec params: {params}")
+
                 cursor.execute(query, params or ())
                 results = cursor.fetchall()
-                users = [dict(row) for row in results]
+                datas = [dict(row) for row in results]
 
             conn.close()
-            self.log_info(f"✅ {len(users)} utilisateurs chargés depuis PostgreSQL")
-            return users
+
+            return datas
 
         except Exception as e:
             self.log_error(f"Erreur PostgreSQL: {e}")
@@ -304,11 +510,11 @@ class InstagramDataLoader:
             with conn:
                 cursor = conn.execute(query, params or ())
                 results = cursor.fetchall()
-                users = [dict(row) for row in results]
+                datas = [dict(row) for row in results]
 
             conn.close()
-            self.log_info(f"{len(users)} utilisateurs chargés depuis SQLite")
-            return users
+
+            return datas
 
         except Exception as e:
             self.log_error(f"Erreur SQLite: {e}")
@@ -327,9 +533,7 @@ class InstagramDataLoader:
             Liste des utilisateurs Instagram
         """
         try:
-            self.log_info(f"📥 Chargement des données depuis la base de données")
-            self.log_info(f"🔍 Requête: {query[:100]}...")
-            self.log_info(f"🔍 Params: {params}")
+
             
             db_config = db_config or self.config.database.__dict__
             
