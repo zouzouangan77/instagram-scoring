@@ -5,6 +5,7 @@ from typing import Dict, List, Any, Optional
 import logging
 from src.data.data_loader import InstagramDataLoader, DatabaseConfig, LoaderConfig
 from src.scoring.demographie.student_scorer import StudentScorer
+from src.utils.config_manager import  config_manager
 
 import os
 import yaml
@@ -98,19 +99,10 @@ def test_geographic_scorer():
             print(f"Error: get_posts returned {type(posts)} instead of list")
             return False
 
-        config1 = {
-            "weights": {
-                "bio_keywords": 0.35,
-                "content_analysis": 0.45,
-                "patterns": 0.20
-            },
-            "parameters": {
-                "confidence_threshold": 0.6,
-                "max_posts_analyze": 50
-            }
-        }
+        student_config = config_manager.get_scorer_config("student")
 
-        scorer = StudentScorer(config1)
+
+        scorer = StudentScorer(student_config)
         output = []
 
         # Safe extraction of username

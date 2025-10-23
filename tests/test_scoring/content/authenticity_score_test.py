@@ -126,5 +126,5 @@ def test_influence_scorer():
         return False
     
 if __name__ == "__main__":
-    #test_influence_scorer()
-    recuperer()
+    test_influence_scorer()
+    #recuperer()

@@ -33,7 +33,7 @@ class StudentScorer(BaseScorer):
             config: Configuration contenant paramètres et poids
         """
         super().__init__(config)
-        
+        print(f" Voici la config: {config}")
         # Initialisation du gestionnaire de mots-clés
         self.keyword_manager = KeywordManager()
         

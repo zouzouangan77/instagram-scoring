@@ -75,7 +75,7 @@ class SentimentScorer(BaseScorer):
         
         # Paramètres d'analyse
         self.params = config.get('parameters', {})
-        self.max_posts_analyze = self.params.get('max_posts_analyze', 25)
+        self.max_posts_analyze = self.params.get('max_posts_analyze', 100)
         self.sentiment_threshold = self.params.get('sentiment_threshold', 0.1)
         self.temporal_window_days = self.params.get('temporal_window_days', 30)
         

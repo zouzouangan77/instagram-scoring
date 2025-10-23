@@ -56,7 +56,7 @@ class ReligiousScorer(BaseScorer):
         self.params = config.get('parameters', {})
         self.bert_model_name = self.params.get('bert_model', 'distilbert-multilingual-cased')
         self.confidence_threshold = self.params.get('confidence_threshold', 0.7)
-        self.max_posts_analyze = self.params.get('max_posts_analyze', 1000)
+        self.max_posts_analyze = self.params.get('max_posts_analyze', 100)
         
         # Récupération des mots-clés et patterns du KeywordManager
         self.religious_keywords = set(self.keyword_manager.get_religious_keywords())

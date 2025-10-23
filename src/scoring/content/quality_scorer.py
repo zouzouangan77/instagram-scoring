@@ -74,10 +74,10 @@ class QualityScorer(BaseScorer):
         
         # Paramètres d'analyse
         self.params = config.get('parameters', {})
-        self.max_posts_analyze = self.params.get('max_posts_analyze', 25)
+        self.max_posts_analyze = self.params.get('max_posts_analyze', 100)
         self.min_caption_length = self.params.get('min_caption_length', 20)
         self.spam_threshold = self.params.get('spam_threshold', 0.8)
-        self.language_model = self.params.get('language_model', 'fr_core_news_sm')
+        self.language_model = self.params.get('language_model', 'language_model')
         
         # Initialisation du modèle linguistique
         self.nlp = None

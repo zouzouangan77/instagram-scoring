@@ -37,11 +37,12 @@ class ScorerRegistry:
         self._dependencies: Dict[str, Set[str]] = defaultdict(set)
         self._metadata: Dict[str, Dict[str, Any]] = {}
         self._categories: Dict[str, Set[str]] = {
+
+            'content': set(),
             'profile': set(),
-            'content': set(), 
-            'demographie': set(),
-            'behavioral': set(),
-            'composite': set()
+            'demographie': set()
+
+
         }
         
         logger.info("ScorerRegistry initialisé")

@@ -5,6 +5,7 @@ from typing import Dict, List, Any, Optional
 import logging
 from src.data.data_loader import InstagramDataLoader, DatabaseConfig, LoaderConfig
 from src.scoring.demographie.geographic_score import GeographicScorer
+from src.utils.config_manager import  config_manager
 
 import os
 import yaml
@@ -98,21 +99,10 @@ def test_geographic_scorer():
             print(f"Error: get_posts returned {type(posts)} instead of list")
             return False
 
-        config1 = {
-            "target_city": "Toulouse",
-            "weights": {
-                "post_locations": 0.4,
-                "bio_indicators": 0.25,
-                "content_indicators": 0.25,
-                "hashtags": 0.1,
-            },
-            "parameters": {
-                "max_posts_analyze": 50,
-                "fuzzy_match_threshold": 0.8,
-            },
-        }
+        geo_config = config_manager.get_scorer_config("geographic")
 
-        scorer = GeographicScorer(config1)
+
+        scorer = GeographicScorer(geo_config)
         output = []
 
         # Safe extraction of username

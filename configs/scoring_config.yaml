@@ -83,7 +83,7 @@ scorers:
     parameters:
       bert_model: "distilbert-base-multilingual-cased"
       confidence_threshold: 0.7
-      max_posts_analyze: 1000
+      max_posts_analyze: 100
     keywords:
       french:
         - "dieu"
@@ -133,14 +133,16 @@ scorers:
     description: "Score de qualité du contenu"
     normalization: "minmax"
     weights:
-      text_quality: 0.3       # Qualité linguistique
-      content_length: 0.2     # Longueur appropriée
-      originality: 0.3        # Originalité (non duplicate)
-      coherence: 0.2          # Cohérence thématique
+      linguistic_richness: 0.3       # Qualité linguistique
+      writing_quality: 0.25     # Longueur appropriée
+      originality: 0.2        # Originalité (non duplicate)
+      thematic_coherence: 0.15          # Cohérence thématique
+      engagement_value: 0.1
     parameters:
-      min_caption_length: 10
-      max_caption_length: 2000
-      duplicate_threshold: 0.8  # Seuil similarité pour duplicata
+      max_posts_analyze: 100
+      min_caption_length: 100
+      spam_threshold: 0.8  # Seuil similarité pour duplicata
+      language_model: "language_model"
     required_fields:
       - "recent_posts"
   authenticity:
@@ -149,11 +151,17 @@ scorers:
     description: "Score d'authenticité du contenu"
     normalization: "minmax"
     weights:
-      organic_vs_sponsored: 0.4  # Contenu organique vs sponsorisé
-      personality_consistency: 0.3  # Cohérence personnalité
-      natural_patterns: 0.3     # Patterns de comportement naturel
+      profile_consistency: 0.25  # Contenu organique vs sponsorisé
+      organic_content: 0.3  # Cohérence personnalité
+      behavioral_naturalness: 0.2     # Patterns de comportement naturel
+      authentic_personality: 0.15
+      temporal_spontaneity: 0.1
     parameters:
       sponsored_keywords: ["#ad", "#sponsored", "#partenaire", "#partnership"]
+      max_posts_analyze: 100
+      bot_threshold: 0.7
+      commercial_threshold: 0.6
+      min_posts_for_analysis: 2
     required_fields:
       - "recent_posts"
       - "bio"
@@ -163,142 +171,45 @@ scorers:
     description: "Score de sentiment et tonalité spirituelle"
     normalization: "sigmoid"
     weights:
-      positive_sentiment: 0.4    # Sentiment positif général
-      spiritual_emotions: 0.4    # Émotions spirituelles (joie, espoir, gratitude)
-      spiritual_vs_material: 0.2 # Tonalité spirituelle vs matérielle
+      global_sentiment: 0.25    # Sentiment positif général
+      emotional_intensity: 0.2    # Émotions spirituelles (joie, espoir, gratitude)
+      emotional_diversity: 0.15 # Tonalité spirituelle vs matérielle
+      temporal_evolution: 0.15
+      spiritual_tone: 0.15
+      emotional_authenticity: 0.1
     parameters:
-      sentiment_model: "cardiffnlp/twitter-roberta-base-sentiment"
-      emotion_model: "j-hartmann/emotion-english-distilroberta-base"
-    
-  # === SCORERS DE RÉSEAU SOCIAL ===
-  network:
-    enabled: false  # Nécessite données de réseau complet
-    version: "1.0"
-    description: "Score de réseau social basé sur connexions religieuses"
-    normalization: "minmax"
-    weights:
-      religious_connections_ratio: 0.4  # % connexions religieuses
-      network_diversity: 0.3           # Diversité du réseau
-      connection_quality: 0.3          # Qualité des connexions
-    required_fields:
-      - "following_list"
-      - "followers_list"
-  centrality:
-    enabled: false  # Nécessite graphe social complet
-    version: "1.0"
-    description: "Score de centralité dans le réseau"
-    normalization: "minmax"
-    weights:
-      pagerank: 0.4
-      betweenness: 0.3
-      eigenvector: 0.3
-    required_fields:
-      - "social_graph"
-  community:
-    enabled: true
-    version: "1.0"
-    weights:
-      belonging: 0.4
-      strength: 0.3
-      role: 0.3
-    normalization: "minmax"
-  reach:
-    enabled: true
-    version: "1.0"
-    weights:
-      potential: 0.5
-      propagation: 0.3
-      influence: 0.2
-    normalization: "minmax"
-  # === SCORERS SPIRITUELS ET COMPORTEMENTAUX ===
-  receptivity:
-    enabled: true
-    version: "1.0"
-    description: "Score de réceptivité à l'évangile - SCORE PRINCIPAL"
-    normalization: "sigmoid"
-    weights:
-      content_openness: 0.25     # Ouverture spirituelle dans contenu
-      social_context: 0.30       # Contexte social religieux
-      behavioral_patterns: 0.25  # Patterns comportementaux
-      demographic_factors: 0.20  # Facteurs démographiques
-    parameters:
-      openness_indicators:
-        - "questions spirituelles"
-        - "recherche de sens"
-        - "curiosité religieuse"
-        - "vulnérabilité émotionnelle"
-      social_indicators:
-        - "amis chrétiens"
-        - "intérêt contenu religieux"
-        - "participation discussions spirituelles"
-      behavioral_indicators:
-        - "régularité interactions positives"
-        - "temps passé sur contenu spirituel"
-        - "partage contenu inspirant"
-    required_fields:
-      - "recent_posts"
-      - "bio" 
-      - "interactions_history"
-  interaction:
-    enabled: true
-    version: "1.0"
-    description: "Score de propension à l'interaction avec contenu religieux"
-    normalization: "sigmoid"
-    weights:
-      religious_engagement: 0.5   # Engagement avec contenu religieux
-      interaction_quality: 0.3    # Qualité des interactions
-      response_time: 0.2          # Réactivité
-    required_fields:
-      - "interactions_history"
-  loyalty:
-    enabled: true
-    version: "1.0"
-    description: "Score de fidélité et stabilité spirituelle"
-    normalization: "minmax"
-    weights:
-      connection_stability: 0.4   # Stabilité des connexions religieuses
-      content_consistency: 0.4    # Constance dans contenu spirituel
-      growth_trajectory: 0.2      # Trajectoire de croissance spirituelle
-    parameters:
-      analysis_period_months: 6
-    required_fields:
-      - "historical_data"
-  growth:
-    enabled: true
-    version: "1.0" 
-    description: "Score de potentiel de croissance spirituelle"
-    normalization: "sigmoid"
-    weights:
-      openness_to_change: 0.4     # Ouverture au changement
-      learning_indicators: 0.3    # Indicateurs d'apprentissage
-      spiritual_curiosity: 0.3    # Curiosité spirituelle
-    required_fields:
-      - "recent_posts"
-      - "bio"
-      - "behavioral_changes"
-
-
-
-
-
-# Configuration des scores composites (définis dans weights_config.yaml)
-composite_scores:
-  enabled: true
-  gospel_receptivity_composite:
-    description: "Score composite principal pour réceptivité évangile"
-    components:
-      - "religious"
-      - "receptivity" 
-      - "sentiment"
-      - "authenticity"
-  
-  evangelization_potential:
-    description: "Potentiel d'évangélisation (réceptivité + influence)"
-    components:
-      - "gospel_receptivity_composite"
-      - "influence"
-      - "network"
-      - "engagement"
+      max_posts_analyze: 100
+      sentiment_threshold: 0.1
+      temporal_window_days: 30
+#=== SCORES DE DEMOGRAPHIE ==
+  geographic:
+     enabled: true
+     version: "1.0"
+     description: "Score de géographie localisation"
+     normalization: "minmax"
+     target_city: "rouen"
+     weights:
+       post_locations: 0.4
+       bio_indicators: 0.25
+       content_indicators: 0.25
+       hashtags: 0.1
+     parameters:
+       max_posts_analyze: 100
+       fuzzy_match_threshold: 0.8
+  student:
+     enabled: true
+     version: "1.0"
+     description: "Score de détection de profils étudiants basé sur NLP et analyse sémantique"
+     normalization: "minmax"
+     target_city: "rouen"
+     weights:
+        bio_keywords: 0.35
+        content_analysis: 0.45
+        patterns: 0.2
+     parameters:
+        confidence_threshold: 0.6
+        max_posts_analyze: 100
+        student_age_range: [18, 30]
 
 # Configuration de performance
 performance:

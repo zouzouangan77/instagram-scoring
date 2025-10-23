@@ -64,10 +64,10 @@ class AuthenticityScorer(BaseScorer):
         
         # Paramètres d'analyse
         self.params = config.get('parameters', {})
-        self.max_posts_analyze = self.params.get('max_posts_analyze', 30)
+        self.max_posts_analyze = self.params.get('max_posts_analyze', 100)
         self.bot_threshold = self.params.get('bot_threshold', 0.7)
         self.commercial_threshold = self.params.get('commercial_threshold', 0.6)
-        self.min_posts_for_analysis = self.params.get('min_posts_for_analysis', 5)
+        self.min_posts_for_analysis = self.params.get('min_posts_for_analysis', 2)
         
         # Récupération des mots-clés et patterns du KeywordManager
         self.commercial_patterns = self.keyword_manager.get_commercial_patterns()
