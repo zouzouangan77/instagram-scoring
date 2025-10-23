@@ -8,7 +8,8 @@ instagram-scoring-engine/
 │   ├── raw/                    # Données brutes extraites
 │   ├── processed/              # Données préprocessées pour scoring
 │   ├── scores/                 # Scores calculés et historiques
-│   └── validation/             # Données de validation manuelle
+│   ├── validation/             # Données de validation manuelle
+│   └── demographic/            # NOUVEAU : Données démographiques extraites
 │
 ├── 📂 src/
 │   ├── __init__.py
@@ -54,85 +55,132 @@ instagram-scoring-engine/
 │   │   │   ├── loyalty_scorer.py       # Score fidélité
 │   │   │   └── growth_scorer.py        # Score croissance
 │   │   │
+│   │   ├── 📂 demographic/             # NOUVEAU MODULE
+│   │   │   ├── __init__.py
+│   │   │   ├── student_scorer.py       # Score probabilité étudiant
+│   │   │   ├── location_scorer.py      # Score géographique
+│   │   │   ├── age_scorer.py          # Score basé sur l'âge estimé
+│   │   │   ├── lifestyle_scorer.py     # Score style de vie
+│   │   │   └── profession_scorer.py    # Score professionnel
+│   │   │
 │   │   └── 📂 composite/
 │   │       ├── __init__.py
 │   │       ├── weighted_scorer.py      # Scores pondérés
 │   │       ├── ensemble_scorer.py      # Ensemble de scores
 │   │       └── adaptive_scorer.py      # Scores adaptatifs
-│   ├── 📂 classification/           # NOUVEAU MODULE
+│   │
+│   ├── 📂 classification/              # MODULE EXISTANT ÉTENDU
 │   │   ├── __init__.py
-│   │   ├── account_classifier.py    # Organisation/Influenceur/Personne
-│   │   ├── receptivity_classifier.py # Réceptif oui/non
-│   │   ├── decision_engine.py       # Logique de décision
-│   │   └── threshold_manager.py     # Gestion des seuils
+│   │   ├── account_classifier.py       # Organisation/Influenceur/Personne
+│   │   ├── receptivity_classifier.py   # Réceptif oui/non
+│   │   ├── decision_engine.py          # Logique de décision
+│   │   ├── threshold_manager.py        # Gestion des seuils
+│   │   ├── demographic_classifier.py   # NOUVEAU : Classification démographique
+│   │   ├── priority_classifier.py      # NOUVEAU : Classification priorité ciblage
+│   │   └── segment_classifier.py       # NOUVEAU : Segmentation avancée
+│   │
+│   ├── 📂 demographic/                 # NOUVEAU MODULE COMPLET
+│   │   ├── __init__.py
+│   │   ├── student_classifier.py       # Détection étudiant
+│   │   ├── location_extractor.py       # Extraction géolocalisation
+│   │   ├── age_estimator.py           # Estimation âge
+│   │   ├── profession_detector.py      # NOUVEAU : Détection profession
+│   │   ├── family_status_detector.py   # NOUVEAU : Situation familiale
+│   │   └── demographic_analyzer.py     # Analyse démographique globale
 │   │
 │   ├── 📂 features/
 │   │   ├── __init__.py
-│   │   ├── text_analyzer.py        # Analyse textuelle pour scores
-│   │   ├── graph_analyzer.py       # Analyse graphe pour scores
-│   │   ├── temporal_analyzer.py    # Analyse temporelle
-│   │   └── statistical_analyzer.py # Analyses statistiques
+│   │   ├── text_analyzer.py            # Analyse textuelle pour scores
+│   │   ├── graph_analyzer.py           # Analyse graphe pour scores
+│   │   ├── temporal_analyzer.py        # Analyse temporelle
+│   │   ├── statistical_analyzer.py     # Analyses statistiques
+│   │   ├── location_analyzer.py        # NOUVEAU : Analyse géospatiale
+│   │   ├── educational_analyzer.py     # NOUVEAU : Analyse éducationnelle
+│   │   └── demographic_extractor.py    # NOUVEAU : Extraction caractéristiques
 │   │
 │   ├── 📂 calibration/
 │   │   ├── __init__.py
-│   │   ├── score_calibrator.py     # Calibration des scores
-│   │   ├── normalization.py        # Normalisation des scores
-│   │   ├── scaling.py              # Mise à l'échelle
-│   │   └── benchmarking.py         # Benchmarking des scores
+│   │   ├── score_calibrator.py         # Calibration des scores
+│   │   ├── normalization.py            # Normalisation des scores
+│   │   ├── scaling.py                  # Mise à l'échelle
+│   │   └── benchmarking.py             # Benchmarking des scores
 │   │
 │   ├── 📂 validation/
 │   │   ├── __init__.py
-│   │   ├── score_validator.py      # Validation des scores
-│   │   ├── consistency_checker.py  # Vérification cohérence
-│   │   ├── drift_detector.py       # Détection dérive scores
-│   │   └── quality_metrics.py      # Métriques qualité
+│   │   ├── score_validator.py          # Validation des scores
+│   │   ├── consistency_checker.py      # Vérification cohérence
+│   │   ├── drift_detector.py           # Détection dérive scores
+│   │   └── quality_metrics.py          # Métriques qualité
 │   │
 │   ├── 📂 optimization/
 │   │   ├── __init__.py
-│   │   ├── weight_optimizer.py     # Optimisation poids
-│   │   ├── threshold_optimizer.py  # Optimisation seuils
-│   │   ├── parameter_tuner.py      # Tuning paramètres
-│   │   └── performance_optimizer.py # Optimisation performance
+│   │   ├── weight_optimizer.py         # Optimisation poids
+│   │   ├── threshold_optimizer.py      # Optimisation seuils
+│   │   ├── parameter_tuner.py          # Tuning paramètres
+│   │   └── performance_optimizer.py    # Optimisation performance
+│   │
+│   ├── 📂 targeting/                   # NOUVEAU MODULE
+│   │   ├── __init__.py
+│   │   ├── audience_segmenter.py       # Segmentation des audiences
+│   │   ├── campaign_optimizer.py       # Optimisation campagnes
+│   │   ├── geographical_targeting.py   # Ciblage géographique
+│   │   └── demographic_targeting.py    # Ciblage démographique
 │   │
 │   └── 📂 utils/
 │       ├── __init__.py
-│       ├── config_manager.py       # Gestion configuration
-│       ├── cache_manager.py        # Gestion cache scores
-│       ├── score_storage.py        # Stockage scores
-│       ├── monitoring.py           # Monitoring scoring
-│       └── visualization.py        # Visualisation scores
+│       ├── config_manager.py           # Gestion configuration
+│       ├── cache_manager.py            # Gestion cache scores
+│       ├── score_storage.py            # Stockage scores
+│       ├── monitoring.py               # Monitoring scoring
+│       ├── visualization.py            # Visualisation scores
+│       ├── demographic_visualization.py # NOUVEAU : Viz démographique
+│       └── geographic_utils.py         # NOUVEAU : Utilitaires géographiques
 │
 ├── 📂 api/
 │   ├── __init__.py
-│   ├── scoring_api.py              # API REST scoring
-│   ├── batch_processor.py          # Traitement par batch
-│   └── real_time_scorer.py         # Scoring temps réel
+│   ├── scoring_api.py                  # API REST scoring
+│   ├── batch_processor.py              # Traitement par batch
+│   ├── real_time_scorer.py             # Scoring temps réel
+│   ├── demographic_api.py              # NOUVEAU : API démographique
+│   └── classification_api.py           # NOUVEAU : API classification
 │
 ├── 📂 notebooks/
-│   ├── 01_score_exploration.ipynb      # Exploration des scores
-│   ├── 02_score_correlation.ipynb      # Corrélations entre scores
-│   ├── 03_score_calibration.ipynb     # Calibration des scores
-│   ├── 04_score_validation.ipynb      # Validation des scores
-│   └── 05_score_optimization.ipynb    # Optimisation des scores
+│   ├── 01_score_exploration.ipynb          # Exploration des scores
+│   ├── 02_score_correlation.ipynb          # Corrélations entre scores
+│   ├── 03_score_calibration.ipynb         # Calibration des scores
+│   ├── 04_score_validation.ipynb          # Validation des scores
+│   ├── 05_score_optimization.ipynb        # Optimisation des scores
+│   ├── 06_demographic_analysis.ipynb      # NOUVEAU : Analyse démographique
+│   ├── 07_geographic_clustering.ipynb     # NOUVEAU : Clustering géographique
+│   └── 08_targeting_optimization.ipynb    # NOUVEAU : Optimisation ciblage
 │
 ├── 📂 scripts/
-│   ├── calculate_scores.py         # Script calcul scores
-│   ├── calibrate_scores.py         # Script calibration
-│   ├── validate_scores.py          # Script validation
-│   ├── optimize_weights.py         # Script optimisation
-│   └── monitor_scores.py           # Script monitoring
+│   ├── calculate_scores.py             # Script calcul scores
+│   ├── calibrate_scores.py             # Script calibration
+│   ├── validate_scores.py              # Script validation
+│   ├── optimize_weights.py             # Script optimisation
+│   ├── monitor_scores.py               # Script monitoring
+│   ├── extract_demographics.py         # NOUVEAU : Extraction démographique
+│   ├── classify_users.py               # NOUVEAU : Classification utilisateurs
+│   └── generate_segments.py            # NOUVEAU : Génération segments
 │
 ├── 📂 configs/
-│   ├── scoring_config.yaml         # Configuration scoring
-│   ├── weights_config.yaml         # Configuration poids
-│   ├── thresholds_config.yaml      # Configuration seuils
-│   └── validation_config.yaml      # Configuration validation
+│   ├── scoring_config.yaml             # Configuration scoring
+│   ├── weights_config.yaml             # Configuration poids
+│   ├── thresholds_config.yaml          # Configuration seuils
+│   ├── validation_config.yaml          # Configuration validation
+│   ├── demographic_config.yaml         # NOUVEAU : Config démographique
+│   ├── classification_config.yaml      # NOUVEAU : Config classification
+│   └── targeting_config.yaml           # NOUVEAU : Config ciblage
 │
 ├── 📂 tests/
 │   ├── test_scoring/
 │   ├── test_calibration/
 │   ├── test_validation/
-│   └── test_optimization/
+│   ├── test_optimization/
+│   ├── test_demographic/               # NOUVEAU : Tests démographique
+│   ├── test_classification/            # NOUVEAU : Tests classification
+│   └── test_targeting/                 # NOUVEAU : Tests ciblage
 │
 ├── requirements.txt
 ├── setup.py

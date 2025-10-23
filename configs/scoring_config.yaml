@@ -9,7 +9,7 @@ global:
   logging_level: "${LOG_LEVEL:INFO}"
   
 # Configuration des scorers individuels
-scores:
+scorers:
   # === SCORERS DE PROFIL ===
   influence:
     enabled: true
@@ -76,14 +76,14 @@ scores:
     description: "Score de contenu religieux basé sur NLP"
     normalization: "sigmoid"
     weights:
-      bio_keywords: 0.3       # Mots-clés religieux dans bio
-      content_analysis: 0.4   # Analyse NLP du contenu
-      hashtags: 0.2          # Hashtags religieux
-      semantic_similarity: 0.1  # Similarité sémantique BERT
+      bio_keywords: 0.1       # Mots-clés religieux dans bio
+      content_analysis: 0.6   # Analyse NLP du contenu
+      hashtags: 0.3       # Hashtags religieux
+      semantic_similarity: 0.0  # Similarité sémantique BERT
     parameters:
-      bert_model: "distilbert-multilingual-cased"
+      bert_model: "distilbert-base-multilingual-cased"
       confidence_threshold: 0.7
-      max_posts_analyze: 20
+      max_posts_analyze: 1000
     keywords:
       french:
         - "dieu"
@@ -169,9 +169,7 @@ scores:
     parameters:
       sentiment_model: "cardiffnlp/twitter-roberta-base-sentiment"
       emotion_model: "j-hartmann/emotion-english-distilroberta-base"
-    required_fields:
-      - "recent_posts"
-      - "bio"
+    
   # === SCORERS DE RÉSEAU SOCIAL ===
   network:
     enabled: false  # Nécessite données de réseau complet
@@ -278,6 +276,9 @@ scores:
       - "recent_posts"
       - "bio"
       - "behavioral_changes"
+
+
+
 
 
 # Configuration des scores composites (définis dans weights_config.yaml)
