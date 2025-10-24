@@ -32,24 +32,56 @@ class ScoringPipeline:
     - Monitoring des performances
     - Gestion des erreurs et fallbacks
     """
-    
+
     def __init__(self):
         """Initialise le pipeline de scoring."""
-        self.config = config_manager.get_config('scoring_config', default={})
+        try:
+            self.config = config_manager.get_scoring_config()
+            logger.info("✅ Configuration de scoring chargée")
+        except FileNotFoundError:
+            logger.warning("⚠️ Fichier scoring_config.yaml non trouvé, utilisation config par défaut")
+            self.config = self._get_default_config()
+        except Exception as e:
+            logger.warning(f"⚠️ Erreur chargement config: {e}, utilisation config par défaut")
+            self.config = self._get_default_config()
+
         self.performance_config = self.config.get('performance', {})
-        
+
         # Configuration performance
         self.cache_enabled = self.performance_config.get('cache_enabled', True)
         self.cache_ttl = self.performance_config.get('cache_ttl_seconds', 3600)
         self.parallel_enabled = self.performance_config.get('parallel_processing', True)
         self.max_workers = self.performance_config.get('max_workers', 4)
         self.timeout_seconds = self.performance_config.get('timeout_seconds', 30)
-        
+
         # Métriques de performance
         self.execution_metrics = defaultdict(list)
         self.error_metrics = defaultdict(int)
-        
+
         logger.info(f"ScoringPipeline initialisé (cache={self.cache_enabled}, parallel={self.parallel_enabled})")
+
+    def _get_default_config(self) -> Dict[str, Any]:
+        """Configuration par défaut si le fichier n'existe pas."""
+        return {
+            'global': {
+                'version': '1.0',
+                'environment': 'development',
+                'logging_level': 'INFO'
+            },
+            'scorers': {},
+            'performance': {
+                'cache_enabled': True,
+                'cache_ttl_seconds': 3600,
+                'parallel_processing': True,
+                'max_workers': 4,
+                'batch_size': 100,
+                'timeout_seconds': 30
+            },
+            'monitoring': {
+                'enabled': True,
+                'metrics_retention_days': 30
+            }
+        }
     
     def calculate_scores(self, user_data: Dict[str, Any], 
                         scorer_names: Optional[List[str]] = None,
