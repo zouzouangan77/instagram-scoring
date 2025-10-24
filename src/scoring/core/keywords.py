@@ -383,7 +383,7 @@ class NonReligiousKeywords:
         'buy', 'sell', 'shop', 'store', 'business', 'marketing', 'company',
         'promotion', 'discount', 'offer', 'deal', 'sale', 'advertisement',
         'commerce', 'profit', 'investment', 'finance', 'bank', 'credit', 'loan',
-        'product', 'service', 'customer', 'client', 'market', 'trade', 'economy',
+        'product', 'services', 'customer', 'client', 'market', 'trade', 'economy',
         'acheter', 'vendre', 'magasin', 'boutique', 'affaires', 'entreprise',
         'remise', 'offre', 'vente', 'publicité', 'investissement', 'banque',
         'crédit', 'prêt'

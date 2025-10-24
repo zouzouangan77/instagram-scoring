@@ -142,12 +142,13 @@ app.add_middleware(
 )
 
 # Inclusion des routers
-from api.routers import scoring_router, scorers_router, monitoring_router, admin_router
+from api.routers import scoring_router, scorers_router, monitoring_router, admin_router, data_router
 
 app.include_router(scoring_router.router, prefix="/api/v1/scoring", tags=["Scoring"])
 app.include_router(scorers_router.router, prefix="/api/v1/scorers", tags=["Scorers"])
 app.include_router(monitoring_router.router, prefix="/api/v1/monitoring", tags=["Monitoring"])
 app.include_router(admin_router.router, prefix="/api/v1/admin", tags=["Admin"])
+app.include_router(data_router.router)
 
 # Router spécialisé pour l'analyse religieuse (si disponible)
 try:
