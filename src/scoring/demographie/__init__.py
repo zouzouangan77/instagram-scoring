@@ -7,7 +7,7 @@ Ce module contient les scores basés sur l'analyse du graphe social
 et des connexions entre utilisateurs.
 """
 
-from .geographic_score import GeographicScorer
+from .geographic_scorer import GeographicScorer
 from .student_scorer import StudentScorer
 
 

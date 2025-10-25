@@ -1,28 +1,37 @@
 """
 Scorer de détection de profils étudiants Instagram basé sur l'analyse NLP et sémantique.
+Version refactorisée utilisant les DTOs UserEntityDTO et PostEntityDTO.
 Utilise le KeywordManager centralisé pour identifier les indicateurs d'étudiants.
 """
 
 import re
-from typing import Dict, Any, List, Set
-
+from typing import Dict, Any, List, Set, Optional
 import logging
 import numpy as np
 
-from ..core.base_scorer import BaseScorer
-from ..core.score_registry import register_scorer
+from ..core.base_scorer import BaseScorer, ScoreCalculationError
 from ..core.keywords import KeywordManager
+from db_data.models.user.user_entity_dto import UserEntityDTO
+from db_data.models.post.post_entity_dto import PostEntityDTO
 
 logger = logging.getLogger(__name__)
 
 
-@register_scorer(category='demographie')
 class StudentScorer(BaseScorer):
     """
     Scorer de détection de profils étudiants basé sur l'analyse textuelle multi-niveaux.
-    Utilise le KeywordManager centralisé pour identifier les indicateurs d'étudiants.
+    
+    Évalue trois dimensions principales:
+    1. Indicateurs étudiants dans la biographie
+    2. Contenu académique dans les posts
+    3. Patterns linguistiques typiques des étudiants
+    
+    Score final: combinaison pondérée normalisée entre 0 et 1
     """
     
+    # Champs requis du DTO
+    REQUIRED_USER_FIELDS = ['biography', 'name']
+    REQUIRES_POSTS = True
     OUTPUT_RANGE = (0.0, 1.0)
     
     def __init__(self, config: Dict[str, Any]):
@@ -33,7 +42,7 @@ class StudentScorer(BaseScorer):
             config: Configuration contenant paramètres et poids
         """
         super().__init__(config)
-        print(f" Voici la config: {config}")
+        
         # Initialisation du gestionnaire de mots-clés
         self.keyword_manager = KeywordManager()
         
@@ -57,48 +66,61 @@ class StudentScorer(BaseScorer):
             'ans', 'years old', 'yo'
         }
         
-        logger.debug(
-            f"StudentScorer initialisé avec {len(self.student_keywords)} mots-clés étudiants "
+        logger.info(
+            f"✓ StudentScorer initialisé avec {len(self.student_keywords)} mots-clés étudiants "
             f"et {len(self.student_patterns)} patterns"
         )
     
-    def calculate(self, user_data: Dict[str, Any], user_posts: List[Dict[str, Any]]) -> float:
+    def calculate(self, 
+                  user: UserEntityDTO, 
+                  posts: Optional[List[PostEntityDTO]] = None) -> float:
         """
         Calcule le score de probabilité qu'un utilisateur soit étudiant.
         
         Args:
-            user_data: Données utilisateur contenant bio et informations de profil
-            user_posts: Liste des posts récents de l'utilisateur
+            user: DTO de l'utilisateur avec biography et name
+            posts: Liste des posts de l'utilisateur
             
         Returns:
-            Score étudiant entre 0 et 1
+            Score étudiant brut (sera normalisé par BaseScorer)
+            
+        Raises:
+            ScoreCalculationError: Si erreur durant le calcul
         """
-        # Extraction des données textuelles
-        bio = self._safe_get(user_data, 'bio', '')
-        username = self._safe_get(user_data, 'username', '')
-        recent_posts = user_posts if user_posts else []
-        
-        # Calcul des scores composants
-        bio_score = self._analyze_bio_student_indicators(bio, username)
-        content_score = self._analyze_posts_student_indicators(recent_posts)
-        pattern_score = self._analyze_student_patterns(bio, recent_posts)
-        
-        # Score composite pondéré
-        student_score = (
-            self.weight_bio_keywords * bio_score +
-            self.weight_content_analysis * content_score +
-            self.weight_patterns * pattern_score
-        )
-        
-        logger.debug(
-            f"Étudiant calculé: bio={bio_score:.3f}, content={content_score:.3f}, "
-            f"patterns={pattern_score:.3f} -> {student_score:.3f}"
-        )
-        
-        return student_score
-
-
-
+        try:
+            # Extraction des données
+            bio = user.biography or ''
+            username = user.name or ''
+            
+            if not posts:
+                posts = []
+            
+            # Calcul des scores composants
+            bio_score = self._analyze_bio_student_indicators(bio, username)
+            content_score = self._analyze_posts_student_indicators(posts)
+            pattern_score = self._analyze_student_patterns(bio, posts)
+            
+            # Score composite pondéré
+            student_score = (
+                self.weight_bio_keywords * bio_score +
+                self.weight_content_analysis * content_score +
+                self.weight_patterns * pattern_score
+            )
+            
+            logger.debug(
+                f"Étudiant: bio={bio_score:.3f}, content={content_score:.3f}, "
+                f"patterns={pattern_score:.3f} -> {student_score:.3f}"
+            )
+            
+            return student_score
+            
+        except Exception as e:
+            raise ScoreCalculationError(
+                self.name,
+                f"Erreur calcul probabilité étudiant: {str(e)}",
+                e
+            )
+    
     def _analyze_bio_student_indicators(self, bio: str, username: str) -> float:
         """
         Analyse la bio pour détecter des indicateurs d'étudiant.
@@ -108,7 +130,7 @@ class StudentScorer(BaseScorer):
             username: Nom d'utilisateur
             
         Returns:
-            Score de probabilité étudiant basé sur la bio
+            Score de probabilité étudiant basé sur la bio (0-1)
         """
         if not bio or len(bio.strip()) < 1:
             return 0.0
@@ -156,7 +178,7 @@ class StudentScorer(BaseScorer):
         
         return final_score
     
-    def _analyze_posts_student_indicators(self, posts: List[Dict[str, Any]]) -> float:
+    def _analyze_posts_student_indicators(self, posts: List[PostEntityDTO]) -> float:
         """
         Analyse les posts pour détecter des indicateurs d'étudiant.
         
@@ -164,7 +186,7 @@ class StudentScorer(BaseScorer):
             posts: Liste des posts récents
             
         Returns:
-            Score moyen de probabilité étudiant basé sur les posts
+            Score moyen de probabilité étudiant basé sur les posts (0-1)
         """
         if not posts:
             return 0.0
@@ -188,9 +210,17 @@ class StudentScorer(BaseScorer):
         
         return min(avg_score + consistency_bonus, 1.0)
     
-    def _analyze_single_post_student_indicators(self, post: Dict[str, Any]) -> float:
-        """Analyse un post individuel pour détecter des indicateurs d'étudiant."""
-        caption = self._extract_post_caption(post)
+    def _analyze_single_post_student_indicators(self, post: PostEntityDTO) -> float:
+        """
+        Analyse un post individuel pour détecter des indicateurs d'étudiant.
+        
+        Args:
+            post: DTO du post à analyser
+            
+        Returns:
+            Score de probabilité étudiant pour ce post (0-1)
+        """
+        caption = post.caption or ''
         
         if not caption or len(caption.strip()) < 1:
             return 0.0
@@ -204,7 +234,7 @@ class StudentScorer(BaseScorer):
         academic_contexts = self._detect_academic_contexts(caption_lower)
         
         # Hashtags étudiants
-        student_hashtags = self._count_student_hashtags(caption)
+        student_hashtags = self._count_student_hashtags(caption, post.hashtags)
         
         # Score total
         total_indicators = (
@@ -222,7 +252,7 @@ class StudentScorer(BaseScorer):
         
         return density_score
     
-    def _analyze_student_patterns(self, bio: str, posts: List[Dict[str, Any]]) -> float:
+    def _analyze_student_patterns(self, bio: str, posts: List[PostEntityDTO]) -> float:
         """
         Analyse les patterns linguistiques typiques des étudiants.
         
@@ -231,12 +261,12 @@ class StudentScorer(BaseScorer):
             posts: Posts récents
             
         Returns:
-            Score basé sur les patterns détectés
+            Score basé sur les patterns détectés (0-1)
         """
         all_text = bio + ' '
         
         for post in posts[:self.max_posts_analyze]:
-            caption = self._extract_post_caption(post)
+            caption = post.caption or ''
             if caption:
                 all_text += caption + ' '
         
@@ -296,7 +326,15 @@ class StudentScorer(BaseScorer):
         return total_matches
     
     def _detect_age_indicators(self, bio: str) -> int:
-        """Détecte les indicateurs d'âge typiques d'étudiants dans la bio."""
+        """
+        Détecte les indicateurs d'âge typiques d'étudiants dans la bio.
+        
+        Args:
+            bio: Biographie
+            
+        Returns:
+            Nombre d'indicateurs d'âge étudiant détectés
+        """
         if not bio:
             return 0
         
@@ -325,7 +363,15 @@ class StudentScorer(BaseScorer):
         return age_count
     
     def _detect_degree_indicators(self, text: str) -> int:
-        """Détecte les mentions de diplômes ou niveaux d'études."""
+        """
+        Détecte les mentions de diplômes ou niveaux d'études.
+        
+        Args:
+            text: Texte à analyser
+            
+        Returns:
+            Nombre de mentions de diplômes
+        """
         degree_keywords = [
             'licence', 'bachelor', 'master', 'm1', 'm2', 'doctorat', 'phd',
             'bts', 'but', 'iut', 'l1', 'l2', 'l3', 'ingénieur',
@@ -342,7 +388,15 @@ class StudentScorer(BaseScorer):
         return count
     
     def _detect_institutions(self, text: str) -> int:
-        """Détecte les mentions d'établissements éducatifs."""
+        """
+        Détecte les mentions d'établissements éducatifs.
+        
+        Args:
+            text: Texte à analyser
+            
+        Returns:
+            Nombre de mentions d'institutions
+        """
         institution_keywords = [
             'université', 'university', 'fac', 'faculté', 'campus',
             'école', 'school', 'institut', 'college'
@@ -357,7 +411,15 @@ class StudentScorer(BaseScorer):
         return count
     
     def _detect_academic_contexts(self, text: str) -> int:
-        """Détecte les contextes académiques (cours, examens, etc.)."""
+        """
+        Détecte les contextes académiques (cours, examens, etc.).
+        
+        Args:
+            text: Texte à analyser
+            
+        Returns:
+            Nombre de contextes académiques détectés
+        """
         academic_contexts = [
             'cours', 'class', 'exam', 'examen', 'partiel', 'td', 'tp',
             'révision', 'study', 'campus', 'fac', 'université', 'university',
@@ -372,65 +434,68 @@ class StudentScorer(BaseScorer):
         
         return count
     
-    def _count_student_hashtags(self, caption: str) -> int:
-        """Compte les hashtags typiques d'étudiants."""
-        if not caption:
-            return 0
+    def _count_student_hashtags(self, caption: str, hashtags: Optional[List[str]] = None) -> int:
+        """
+        Compte les hashtags typiques d'étudiants.
         
-        student_hashtags = [
-            '#student', '#etudiant', '#studentlife', '#vieetudiante',
-            '#university', '#universite', '#college', '#campus',
-            '#exam', '#examen', '#study', '#studying', '#revision',
-            '#studygram', '#studyhard', '#studentproblems'
-        ]
+        Args:
+            caption: Texte du caption
+            hashtags: Liste explicite de hashtags (optionnel)
+            
+        Returns:
+            Nombre de hashtags étudiants détectés
+        """
+        student_hashtags = {
+            'student', 'etudiant', 'studentlife', 'vieetudiante',
+            'university', 'universite', 'college', 'campus',
+            'exam', 'examen', 'study', 'studying', 'revision',
+            'studygram', 'studyhard', 'studentproblems'
+        }
         
-        caption_lower = caption.lower()
         count = 0
         
-        for hashtag in student_hashtags:
-            if hashtag in caption_lower:
-                count += 1
+        # Vérifier dans le caption
+        if caption:
+            caption_lower = caption.lower()
+            for hashtag in student_hashtags:
+                # Chercher avec et sans #
+                if f'#{hashtag}' in caption_lower or f' {hashtag} ' in caption_lower:
+                    count += 1
+        
+        # Vérifier dans la liste de hashtags explicites
+        if hashtags:
+            for hashtag in hashtags:
+                hashtag_clean = hashtag.lower().replace('#', '')
+                if hashtag_clean in student_hashtags:
+                    count += 1
         
         return count
     
-    def _extract_post_caption(self, post: Dict[str, Any]) -> str:
-        """Extrait le texte d'un post."""
-        caption_fields = ['caption', 'text', 'description']
-        
-        for field in caption_fields:
-            if field in post:
-                caption_data = post[field]
-                
-                if isinstance(caption_data, dict):
-                    return caption_data.get('text', '')
-                elif isinstance(caption_data, str):
-                    return caption_data
-        
-        return ''
+    # ==================== Méthodes d'analyse détaillée ====================
     
-    def get_required_fields(self) -> List[str]:
-        """Retourne les champs requis pour ce scorer."""
-        return ['bio', 'username', 'recent_posts']
-    
-    def get_student_breakdown(self, user_data: Dict[str, Any], user_posts: List[Dict[str, Any]]) -> Dict[str, Any]:
+    def get_student_breakdown(self, 
+                             user: UserEntityDTO, 
+                             posts: Optional[List[PostEntityDTO]] = None) -> Dict[str, Any]:
         """
         Fournit une décomposition détaillée du score étudiant.
         
         Args:
-            user_data: Données utilisateur
-            user_posts: Liste des posts
+            user: DTO de l'utilisateur
+            posts: Liste des posts de l'utilisateur
             
         Returns:
             Analyse détaillée de la probabilité d'être étudiant
         """
-        bio = self._safe_get(user_data, 'bio', '')
-        username = self._safe_get(user_data, 'username', '')
-        recent_posts = user_posts if user_posts else []
+        if not posts:
+            posts = []
+        
+        bio = user.biography or ''
+        username = user.name or ''
         
         # Calcul des scores composants
         bio_score = self._analyze_bio_student_indicators(bio, username)
-        content_score = self._analyze_posts_student_indicators(recent_posts)
-        pattern_score = self._analyze_student_patterns(bio, recent_posts)
+        content_score = self._analyze_posts_student_indicators(posts)
+        pattern_score = self._analyze_student_patterns(bio, posts)
         
         # Score final
         final_score = (
@@ -440,9 +505,9 @@ class StudentScorer(BaseScorer):
         )
         
         # Analyse détaillée des indicateurs trouvés
-        detected_keywords = self._extract_detected_student_keywords(bio, recent_posts)
-        detected_patterns = self._extract_detected_student_patterns(bio, recent_posts)
-        academic_indicators = self._extract_academic_indicators(bio, recent_posts)
+        detected_keywords = self._extract_detected_student_keywords(bio, posts)
+        detected_patterns = self._extract_detected_student_patterns(bio, posts)
+        academic_indicators = self._extract_academic_indicators(bio, posts)
         
         return {
             'final_score': final_score,
@@ -450,18 +515,21 @@ class StudentScorer(BaseScorer):
                 'bio_analysis': {
                     'score': bio_score,
                     'weight': self.weight_bio_keywords,
-                    'contribution': self.weight_bio_keywords * bio_score
+                    'contribution': self.weight_bio_keywords * bio_score,
+                    'description': 'Analyse de la biographie pour indicateurs étudiants'
                 },
                 'content_analysis': {
                     'score': content_score,
                     'weight': self.weight_content_analysis,
                     'contribution': self.weight_content_analysis * content_score,
-                    'posts_analyzed': min(len(recent_posts), self.max_posts_analyze)
+                    'posts_analyzed': min(len(posts), self.max_posts_analyze),
+                    'description': 'Analyse du contenu académique dans les posts'
                 },
                 'pattern_analysis': {
                     'score': pattern_score,
                     'weight': self.weight_patterns,
-                    'contribution': self.weight_patterns * pattern_score
+                    'contribution': self.weight_patterns * pattern_score,
+                    'description': 'Analyse des patterns linguistiques étudiants'
                 }
             },
             'detected_indicators': {
@@ -469,11 +537,31 @@ class StudentScorer(BaseScorer):
                 'student_patterns': detected_patterns[:10],  # Limiter pour lisibilité
                 'academic_contexts': academic_indicators
             },
-            'probability_assessment': self._assess_student_probability(final_score)
+            'keyword_stats': {
+                'total_student_keywords': len(self.student_keywords),
+                'student_patterns_available': len(self.student_patterns)
+            },
+            'probability_assessment': self._assess_student_probability(final_score),
+            'user_info': {
+                'username': username,
+                'bio_length': len(bio),
+                'total_posts': len(posts)
+            }
         }
     
-    def _extract_detected_student_keywords(self, bio: str, posts: List[Dict[str, Any]]) -> Dict[str, List[str]]:
-        """Extrait les mots-clés étudiants détectés dans bio et posts."""
+    def _extract_detected_student_keywords(self, 
+                                          bio: str, 
+                                          posts: List[PostEntityDTO]) -> Dict[str, List[str]]:
+        """
+        Extrait les mots-clés étudiants détectés dans bio et posts.
+        
+        Args:
+            bio: Biographie
+            posts: Liste des posts
+            
+        Returns:
+            Dictionnaire avec mots-clés trouvés dans bio et posts
+        """
         detected = {'bio': [], 'posts': []}
         
         # Analyse bio
@@ -488,7 +576,7 @@ class StudentScorer(BaseScorer):
         # Analyse posts
         post_keywords = set()
         for post in posts[:self.max_posts_analyze]:
-            caption = self._extract_post_caption(post)
+            caption = post.caption or ''
             if caption:
                 caption_lower = caption.lower()
                 for keyword in self.student_keywords:
@@ -500,12 +588,23 @@ class StudentScorer(BaseScorer):
         detected['posts'] = list(post_keywords)[:20]  # Limiter
         return detected
     
-    def _extract_detected_student_patterns(self, bio: str, posts: List[Dict[str, Any]]) -> List[str]:
-        """Extrait les patterns étudiants détectés."""
+    def _extract_detected_student_patterns(self, 
+                                          bio: str, 
+                                          posts: List[PostEntityDTO]) -> List[str]:
+        """
+        Extrait les patterns étudiants détectés.
+        
+        Args:
+            bio: Biographie
+            posts: Liste des posts
+            
+        Returns:
+            Liste des patterns détectés
+        """
         all_text = bio + ' '
         
         for post in posts[:10]:  # Limiter pour performance
-            caption = self._extract_post_caption(post)
+            caption = post.caption or ''
             if caption:
                 all_text += caption + ' '
         
@@ -518,23 +617,47 @@ class StudentScorer(BaseScorer):
         
         return detected_patterns
     
-    def _extract_academic_indicators(self, bio: str, posts: List[Dict[str, Any]]) -> Dict[str, Any]:
-        """Extrait les indicateurs académiques spécifiques."""
-        all_text = (bio + ' ' + ' '.join([
-            self._extract_post_caption(p) for p in posts[:20]
-        ])).lower()
+    def _extract_academic_indicators(self, 
+                                    bio: str, 
+                                    posts: List[PostEntityDTO]) -> Dict[str, Any]:
+        """
+        Extrait les indicateurs académiques spécifiques.
+        
+        Args:
+            bio: Biographie
+            posts: Liste des posts
+            
+        Returns:
+            Dictionnaire des indicateurs académiques
+        """
+        all_text = bio + ' '
+        
+        for post in posts[:20]:
+            caption = post.caption or ''
+            if caption:
+                all_text += caption + ' '
+        
+        all_text_lower = all_text.lower()
         
         indicators = {
-            'degrees_mentioned': self._detect_degree_indicators(all_text),
-            'institutions_mentioned': self._detect_institutions(all_text),
+            'degrees_mentioned': self._detect_degree_indicators(all_text_lower),
+            'institutions_mentioned': self._detect_institutions(all_text_lower),
             'age_range_detected': self._detect_age_indicators(bio) > 0,
-            'academic_contexts': self._detect_academic_contexts(all_text)
+            'academic_contexts': self._detect_academic_contexts(all_text_lower)
         }
         
         return indicators
     
     def _assess_student_probability(self, score: float) -> Dict[str, str]:
-        """Évalue la probabilité qu'un utilisateur soit étudiant basé sur le score."""
+        """
+        Évalue la probabilité qu'un utilisateur soit étudiant basé sur le score.
+        
+        Args:
+            score: Score étudiant (0-1)
+            
+        Returns:
+            Dictionnaire avec niveau et description
+        """
         if score >= 0.75:
             level = 'very_high'
             description = 'Très forte probabilité - Profil clairement étudiant'
