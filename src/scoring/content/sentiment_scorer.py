@@ -10,14 +10,15 @@ Ce scorer évalue les aspects émotionnels du contenu en analysant:
 """
 
 import re
-from typing import Dict, Any, List, Optional, Tuple
-from collections import Counter, defaultdict
+from typing import Dict, Any, List, Optional
+from collections import defaultdict
 import logging
 import numpy as np
 from datetime import datetime
 
-from ..core.base_scorer import BaseScorer
-from ..core.score_registry import register_scorer
+from ..core.base_scorer import BaseScorer, ScoreCalculationError
+from db_data.models.user.user_entity_dto import UserEntityDTO
+from db_data.models.post.post_entity_dto import PostEntityDTO
 
 # Imports conditionnels pour l'analyse de sentiment avancée
 try:
@@ -37,7 +38,6 @@ except ImportError:
 logger = logging.getLogger(__name__)
 
 
-@register_scorer(category='content')
 class SentimentScorer(BaseScorer):
     """
     Scorer de sentiment basé sur l'analyse émotionnelle multi-dimensionnelle.
@@ -53,7 +53,9 @@ class SentimentScorer(BaseScorer):
     Score final: combinaison pondérée normalisée entre 0 et 1
     """
     
-    REQUIRED_FIELDS = ['bio', 'recent_posts']
+    # Champs requis du DTO
+    REQUIRED_USER_FIELDS = ['biography']
+    REQUIRES_POSTS = True
     OUTPUT_RANGE = (0.0, 1.0)
     
     def __init__(self, config: Dict[str, Any]):
@@ -65,7 +67,7 @@ class SentimentScorer(BaseScorer):
         """
         super().__init__(config)
         
-        # Poids des composants
+        # Poids des composants (avec valeurs par défaut)
         self.weight_global_sentiment = self.weights.get('global_sentiment', 0.25)
         self.weight_emotional_intensity = self.weights.get('emotional_intensity', 0.2)
         self.weight_emotional_diversity = self.weights.get('emotional_diversity', 0.15)
@@ -74,20 +76,23 @@ class SentimentScorer(BaseScorer):
         self.weight_emotional_authenticity = self.weights.get('emotional_authenticity', 0.1)
         
         # Paramètres d'analyse
-        self.params = config.get('parameters', {})
-        self.max_posts_analyze = self.params.get('max_posts_analyze', 100)
-        self.sentiment_threshold = self.params.get('sentiment_threshold', 0.1)
-        self.temporal_window_days = self.params.get('temporal_window_days', 30)
+        self.max_posts_analyze = config.get('max_posts_analyze', 100)
+        self.sentiment_threshold = config.get('sentiment_threshold', 0.1)
+        self.temporal_window_days = config.get('temporal_window_days', 30)
         
         # Initialisation des analyseurs de sentiment
         self.vader_analyzer = None
         if HAS_VADER:
-            self.vader_analyzer = SentimentIntensityAnalyzer()
+            try:
+                self.vader_analyzer = SentimentIntensityAnalyzer()
+                logger.info("✓ VADER Sentiment Analyzer initialisé")
+            except Exception as e:
+                logger.warning(f"Erreur initialisation VADER: {e}")
         
         # Dictionnaires d'émotions et sentiments
         self._initialize_emotion_lexicons()
         
-        logger.debug("SentimentScorer initialisé")
+        logger.info(f"✓ SentimentScorer initialisé (VADER: {HAS_VADER}, TextBlob: {HAS_TEXTBLOB})")
     
     def _initialize_emotion_lexicons(self):
         """Initialise les lexiques d'émotions et de sentiments."""
@@ -206,70 +211,75 @@ class SentimentScorer(BaseScorer):
                 'very', 'really', 'extremely', 'so', 'incredibly',
                 'tremendously', 'deeply', 'completely', 'absolutely'
             }
-    
         }
         
         # Patterns d'authenticité émotionnelle
         self.authentic_emotion_patterns = [
-            # Expressions nuancées d'émotion
             re.compile(r'\b(un\s+peu|somewhat|rather|assez|quite)\s+\w+(ment)?\b'),
-            
-            # Émotions contradictoires (naturelles)
             re.compile(r'\b(mais|but|cependant|however|pourtant|yet)\b'),
-            
-            # Progression émotionnelle
             re.compile(r'\b(d\'abord|first|puis|then|maintenant|now|finalement|finally)\b'),
-            
-            # Auto-questionnement émotionnel
             re.compile(r'\bpourquoi\s+(je|i)\b|\bcomment\s+(je|i)\b', re.IGNORECASE)
         ]
     
-    def calculate(self, user_data: Dict[str, Any], user_posts:List[Dict[str,Any]]) -> float:
+    def calculate(self, 
+                  user: UserEntityDTO, 
+                  posts: Optional[List[PostEntityDTO]] = None) -> float:
         """
         Calcule le score de sentiment pour un utilisateur.
         
         Args:
-            user_data: Données utilisateur
+            user: DTO de l'utilisateur avec biography
+            posts: Liste des posts de l'utilisateur
             
         Returns:
-            Score de sentiment entre 0 et 1
+            Score de sentiment brut (sera normalisé par BaseScorer)
+            
+        Raises:
+            ScoreCalculationError: Si erreur durant le calcul
         """
-        # Extraction des données
-        bio = self._safe_get(user_data, 'bio', '')
-        recent_posts = user_posts if user_posts else []
-        
-        if not recent_posts:
-            logger.warning("Aucun post récent pour analyse sentiment")
-            return 0.5  # Score neutre
-        
-        # Calcul des scores composants
-        global_sentiment = self._analyze_global_sentiment(bio, recent_posts)
-        emotional_intensity = self._analyze_emotional_intensity(bio, recent_posts)
-        emotional_diversity = self._analyze_emotional_diversity(bio, recent_posts)
-        temporal_evolution = self._analyze_temporal_evolution(recent_posts)
-        spiritual_tone = self._analyze_spiritual_tone(bio, recent_posts)
-        emotional_authenticity = self._analyze_emotional_authenticity(bio, recent_posts)
-        
-        # Score composite pondéré
-        sentiment_score = (
-            self.weight_global_sentiment * global_sentiment +
-            self.weight_emotional_intensity * emotional_intensity +
-            self.weight_emotional_diversity * emotional_diversity +
-            self.weight_temporal_evolution * temporal_evolution +
-            self.weight_spiritual_tone * spiritual_tone +
-            self.weight_emotional_authenticity * emotional_authenticity
-        )
-        
-        logger.debug(
-            f"Sentiment calculé: global={global_sentiment:.3f}, "
-            f"intensity={emotional_intensity:.3f}, diversity={emotional_diversity:.3f}, "
-            f"temporal={temporal_evolution:.3f}, spiritual={spiritual_tone:.3f}, "
-            f"authenticity={emotional_authenticity:.3f} -> {sentiment_score:.3f}"
-        )
-        
-        return sentiment_score
+        try:
+            # Extraction des données
+            bio = user.biography or ''
+            
+            if not posts or len(posts) == 0:
+                logger.warning("Aucun post fourni pour analyse sentiment")
+                return 0.5  # Score neutre
+            
+            # Calcul des scores composants
+            global_sentiment = self._analyze_global_sentiment(bio, posts)
+            emotional_intensity = self._analyze_emotional_intensity(bio, posts)
+            emotional_diversity = self._analyze_emotional_diversity(bio, posts)
+            temporal_evolution = self._analyze_temporal_evolution(posts)
+            spiritual_tone = self._analyze_spiritual_tone(bio, posts)
+            emotional_authenticity = self._analyze_emotional_authenticity(bio, posts)
+            
+            # Score composite pondéré
+            sentiment_score = (
+                self.weight_global_sentiment * global_sentiment +
+                self.weight_emotional_intensity * emotional_intensity +
+                self.weight_emotional_diversity * emotional_diversity +
+                self.weight_temporal_evolution * temporal_evolution +
+                self.weight_spiritual_tone * spiritual_tone +
+                self.weight_emotional_authenticity * emotional_authenticity
+            )
+            
+            logger.debug(
+                f"Sentiment: global={global_sentiment:.3f}, "
+                f"intensity={emotional_intensity:.3f}, diversity={emotional_diversity:.3f}, "
+                f"temporal={temporal_evolution:.3f}, spiritual={spiritual_tone:.3f}, "
+                f"authenticity={emotional_authenticity:.3f} -> {sentiment_score:.3f}"
+            )
+            
+            return sentiment_score
+            
+        except Exception as e:
+            raise ScoreCalculationError(
+                self.name,
+                f"Erreur calcul sentiment: {str(e)}",
+                e
+            )
     
-    def _analyze_global_sentiment(self, bio: str, posts: List[Dict[str, Any]]) -> float:
+    def _analyze_global_sentiment(self, bio: str, posts: List[PostEntityDTO]) -> float:
         """Analyse le sentiment global du contenu."""
         sentiment_scores = []
         
@@ -281,8 +291,8 @@ class SentimentScorer(BaseScorer):
         
         # Analyse des posts
         for post in posts[:self.max_posts_analyze]:
-            caption = self._extract_post_caption(post)
-            if caption and len(caption.strip()) > 10:
+            caption = post.caption or ''
+            if len(caption.strip()) > 10:
                 post_sentiment = self._calculate_text_sentiment(caption)
                 if post_sentiment is not None:
                     sentiment_scores.append(post_sentiment)
@@ -294,29 +304,28 @@ class SentimentScorer(BaseScorer):
         avg_sentiment = np.mean(sentiment_scores)
         
         # Normalisation de [-1, 1] vers [0, 1]
-        # Score élevé = sentiment positif dominant
         normalized_sentiment = (avg_sentiment + 1) / 2
         
         # Bonus pour consistance positive
         positive_ratio = sum(1 for s in sentiment_scores if s > self.sentiment_threshold)
-        positive_ratio /= len(sentiment_scores)
+        positive_ratio = self.safe_divide(positive_ratio, len(sentiment_scores))
         
         if positive_ratio > 0.7:  # 70%+ de contenu positif
             normalized_sentiment = min(normalized_sentiment * 1.1, 1.0)
         
         return normalized_sentiment
     
-    def _analyze_emotional_intensity(self, bio: str, posts: List[Dict[str, Any]]) -> float:
+    def _analyze_emotional_intensity(self, bio: str, posts: List[PostEntityDTO]) -> float:
         """Analyse l'intensité émotionnelle du contenu."""
         intensity_scores = []
         
         all_texts = []
-        if bio:
+        if bio :
             all_texts.append(bio)
         
         for post in posts[:self.max_posts_analyze]:
-            caption = self._extract_post_caption(post)
-            if caption and len(caption.strip()) > 15:
+            caption = post.caption or ''
+            if len(caption.strip()) > 15:
                 all_texts.append(caption)
         
         for text in all_texts:
@@ -330,16 +339,15 @@ class SentimentScorer(BaseScorer):
         # Score d'intensité moyen
         avg_intensity = np.mean(intensity_scores)
         
-        # L'intensité modérée est considérée comme optimale
-        # Trop faible = peu émotionnel, trop élevé = potentiellement artificiel
+        # L'intensité modérée est optimale
         if 0.4 <= avg_intensity <= 0.7:
             return avg_intensity
         elif avg_intensity < 0.4:
             return avg_intensity * 0.8  # Pénalité pour faible intensité
         else:
-            return min(avg_intensity * 0.9, 1.0)  # Légère pénalité pour intensité excessive
+            return min(avg_intensity * 0.9, 1.0)  # Pénalité pour intensité excessive
     
-    def _analyze_emotional_diversity(self, bio: str, posts: List[Dict[str, Any]]) -> float:
+    def _analyze_emotional_diversity(self, bio: str, posts: List[PostEntityDTO]) -> float:
         """Analyse la diversité émotionnelle du contenu."""
         detected_emotions = defaultdict(int)
         total_emotional_content = 0
@@ -349,7 +357,7 @@ class SentimentScorer(BaseScorer):
             all_texts.append(bio)
         
         for post in posts[:self.max_posts_analyze]:
-            caption = self._extract_post_caption(post)
+            caption = post.caption or ''
             if caption:
                 all_texts.append(caption)
         
@@ -367,22 +375,23 @@ class SentimentScorer(BaseScorer):
         if total_emotional_content == 0:
             return 0.3  # Faible diversité si pas d'émotion détectée
         
-        # Calcul de la diversité (nombre d'émotions différentes)
+        # Calcul de la diversité
         num_different_emotions = len(detected_emotions)
         max_possible_emotions = len(self.emotion_lexicons)
         
-        diversity_score = num_different_emotions / max_possible_emotions
+        diversity_score = self.safe_divide(num_different_emotions, max_possible_emotions)
         
-        # Bonus pour distribution équilibrée des émotions
+        # Bonus pour distribution équilibrée
         if num_different_emotions > 1:
             emotion_counts = list(detected_emotions.values())
             emotion_variance = np.var(emotion_counts)
-            balance_bonus = 1.0 - min(emotion_variance / np.mean(emotion_counts), 1.0)
+            mean_count = np.mean(emotion_counts)
+            balance_bonus = 1.0 - min(self.safe_divide(emotion_variance, mean_count), 1.0)
             diversity_score = diversity_score * 0.8 + balance_bonus * 0.2
         
         return min(diversity_score, 1.0)
     
-    def _analyze_temporal_evolution(self, posts: List[Dict[str, Any]]) -> float:
+    def _analyze_temporal_evolution(self, posts: List[PostEntityDTO]) -> float:
         """Analyse l'évolution temporelle du sentiment."""
         if len(posts) < 5:
             return 0.5  # Score neutre si pas assez de données
@@ -391,12 +400,11 @@ class SentimentScorer(BaseScorer):
         timestamped_sentiments = []
         
         for post in posts[:self.max_posts_analyze]:
-            caption = self._extract_post_caption(post)
-            if not caption or len(caption.strip()) < 10:
+            caption = post.caption or ''
+            if len(caption.strip()) < 10:
                 continue
             
-            # Extraction du timestamp
-            timestamp = self._extract_post_timestamp(post)
+            timestamp = post.posted_at
             if not timestamp:
                 continue
             
@@ -414,18 +422,19 @@ class SentimentScorer(BaseScorer):
         # Analyse de l'évolution
         evolution_score = 0.5
         
-        # 1. Tendance générale (amélioration = bon signe)
+        # 1. Tendance générale
         if len(sentiments) > 1:
-            recent_avg = np.mean(sentiments[-len(sentiments)//3:])  # Dernier tiers
-            older_avg = np.mean(sentiments[:len(sentiments)//3])    # Premier tiers
+            third = max(len(sentiments) // 3, 1)
+            recent_avg = np.mean(sentiments[-third:])
+            older_avg = np.mean(sentiments[:third])
             
             trend = recent_avg - older_avg
-            if trend > 0.1:  # Amélioration du sentiment
+            if trend > 0.1:  # Amélioration
                 evolution_score += 0.2
-            elif trend < -0.2:  # Détérioration significative
+            elif trend < -0.2:  # Détérioration
                 evolution_score -= 0.1
         
-        # 2. Stabilité émotionnelle (variance modérée = sain)
+        # 2. Stabilité émotionnelle
         sentiment_variance = np.var(sentiments)
         if 0.1 <= sentiment_variance <= 0.4:  # Variance modérée
             evolution_score += 0.2
@@ -436,9 +445,9 @@ class SentimentScorer(BaseScorer):
         recovery_bonus = self._detect_emotional_recovery(sentiments)
         evolution_score += recovery_bonus
         
-        return max(0.0, min(evolution_score, 1.0))
+        return np.clip(evolution_score, 0.0, 1.0)
     
-    def _analyze_spiritual_tone(self, bio: str, posts: List[Dict[str, Any]]) -> float:
+    def _analyze_spiritual_tone(self, bio: str, posts: List[PostEntityDTO]) -> float:
         """Analyse la tonalité spirituelle vs matérielle."""
         spiritual_indicators = 0
         material_indicators = 0
@@ -449,7 +458,7 @@ class SentimentScorer(BaseScorer):
             all_texts.append(bio)
         
         for post in posts[:self.max_posts_analyze]:
-            caption = self._extract_post_caption(post)
+            caption = post.caption or ''
             if caption:
                 all_texts.append(caption)
         
@@ -461,26 +470,18 @@ class SentimentScorer(BaseScorer):
             text_lower = text.lower()
             
             # Détection d'indicateurs spirituels
-            spiritual_found = False
             for lang, words in self.spiritual_sentiment_words['spiritual_positive'].items():
                 for word in words:
                     if word in text_lower:
                         spiritual_indicators += 1
-                        spiritual_found = True
                         break
-                if spiritual_found:
-                    break
             
             # Détection d'indicateurs matériels
-            material_found = False
             for lang, words in self.spiritual_sentiment_words['material_positive'].items():
                 for word in words:
                     if word in text_lower:
                         material_indicators += 1
-                        material_found = True
                         break
-                if material_found:
-                    break
         
         if total_content == 0:
             return 0.5
@@ -489,9 +490,9 @@ class SentimentScorer(BaseScorer):
         total_indicators = spiritual_indicators + material_indicators
         
         if total_indicators == 0:
-            return 0.5  # Neutre si pas d'indicateurs
+            return 0.5
         
-        spiritual_ratio = spiritual_indicators / total_indicators
+        spiritual_ratio = self.safe_divide(spiritual_indicators, total_indicators)
         
         # Score favorisant le contenu spirituel
         if spiritual_ratio >= 0.7:
@@ -503,7 +504,7 @@ class SentimentScorer(BaseScorer):
         else:
             return 0.3
     
-    def _analyze_emotional_authenticity(self, bio: str, posts: List[Dict[str, Any]]) -> float:
+    def _analyze_emotional_authenticity(self, bio: str, posts: List[PostEntityDTO]) -> float:
         """Analyse l'authenticité émotionnelle."""
         authenticity_scores = []
         
@@ -512,8 +513,8 @@ class SentimentScorer(BaseScorer):
             all_texts.append(bio)
         
         for post in posts[:self.max_posts_analyze]:
-            caption = self._extract_post_caption(post)
-            if caption and len(caption.strip()) > 20:
+            caption = post.caption or ''
+            if len(caption.strip()) > 20:
                 all_texts.append(caption)
         
         for text in all_texts:
@@ -533,62 +534,60 @@ class SentimentScorer(BaseScorer):
         
         sentiment_scores = []
         
-        # 1. Utilisation de VADER si disponible
+        # 1. VADER
         if HAS_VADER and self.vader_analyzer:
             try:
                 vader_scores = self.vader_analyzer.polarity_scores(text)
                 compound_score = vader_scores['compound']
                 sentiment_scores.append(compound_score)
             except Exception as e:
-                logger.debug(f"Erreur VADER sentiment: {str(e)}")
+                logger.debug(f"Erreur VADER: {e}")
         
-        # 2. Utilisation de TextBlob si disponible
+        # 2. TextBlob
         if HAS_TEXTBLOB:
             try:
                 blob = TextBlob(text)
                 polarity = blob.sentiment.polarity
                 sentiment_scores.append(polarity)
             except Exception as e:
-                logger.debug(f"Erreur TextBlob sentiment: {str(e)}")
+                logger.debug(f"Erreur TextBlob: {e}")
         
-        # 3. Analyse basée sur lexique (fallback)
+        # 3. Lexique (fallback)
         lexicon_sentiment = self._calculate_lexicon_sentiment(text)
         if lexicon_sentiment is not None:
             sentiment_scores.append(lexicon_sentiment)
         
-        # Moyenne des scores disponibles
         if sentiment_scores:
             return np.mean(sentiment_scores)
         
         return None
     
     def _calculate_lexicon_sentiment(self, text: str) -> Optional[float]:
-        """Calcule le sentiment basé sur des lexiques personnalisés."""
+        """Calcule le sentiment basé sur des lexiques."""
         if not text:
             return None
         
         text_lower = text.lower()
-        positive_count = 0
-        negative_count = 0
+        positive_count = 0.0
+        negative_count = 0.0
         
         # Mots positifs
         positive_words = set()
-        for emotion_data in self.emotion_lexicons.values():
-            for lang, words in emotion_data.items():
-                if emotion_data == self.emotion_lexicons['joy'] or emotion_data == self.emotion_lexicons['love']:
+        for emotion_name in ['joy', 'love']:
+            if emotion_name in self.emotion_lexicons:
+                for lang, words in self.emotion_lexicons[emotion_name].items():
                     positive_words.update(words)
         
         # Mots négatifs
         negative_words = set()
-        for emotion_name, emotion_data in self.emotion_lexicons.items():
-            if emotion_name in ['sadness', 'anger', 'fear']:
-                for lang, words in emotion_data.items():
+        for emotion_name in ['sadness', 'anger', 'fear']:
+            if emotion_name in self.emotion_lexicons:
+                for lang, words in self.emotion_lexicons[emotion_name].items():
                     negative_words.update(words)
         
-        # Comptage avec prise en compte des intensificateurs
+        # Comptage avec intensificateurs
         words_in_text = text_lower.split()
         for i, word in enumerate(words_in_text):
-            # Vérification d'intensificateur précédent
             intensifier = 1.0
             if i > 0:
                 prev_word = words_in_text[i-1]
@@ -604,10 +603,9 @@ class SentimentScorer(BaseScorer):
         
         total_emotional_words = positive_count + negative_count
         if total_emotional_words == 0:
-            return 0.0  # Neutre
+            return 0.0
         
-        # Score de -1 à 1
-        sentiment = (positive_count - negative_count) / total_emotional_words
+        sentiment = self.safe_divide(positive_count - negative_count, total_emotional_words)
         return sentiment
     
     def _calculate_emotional_intensity(self, text: str) -> float:
@@ -623,7 +621,7 @@ class SentimentScorer(BaseScorer):
         questions = len(re.findall(r'\?', text))
         intensity_score += min((exclamations + questions * 0.5) * 0.1, 0.3)
         
-        # 2. Majuscules (émotion forte)
+        # 2. Majuscules
         caps_words = len(re.findall(r'\b[A-Z]{2,}\b', text))
         intensity_score += min(caps_words * 0.15, 0.25)
         
@@ -632,11 +630,11 @@ class SentimentScorer(BaseScorer):
             for intensifier in intensifiers:
                 intensity_score += len(re.findall(r'\b' + re.escape(intensifier) + r'\b', text_lower)) * 0.1
         
-        # 4. Répétitions expressives
-        repeated_chars = len(re.findall(r'(.)\1{2,}', text))  # aaaaah, wooow
+        # 4. Répétitions
+        repeated_chars = len(re.findall(r'(.)\1{2,}', text))
         intensity_score += min(repeated_chars * 0.1, 0.2)
         
-        # 5. Émotions fortes détectées
+        # 5. Émotions fortes
         strong_emotions = ['anger', 'fear', 'surprise', 'love']
         for emotion in strong_emotions:
             if emotion in self.emotion_lexicons:
@@ -656,117 +654,49 @@ class SentimentScorer(BaseScorer):
         detected_emotions = []
         
         for emotion_name, emotion_data in self.emotion_lexicons.items():
-            emotion_found = False
             for lang, words in emotion_data.items():
                 for word in words:
                     if re.search(r'\b' + re.escape(word) + r'\b', text_lower):
                         detected_emotions.append(emotion_name)
-                        emotion_found = True
                         break
-                if emotion_found:
+                if emotion_name in detected_emotions:
                     break
         
         return detected_emotions
     
-    def _extract_post_timestamp(self, post: Dict[str, Any]) -> Optional[datetime]:
-        """Extrait le timestamp d'un post."""
-        timestamp_fields = [
-            "posted_at",
-            "created_at",
-            ("json", "taken_at"),
-            ("json", "caption", "created_at")
-        ]
-        
-        for field in timestamp_fields:
-            try:
-                # Gestion des champs imbriqués
-                if isinstance(field, tuple):
-                    value = post
-                    for f in field:
-                        if isinstance(value, dict):
-                            value = value.get(f)
-                        else:
-                            value = None
-                            break
-                else:
-                    value = post.get(field)
-
-                if not value:
-                    continue
-
-                # Si c'est déjà un datetime
-                if isinstance(value, datetime):
-                    return value
-
-                # Si c'est un timestamp int/float
-                if isinstance(value, (int, float)):
-                    # Conversion des millisecondes en secondes si nécessaire
-                    if value > 1e10:
-                        value = value / 1000
-                    return datetime.fromtimestamp(value)
-
-                # Si c'est une chaîne de caractères
-                if isinstance(value, str):
-                    # Essai ISO avec timezone
-                    try:
-                        return datetime.fromisoformat(value.replace("Z", "+00:00"))
-                    except ValueError:
-                        pass
-
-                    # Autres formats courants
-                    for fmt in [
-                        "%Y-%m-%d %H:%M:%S.%f",  # microsecondes
-                        "%Y-%m-%d %H:%M:%S",
-                        "%Y-%m-%dT%H:%M:%S"
-                    ]:
-                        try:
-                            return datetime.strptime(value, fmt)
-                        except ValueError:
-                            continue
-
-            except Exception as e:
-                logger.debug(f"Erreur parsing timestamp pour '{field}': {e}")
-
-        logger.debug(f"Aucun timestamp trouvé pour le post {post.get('post_id')}")
-        return None
-
-    
     def _detect_emotional_recovery(self, sentiments: List[float]) -> float:
-        """Détecte la récupération émotionnelle après périodes difficiles."""
+        """Détecte la récupération émotionnelle."""
         if len(sentiments) < 4:
             return 0.0
         
         recovery_bonus = 0.0
         
-        # Recherche de patterns de récupération
         for i in range(len(sentiments) - 2):
-            # Période difficile suivie d'amélioration
-            if (sentiments[i] < -0.3 and  # Sentiment très négatif
-                sentiments[i + 1] < -0.1 and  # Encore négatif
-                sentiments[i + 2] > 0.1):      # Amélioration significative
+            if (sentiments[i] < -0.3 and 
+                sentiments[i + 1] < -0.1 and 
+                sentiments[i + 2] > 0.1):
                 recovery_bonus += 0.1
         
         return min(recovery_bonus, 0.3)
     
     def _calculate_emotional_authenticity(self, text: str) -> float:
-        """Calcule l'authenticité émotionnelle d'un texte."""
+        """Calcule l'authenticité émotionnelle."""
         if not text:
             return 0.0
         
         authenticity_score = 0.0
         
-        # 1. Nuances émotionnelles (indicateur d'authenticité)
+        # 1. Nuances émotionnelles
         for pattern in self.authentic_emotion_patterns:
             matches = len(pattern.findall(text))
             authenticity_score += min(matches * 0.15, 0.3)
         
-        # 2. Progression émotionnelle complexe
+        # 2. Progression émotionnelle
         emotions_detected = self._detect_emotions_in_text(text)
         if len(emotions_detected) > 1:
-            # Plusieurs émotions = plus authentique
             authenticity_score += min(len(emotions_detected) * 0.1, 0.25)
         
-        # 3. Évitement des clichés émotionnels
+        # 3. Évitement des clichés
         emotional_cliches = [
             r'\b(so\s+happy|si\s+heureux|best\s+day\s+ever|meilleur\s+jour)\b',
             r'\b(living\s+my\s+best\s+life|je\s+vis\s+ma\s+meilleure\s+vie)\b',
@@ -780,50 +710,42 @@ class SentimentScorer(BaseScorer):
         
         authenticity_score -= min(cliche_penalty, 0.2)
         
-        # 4. Spécificité émotionnelle vs généralités
+        # 4. Spécificité émotionnelle
         specific_emotional_details = len(re.findall(
             r'\b(parce\s+que|because|quand|when|si|if|depuis\s+que|since)\b', 
             text, re.IGNORECASE
         ))
         authenticity_score += min(specific_emotional_details * 0.1, 0.2)
         
-        return max(0.0, min(authenticity_score, 1.0))
+        return np.clip(authenticity_score, 0.0, 1.0)
     
-    def _extract_post_caption(self, post: Dict[str, Any]) -> str:
-        """Extrait le texte d'un post."""
-        caption_fields = ['caption', 'text', 'description']
-        
-        for field in caption_fields:
-            if field in post:
-                caption_data = post[field]
-                if isinstance(caption_data, dict):
-                    return caption_data.get('text', '')
-                elif isinstance(caption_data, str):
-                    return caption_data
-        return ''
+    # ==================== Méthodes d'analyse détaillée ====================
     
-    
-    def get_sentiment_breakdown(self, user_data: Dict[str, Any], user_posts: List[Dict[str, Any]]) -> Dict[str, Any]:
+    def get_sentiment_breakdown(self, 
+                               user: UserEntityDTO, 
+                               posts: Optional[List[PostEntityDTO]] = None) -> Dict[str, Any]:
         """
         Fournit une analyse détaillée du score de sentiment.
         
         Args:
-            user_data: Données utilisateur
+            user: DTO de l'utilisateur
+            posts: Liste des posts de l'utilisateur
             
         Returns:
-            Analyse détaillée du sentiment
+            Analyse détaillée du sentiment avec tous les composants
         """
+        if not posts:
+            posts = []
         
-        bio = self._safe_get(user_data, 'bio', '')
-        recent_posts = user_posts if user_posts else []
+        bio = user.biography or ''
         
         # Calcul des scores composants
-        global_sentiment = self._analyze_global_sentiment(bio, recent_posts)
-        emotional_intensity = self._analyze_emotional_intensity(bio, recent_posts)
-        emotional_diversity = self._analyze_emotional_diversity(bio, recent_posts)
-        temporal_evolution = self._analyze_temporal_evolution(recent_posts)
-        spiritual_tone = self._analyze_spiritual_tone(bio, recent_posts)
-        emotional_authenticity = self._analyze_emotional_authenticity(bio, recent_posts)
+        global_sentiment = self._analyze_global_sentiment(bio, posts)
+        emotional_intensity = self._analyze_emotional_intensity(bio, posts)
+        emotional_diversity = self._analyze_emotional_diversity(bio, posts)
+        temporal_evolution = self._analyze_temporal_evolution(posts)
+        spiritual_tone = self._analyze_spiritual_tone(bio, posts)
+        emotional_authenticity = self._analyze_emotional_authenticity(bio, posts)
         
         final_score = (
             self.weight_global_sentiment * global_sentiment +
@@ -835,8 +757,8 @@ class SentimentScorer(BaseScorer):
         )
         
         # Analyse détaillée des émotions
-        detailed_emotions = self._get_detailed_emotion_analysis(bio, recent_posts)
-        sentiment_timeline = self._get_sentiment_timeline(recent_posts)
+        detailed_emotions = self._get_detailed_emotion_analysis(bio, posts)
+        sentiment_timeline = self._get_sentiment_timeline(posts)
         
         return {
             'final_score': final_score,
@@ -891,7 +813,9 @@ class SentimentScorer(BaseScorer):
             )
         }
     
-    def _get_detailed_emotion_analysis(self, bio: str, posts: List[Dict[str, Any]]) -> Dict[str, Any]:
+    def _get_detailed_emotion_analysis(self, 
+                                       bio: str, 
+                                       posts: List[PostEntityDTO]) -> Dict[str, Any]:
         """Fournit une analyse détaillée des émotions détectées."""
         emotion_counts = defaultdict(int)
         emotion_examples = defaultdict(list)
@@ -902,7 +826,7 @@ class SentimentScorer(BaseScorer):
             all_texts.append(('bio', bio))
         
         for i, post in enumerate(posts[:self.max_posts_analyze]):
-            caption = self._extract_post_caption(post)
+            caption = post.caption or ''
             if caption:
                 all_texts.append((f'post_{i}', caption))
         
@@ -916,48 +840,58 @@ class SentimentScorer(BaseScorer):
             for emotion in detected:
                 emotion_counts[emotion] += 1
                 if len(emotion_examples[emotion]) < 3:  # Max 3 exemples
-                    # Extraire phrase contenant l'émotion
                     sentences = re.split(r'[.!?]+', text)
                     for sentence in sentences:
                         if any(word in sentence.lower() 
                               for lang_words in self.emotion_lexicons[emotion].values()
                               for word in lang_words):
+                            preview = sentence.strip()
+                            if len(preview) > 100:
+                                preview = preview[:100] + '...'
                             emotion_examples[emotion].append({
                                 'source': source,
-                                'text': sentence.strip()[:100] + '...' if len(sentence) > 100 else sentence.strip()
+                                'text': preview
                             })
                             break
         
         # Calcul des pourcentages
         emotion_percentages = {}
         for emotion, count in emotion_counts.items():
-            emotion_percentages[emotion] = (count / total_texts) * 100 if total_texts > 0 else 0
+            emotion_percentages[emotion] = self.safe_divide(count * 100, total_texts)
+        
+        dominant_emotion = None
+        if emotion_counts:
+            dominant_emotion = max(emotion_counts.items(), key=lambda x: x[1])[0]
         
         return {
             'detected_emotions': dict(emotion_counts),
             'emotion_percentages': emotion_percentages,
             'emotion_examples': dict(emotion_examples),
-            'dominant_emotion': max(emotion_counts.items(), key=lambda x: x[1])[0] if emotion_counts else None,
+            'dominant_emotion': dominant_emotion,
             'total_analyzed_texts': total_texts
         }
     
-    def _get_sentiment_timeline(self, posts: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    def _get_sentiment_timeline(self, posts: List[PostEntityDTO]) -> List[Dict[str, Any]]:
         """Génère une timeline du sentiment."""
         timeline = []
         
         for post in posts[:self.max_posts_analyze]:
-            caption = self._extract_post_caption(post)
-            timestamp = self._extract_post_timestamp(post)
+            caption = post.caption or ''
+            timestamp = post.posted_at
             
             if caption and timestamp:
                 sentiment = self._calculate_text_sentiment(caption)
                 emotions = self._detect_emotions_in_text(caption)
                 
+                preview = caption
+                if len(preview) > 100:
+                    preview = preview[:100] + '...'
+                
                 timeline.append({
-                    'timestamp': timestamp.isoformat(),
+                    'timestamp': timestamp.isoformat() if isinstance(timestamp, datetime) else str(timestamp),
                     'sentiment_score': sentiment,
                     'emotions': emotions,
-                    'caption_preview': caption[:100] + '...' if len(caption) > 100 else caption
+                    'caption_preview': preview
                 })
         
         # Tri chronologique (plus récent en premier)
@@ -965,7 +899,9 @@ class SentimentScorer(BaseScorer):
         
         return timeline
     
-    def _assess_sentiment_profile(self, score: float, emotion_analysis: Dict[str, Any]) -> Dict[str, str]:
+    def _assess_sentiment_profile(self, 
+                                  score: float, 
+                                  emotion_analysis: Dict[str, Any]) -> Dict[str, str]:
         """Évalue le profil émotionnel basé sur le score et l'analyse."""
         dominant_emotion = emotion_analysis.get('dominant_emotion', 'unknown')
         
@@ -987,40 +923,71 @@ class SentimentScorer(BaseScorer):
         
         return {
             'level': level,
-            'description': description
+            'description': description,
+            'dominant_emotion': dominant_emotion
         }
     
-    def _generate_sentiment_recommendations(self, global_sentiment: float, emotional_intensity: float,
-                                          emotional_diversity: float, temporal_evolution: float,
-                                          spiritual_tone: float, emotional_authenticity: float) -> List[str]:
-        """Génère des recommandations d'amélioration basées sur les scores de sentiment."""
+    def _generate_sentiment_recommendations(self, 
+                                           global_sentiment: float, 
+                                           emotional_intensity: float,
+                                           emotional_diversity: float, 
+                                           temporal_evolution: float,
+                                           spiritual_tone: float, 
+                                           emotional_authenticity: float) -> List[str]:
+        """Génère des recommandations d'amélioration basées sur les scores."""
         recommendations = []
         
+        # Recommandations d'amélioration
         if global_sentiment < 0.4:
-            recommendations.append("Intégrer davantage de contenu positif et d'expressions de gratitude")
+            recommendations.append(
+                "Intégrer davantage de contenu positif et d'expressions de gratitude"
+            )
         
         if emotional_intensity < 0.3:
-            recommendations.append("Exprimer les émotions de façon plus authentique et engageante")
+            recommendations.append(
+                "Exprimer les émotions de façon plus authentique et engageante"
+            )
         
         if emotional_diversity < 0.4:
-            recommendations.append("Diversifier les émotions exprimées pour une communication plus riche")
+            recommendations.append(
+                "Diversifier les émotions exprimées pour une communication plus riche"
+            )
         
         if temporal_evolution < 0.4:
-            recommendations.append("Maintenir une évolution émotionnelle positive dans le temps")
+            recommendations.append(
+                "Maintenir une évolution émotionnelle positive dans le temps"
+            )
         
         if spiritual_tone < 0.5:
-            recommendations.append("Intégrer plus d'éléments spirituels et de réflexions profondes")
+            recommendations.append(
+                "Intégrer plus d'éléments spirituels et de réflexions profondes"
+            )
         
         if emotional_authenticity < 0.5:
-            recommendations.append("Privilégier l'authenticité émotionnelle aux clichés et formules génériques")
+            recommendations.append(
+                "Privilégier l'authenticité émotionnelle aux clichés et formules génériques"
+            )
         
         # Recommandations positives
         if all(score > 0.7 for score in [global_sentiment, emotional_authenticity]):
-            recommendations.append("Excellente authenticité émotionnelle ! Continuez à partager vos vraies émotions")
+            recommendations.append(
+                "✓ Excellente authenticité émotionnelle ! Continuez à partager vos vraies émotions"
+            )
         
         if spiritual_tone > 0.7:
-            recommendations.append("Belle dimension spirituelle dans vos contenus, continuez dans cette voie")
+            recommendations.append(
+                "✓ Belle dimension spirituelle dans vos contenus, continuez dans cette voie"
+            )
+        
+        if emotional_diversity > 0.7:
+            recommendations.append(
+                "✓ Grande richesse émotionnelle, votre contenu est expressif et nuancé"
+            )
+        
+        # Si tout va bien
+        if not recommendations:
+            recommendations.append(
+                "✓ Excellent profil émotionnel global, continuez ainsi !"
+            )
         
         return recommendations
-        
-        

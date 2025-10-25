@@ -1,12 +1,6 @@
 """
 Scorer d'authenticité du contenu Instagram basé sur l'analyse comportementale et stylistique.
-
-Ce scorer évalue l'authenticité du contenu en analysant:
-- Cohérence entre profil et contenu publié
-- Détection de contenu sponsorisé vs organique
-- Patterns de comportement naturel vs artificiel
-- Personnalité authentique dans les textes
-- Régularité et spontanéité des publications
+Version refactorisée utilisant les DTOs UserEntityDTO et PostEntityDTO.
 """
 
 import re
@@ -16,14 +10,14 @@ import logging
 import numpy as np
 from datetime import datetime, timedelta
 
-from ..core.base_scorer import BaseScorer
-from ..core.score_registry import register_scorer
+from ..core.base_scorer import BaseScorer, ScoreCalculationError
 from ..core.keywords import KeywordManager, ProfileThemes
+from db_data.models.user.user_entity_dto import UserEntityDTO
+from db_data.models.post.post_entity_dto import PostEntityDTO
 
 logger = logging.getLogger(__name__)
 
 
-@register_scorer(category='content')
 class AuthenticityScorer(BaseScorer):
     """
     Scorer d'authenticité basé sur l'analyse comportementale et stylistique.
@@ -38,7 +32,9 @@ class AuthenticityScorer(BaseScorer):
     Score final: combinaison pondérée normalisée entre 0 et 1
     """
     
-    #REQUIRED_FIELDS = ['bio', 'recent_posts', 'follower_count', 'following_count']
+    # Champs requis du DTO
+    REQUIRED_USER_FIELDS = ['biography', 'nbFollowers', 'nbFollowings']
+    REQUIRES_POSTS = True
     OUTPUT_RANGE = (0.0, 1.0)
     
     def __init__(self, config: Dict[str, Any]):
@@ -49,13 +45,12 @@ class AuthenticityScorer(BaseScorer):
             config: Configuration contenant poids et paramètres d'analyse
         """
         super().__init__(config)
-
+        
+        # Initialisation des gestionnaires de mots-clés
         self.keyword_manager = KeywordManager()
-        self.profile_theme= ProfileThemes()
-
+        self.profile_theme = ProfileThemes()
         
-        
-        # Poids des composants
+        # Poids des composants (avec valeurs par défaut)
         self.weight_profile_consistency = self.weights.get('profile_consistency', 0.25)
         self.weight_organic_content = self.weights.get('organic_content', 0.3)
         self.weight_behavioral_naturalness = self.weights.get('behavioral_naturalness', 0.2)
@@ -63,91 +58,81 @@ class AuthenticityScorer(BaseScorer):
         self.weight_temporal_spontaneity = self.weights.get('temporal_spontaneity', 0.1)
         
         # Paramètres d'analyse
-        self.params = config.get('parameters', {})
-        self.max_posts_analyze = self.params.get('max_posts_analyze', 100)
-        self.bot_threshold = self.params.get('bot_threshold', 0.7)
-        self.commercial_threshold = self.params.get('commercial_threshold', 0.6)
-        self.min_posts_for_analysis = self.params.get('min_posts_for_analysis', 2)
+        self.max_posts_analyze = config.get('max_posts_analyze', 100)
+        self.bot_threshold = config.get('bot_threshold', 0.7)
+        self.commercial_threshold = config.get('commercial_threshold', 0.6)
+        self.min_posts_for_analysis = config.get('min_posts_for_analysis', 2)
         
-        # Récupération des mots-clés et patterns du KeywordManager
+        # Récupération des patterns du KeywordManager
         self.commercial_patterns = self.keyword_manager.get_commercial_patterns()
         self.bot_patterns = self.keyword_manager.get_bot_patterns()
         self.personal_authenticity_indicators = self.keyword_manager.get_personal_authencity_patterns()
         self.natural_language_indicators = self.keyword_manager.get_natural_language_patterns()
         self.suspicious_temporal_patterns = self.keyword_manager.get_suspicious_temporal_patterns()
         
-
-        
-        logger.debug("AuthenticityScorer initialisé")
+        logger.info("✓ AuthenticityScorer initialisé")
     
-   
-    def calculate(self, user_data: Dict[str, Any], user_posts:List[Dict[str,Any]]) -> float:
+    def calculate(self, 
+                  user: UserEntityDTO, 
+                  posts: Optional[List[PostEntityDTO]] = None) -> float:
         """
         Calcule le score d'authenticité pour un utilisateur.
         
         Args:
-            user_data: Données utilisateur
+            user: DTO de l'utilisateur
+            posts: Liste des posts de l'utilisateur
             
         Returns:
-            Score d'authenticité entre 0 et 1
-        """
-
-        # Tentative d'extraction depuis la structure JSON complète d'abord
-        user_json = self._safe_get(user_data, 'json', {})
-        
-        if user_json and user_json.get('data', {}).get('user'):
-            # Utilisation de la structure JSON complète
-            user_info = user_json['data']['user']
-            bio = self._safe_get(user_info, 'biography', '')    
-            follower_count = self._safe_get(user_info, 'edge_followed_by', {}).get('count', 0)
-            following_count = self._safe_get(user_info, 'edge_follow', {}).get('count', 0)
-            logger.debug("Utilisation des données JSON complètes")
-        else:
-            # Fallback sur les champs directs si JSON non disponible
-            bio = self._safe_get(user_data, 'bio', '')
-            follower_count = self._safe_get(user_data, 'followers_count', 0)
-            following_count = self._safe_get(user_data, 'following_count', 0)
-      
+            Score d'authenticité brut (sera normalisé par BaseScorer)
             
-            logger.debug("Utilisation des champs directs (JSON non disponible)")
-        
-
-        # Extraction des données
-        recent_posts = user_posts if user_posts else []
-      
-        
-        if len(recent_posts) < self.min_posts_for_analysis:
-            logger.warning(f"Pas assez de posts pour analyse authenticité: {len(recent_posts)}")
-            return 0.5  # Score neutre
-        
-        # Calcul des scores composants
-        profile_consistency = self._analyze_profile_consistency(bio, recent_posts)
-        organic_content = self._analyze_organic_content(bio, recent_posts)
-        behavioral_naturalness = self._analyze_behavioral_naturalness(
-            recent_posts, follower_count, following_count
-        )
-        authentic_personality = self._analyze_authentic_personality(bio, recent_posts)
-        temporal_spontaneity = self._analyze_temporal_spontaneity(recent_posts)
-        
-        # Score composite pondéré
-        authenticity_score = (
-            self.weight_profile_consistency * profile_consistency +
-            self.weight_organic_content * organic_content +
-            self.weight_behavioral_naturalness * behavioral_naturalness +
-            self.weight_authentic_personality * authentic_personality +
-            self.weight_temporal_spontaneity * temporal_spontaneity
-        )
-        
-        logger.debug(
-            f"Authenticité calculée: profile={profile_consistency:.3f}, "
-            f"organic={organic_content:.3f}, behavioral={behavioral_naturalness:.3f}, "
-            f"personality={authentic_personality:.3f}, temporal={temporal_spontaneity:.3f} "
-            f"-> {authenticity_score:.3f}"
-        )
-        
-        return authenticity_score
+        Raises:
+            ScoreCalculationError: Si erreur durant le calcul
+        """
+        try:
+            # Extraction des données
+            bio = user.biography or ''
+            follower_count = user.nbFollowers or 0
+            following_count = user.nbFollowings or 0
+            
+            if not posts or len(posts) < self.min_posts_for_analysis:
+                logger.warning(f"Pas assez de posts pour analyse authenticité: {len(posts) if posts else 0}")
+                return 0.5  # Score neutre
+            
+            # Calcul des scores composants
+            profile_consistency = self._analyze_profile_consistency(bio, posts)
+            organic_content = self._analyze_organic_content(bio, posts)
+            behavioral_naturalness = self._analyze_behavioral_naturalness(
+                posts, follower_count, following_count
+            )
+            authentic_personality = self._analyze_authentic_personality(bio, posts)
+            temporal_spontaneity = self._analyze_temporal_spontaneity(posts)
+            
+            # Score composite pondéré
+            authenticity_score = (
+                self.weight_profile_consistency * profile_consistency +
+                self.weight_organic_content * organic_content +
+                self.weight_behavioral_naturalness * behavioral_naturalness +
+                self.weight_authentic_personality * authentic_personality +
+                self.weight_temporal_spontaneity * temporal_spontaneity
+            )
+            
+            logger.debug(
+                f"Authenticité: profile={profile_consistency:.3f}, "
+                f"organic={organic_content:.3f}, behavioral={behavioral_naturalness:.3f}, "
+                f"personality={authentic_personality:.3f}, temporal={temporal_spontaneity:.3f} "
+                f"-> {authenticity_score:.3f}"
+            )
+            
+            return authenticity_score
+            
+        except Exception as e:
+            raise ScoreCalculationError(
+                self.name,
+                f"Erreur calcul authenticité: {str(e)}",
+                e
+            )
     
-    def _analyze_profile_consistency(self, bio: str, posts: List[Dict[str, Any]]) -> float:
+    def _analyze_profile_consistency(self, bio: str, posts: List[PostEntityDTO]) -> float:
         """Analyse la cohérence entre profil et contenu."""
         if not bio:
             return 0.5  # Score neutre si pas de bio
@@ -160,14 +145,14 @@ class AuthenticityScorer(BaseScorer):
         posts_consistency_scores = []
         
         for post in posts[:self.max_posts_analyze]:
-            caption = self._extract_post_caption(post)
+            caption = post.caption or ''
             if not caption:
                 continue
             
             # Cohérence thématique
             post_themes = self.profile_theme.extract_themes(caption)
             theme_overlap = len(bio_themes.intersection(post_themes))
-            theme_consistency = theme_overlap / max(len(bio_themes), 1) if bio_themes else 0
+            theme_consistency = self.safe_divide(theme_overlap, max(len(bio_themes), 1)) if bio_themes else 0
             
             # Cohérence de ton
             post_tone = self._analyze_text_tone(caption)
@@ -190,7 +175,7 @@ class AuthenticityScorer(BaseScorer):
         final_score = min(avg_consistency + stability_bonus * 0.2, 1.0)
         return final_score
     
-    def _analyze_organic_content(self, bio: str, posts: List[Dict[str, Any]]) -> float:
+    def _analyze_organic_content(self, bio: str, posts: List[PostEntityDTO]) -> float:
         """Analyse le caractère organique vs commercial du contenu."""
         commercial_indicators = 0
         total_content_pieces = 0
@@ -205,7 +190,7 @@ class AuthenticityScorer(BaseScorer):
         
         # Analyse des posts
         for post in posts[:self.max_posts_analyze]:
-            caption = self._extract_post_caption(post)
+            caption = post.caption or ''
             if not caption or len(caption.strip()) < 10:
                 continue
             
@@ -229,7 +214,7 @@ class AuthenticityScorer(BaseScorer):
             return 0.5
         
         # Calcul du score d'organicité
-        commercial_ratio = commercial_indicators / total_content_pieces
+        commercial_ratio = self.safe_divide(commercial_indicators, total_content_pieces)
         organic_score = 1.0 - min(commercial_ratio, 1.0)
         
         # Pénalité supplémentaire si trop commercial
@@ -239,8 +224,10 @@ class AuthenticityScorer(BaseScorer):
         
         return organic_score
     
-    def _analyze_behavioral_naturalness(self, posts: List[Dict[str, Any]], 
-                                      follower_count: int, following_count: int) -> float:
+    def _analyze_behavioral_naturalness(self, 
+                                       posts: List[PostEntityDTO], 
+                                       follower_count: int, 
+                                       following_count: int) -> float:
         """Analyse le caractère naturel du comportement."""
         naturalness_score = 1.0
         
@@ -265,7 +252,7 @@ class AuthenticityScorer(BaseScorer):
         
         return max(0.0, min(1.0, naturalness_score))
     
-    def _analyze_authentic_personality(self, bio: str, posts: List[Dict[str, Any]]) -> float:
+    def _analyze_authentic_personality(self, bio: str, posts: List[PostEntityDTO]) -> float:
         """Analyse l'authenticité de la personnalité exprimée."""
         personality_indicators = []
         
@@ -274,7 +261,7 @@ class AuthenticityScorer(BaseScorer):
             all_texts.append(bio)
         
         for post in posts[:self.max_posts_analyze]:
-            caption = self._extract_post_caption(post)
+            caption = post.caption or ''
             if caption and len(caption.strip()) > 20:
                 all_texts.append(caption)
         
@@ -290,7 +277,6 @@ class AuthenticityScorer(BaseScorer):
                     text_authenticity += 0.15
             
             # 2. Language naturel (contractions, expressions informelles)
-          
             for pattern in self.natural_language_indicators:
                 if re.search(pattern, text):
                     text_authenticity += 0.1
@@ -319,124 +305,57 @@ class AuthenticityScorer(BaseScorer):
         
         return min(avg_personality * 0.8 + consistency_bonus * 0.2, 1.0)
     
-
-    def _extract_post_timestamp(self, post: Dict[str, Any]) -> Optional[datetime]:
-        """Extrait le timestamp d'un post."""
-        timestamp_fields = [
-            "posted_at",
-            "created_at",
-            ("json", "taken_at"),
-            ("json", "caption", "created_at")
-        ]
-        
-        for field in timestamp_fields:
-            try:
-                # Gestion des champs imbriqués
-                if isinstance(field, tuple):
-                    value = post
-                    for f in field:
-                        if isinstance(value, dict):
-                            value = value.get(f)
-                        else:
-                            value = None
-                            break
-                else:
-                    value = post.get(field)
-
-                if not value:
-                    continue
-
-                # Si c'est déjà un datetime
-                if isinstance(value, datetime):
-                    return value
-
-                # Si c'est un timestamp int/float
-                if isinstance(value, (int, float)):
-                    # Conversion des millisecondes en secondes si nécessaire
-                    if value > 1e10:
-                        value = value / 1000
-                    return datetime.fromtimestamp(value)
-
-                # Si c'est une chaîne de caractères
-                if isinstance(value, str):
-                    # Essai ISO avec timezone
-                    try:
-                        return datetime.fromisoformat(value.replace("Z", "+00:00"))
-                    except ValueError:
-                        pass
-
-                    # Autres formats courants
-                    for fmt in [
-                        "%Y-%m-%d %H:%M:%S.%f",  # microsecondes
-                        "%Y-%m-%d %H:%M:%S",
-                        "%Y-%m-%dT%H:%M:%S"
-                    ]:
-                        try:
-                            return datetime.strptime(value, fmt)
-                        except ValueError:
-                            continue
-
-            except Exception as e:
-                logger.debug(f"Erreur parsing timestamp pour '{field}': {e}")
-
-        logger.debug(f"Aucun timestamp trouvé pour le post {post.get('post_id')}")
-        return None
-
-
-
-    def _analyze_temporal_spontaneity(self, posts: List[Dict[str, Any]]) -> float:
-        """Analyse la spontanéité temporelle des publications Instagram."""
-        
+    def _analyze_temporal_spontaneity(self, posts: List[PostEntityDTO]) -> float:
+        """Analyse la spontanéité temporelle des publications."""
         if len(posts) < 3:
             return 0.5
-
-        # Extraction robuste des timestamps avec la même logique que _extract_post_timestamp
+        
+        # Extraction des timestamps
         timestamps: List[datetime] = []
         for post in posts:
-            ts = self._extract_post_timestamp(post) 
-            if ts:
-                timestamps.append(ts)
-
+            if post.posted_at:
+                timestamps.append(post.posted_at)
+        
         if len(timestamps) < 3:
-            return 0.5  # Pas assez de données temporelles fiables
-
+            return 0.5  # Pas assez de données temporelles
+        
         # Tri chronologique
         timestamps.sort()
         spontaneity_score = 1.0
-
+        
         # 1. Régularité des intervalles
         intervals = [(timestamps[i+1] - timestamps[i]).total_seconds()
                     for i in range(len(timestamps)-1)]
-
+        
         if len(intervals) > 1:
             interval_variance = np.var(intervals)
             interval_mean = np.mean(intervals)
-
+            
             if interval_mean > 0:
-                regularity_coefficient = interval_variance / (interval_mean ** 2)
-
+                regularity_coefficient = self.safe_divide(interval_variance, interval_mean ** 2)
+                
                 if regularity_coefficient < 0.1:  # Trop régulier
                     spontaneity_score -= 0.4
                 elif regularity_coefficient > 10:  # Trop aléatoire
                     spontaneity_score -= 0.2
-
+        
         # 2. Activité nocturne (2h–5h du matin)
         night_posts = sum(1 for ts in timestamps if 2 <= ts.hour <= 5)
-        night_ratio = night_posts / len(timestamps)
+        night_ratio = self.safe_divide(night_posts, len(timestamps))
         if night_ratio > 0.3:
             spontaneity_score -= night_ratio * 0.3
-
+        
         # 3. Rafales de posts
         burst_penalty = self._detect_burst_posting(timestamps)
         spontaneity_score -= burst_penalty
-
+        
         # 4. Variation dans les jours de la semaine
         weekday_distribution = self._analyze_weekday_distribution(timestamps)
         spontaneity_score += weekday_distribution * 0.2
-
+        
         return max(0.0, min(1.0, spontaneity_score))
-
     
+    # ==================== Méthodes utilitaires ====================
     
     def _analyze_text_tone(self, text: str) -> Dict[str, float]:
         """Analyse le ton d'un texte."""
@@ -499,7 +418,7 @@ class AuthenticityScorer(BaseScorer):
         
         return np.mean(similarities) if similarities else 0.5
     
-    def _analyze_commercial_context(self, caption: str, post: Dict[str, Any]) -> float:
+    def _analyze_commercial_context(self, caption: str, post: PostEntityDTO) -> float:
         """Analyse le contexte commercial d'un post."""
         commercial_score = 0.0
         
@@ -514,6 +433,9 @@ class AuthenticityScorer(BaseScorer):
         
         # Hashtags commerciaux
         hashtags = re.findall(r'#\w+', caption)
+        if post.hashtags:
+            hashtags.extend(post.hashtags)
+        
         commercial_hashtags = sum(1 for tag in hashtags 
                                  if any(pattern.search(tag) for pattern in self.commercial_patterns))
         if commercial_hashtags > 0:
@@ -532,13 +454,13 @@ class AuthenticityScorer(BaseScorer):
         
         return min(commercial_score, 1.0)
     
-    def _detect_bot_patterns(self, posts: List[Dict[str, Any]]) -> float:
+    def _detect_bot_patterns(self, posts: List[PostEntityDTO]) -> float:
         """Détecte les patterns de comportement automatisé."""
         bot_indicators = 0.0
         total_posts = 0
         
         for post in posts[:self.max_posts_analyze]:
-            caption = self._extract_post_caption(post)
+            caption = post.caption or ''
             if not caption:
                 continue
             
@@ -552,6 +474,9 @@ class AuthenticityScorer(BaseScorer):
             
             # Hashtags excessifs
             hashtag_count = len(re.findall(r'#\w+', caption))
+            if post.hashtags:
+                hashtag_count += len(post.hashtags)
+            
             if hashtag_count > 15:
                 post_bot_score += 1
             
@@ -565,14 +490,14 @@ class AuthenticityScorer(BaseScorer):
         if total_posts == 0:
             return 0.0
         
-        return bot_indicators / total_posts
+        return self.safe_divide(bot_indicators, total_posts)
     
     def _analyze_follow_ratio_naturalness(self, followers: int, following: int) -> float:
         """Analyse le caractère naturel du ratio followers/following."""
         if followers == 0 and following == 0:
             return 0.5
         
-        ratio = followers / max(following, 1)
+        ratio = self.safe_divide(followers, max(following, 1))
         
         # Ratios naturels selon la taille du compte
         if followers < 1000:
@@ -600,14 +525,14 @@ class AuthenticityScorer(BaseScorer):
             else:
                 return 0.5
     
-    def _analyze_content_variability(self, posts: List[Dict[str, Any]]) -> float:
+    def _analyze_content_variability(self, posts: List[PostEntityDTO]) -> float:
         """Analyse la variabilité naturelle du contenu."""
         if len(posts) < 5:
             return 0.5
         
         captions = []
         for post in posts:
-            caption = self._extract_post_caption(post)
+            caption = post.caption or ''
             if caption and len(caption.strip()) > 10:
                 captions.append(caption)
         
@@ -618,7 +543,7 @@ class AuthenticityScorer(BaseScorer):
         
         # 1. Variabilité de longueur
         lengths = [len(caption.split()) for caption in captions]
-        length_variance = np.var(lengths) / max(np.mean(lengths), 1)
+        length_variance = self.safe_divide(np.var(lengths), max(np.mean(lengths), 1))
         variability_scores.append(min(length_variance, 1.0))
         
         # 2. Variabilité lexicale
@@ -636,7 +561,7 @@ class AuthenticityScorer(BaseScorer):
                     overlap = len(caption_word_sets[i].intersection(caption_word_sets[j]))
                     union = len(caption_word_sets[i].union(caption_word_sets[j]))
                     if union > 0:
-                        overlap_scores.append(1.0 - overlap / union)
+                        overlap_scores.append(1.0 - self.safe_divide(overlap, union))
             
             if overlap_scores:
                 variability_scores.append(np.mean(overlap_scores))
@@ -655,13 +580,13 @@ class AuthenticityScorer(BaseScorer):
         
         return np.mean(variability_scores) if variability_scores else 0.5
     
-    def _detect_human_imperfections(self, posts: List[Dict[str, Any]]) -> float:
+    def _detect_human_imperfections(self, posts: List[PostEntityDTO]) -> float:
         """Détecte les imperfections humaines naturelles."""
         imperfection_indicators = 0
         total_posts = 0
         
         for post in posts:
-            caption = self._extract_post_caption(post)
+            caption = post.caption or ''
             if not caption or len(caption.strip()) < 20:
                 continue
             
@@ -672,7 +597,6 @@ class AuthenticityScorer(BaseScorer):
                 r'\bsa\b.*\bplace\b',  # "sa place" au lieu de "à sa place"
                 r'\ba\b.*\bsa\b.*\bplace\b',  # Correction possible
                 r'\bteh\b|\bthing\b',  # Typos anglais courants
-                r'\w{3,}\w+',  # Lettres doublées par erreur
             ]
             
             for pattern in typo_patterns:
@@ -699,7 +623,7 @@ class AuthenticityScorer(BaseScorer):
         if total_posts == 0:
             return 0.0
         
-        return min(imperfection_indicators / total_posts, 1.0)
+        return min(self.safe_divide(imperfection_indicators, total_posts), 1.0)
     
     def _detect_vulnerability_indicators(self, text: str) -> float:
         """Détecte les indicateurs de vulnérabilité/authenticité émotionnelle."""
@@ -797,7 +721,7 @@ class AuthenticityScorer(BaseScorer):
         expected_per_day = total_posts / 7
         
         variance = np.var(weekday_counts)
-        uniformity = 1.0 - min(variance / (expected_per_day ** 2), 1.0)
+        uniformity = 1.0 - min(self.safe_divide(variance, expected_per_day ** 2), 1.0)
         
         # Une distribution parfaitement uniforme est suspecte
         # Une distribution avec variation naturelle est meilleure
@@ -838,63 +762,36 @@ class AuthenticityScorer(BaseScorer):
         
         return min(generic_score, 1.0)
     
-    def _extract_post_caption(self, post: Dict[str, Any]) -> str:
-        """Extrait le texte d'un post."""
-        caption_fields = ['caption', 'text', 'description']
-        
-        for field in caption_fields:
-            if field in post:
-                caption_data = post[field]
-                if isinstance(caption_data, dict):
-                    return caption_data.get('text', '')
-                elif isinstance(caption_data, str):
-                    return caption_data
-        return ''
+    # ==================== Méthodes d'analyse détaillée ====================
     
-    
-    def get_authenticity_breakdown(self, user_data: Dict[str, Any], user_posts:List[Dict[str,Any]]) -> Dict[str, Any]:
+    def get_authenticity_breakdown(self, 
+                                  user: UserEntityDTO, 
+                                  posts: Optional[List[PostEntityDTO]] = None) -> Dict[str, Any]:
         """
         Fournit une analyse détaillée du score d'authenticité.
         
         Args:
-            user_data: Données utilisateur
+            user: DTO de l'utilisateur
+            posts: Liste des posts de l'utilisateur
             
         Returns:
             Analyse détaillée de l'authenticité
         """
+        if not posts:
+            posts = []
         
-        
-        # Tentative d'extraction depuis la structure JSON complète d'abord
-        user_json = self._safe_get(user_data, 'json', {})
-        
-        if user_json and user_json.get('data', {}).get('user'):
-            # Utilisation de la structure JSON complète
-            user_info = user_json['data']['user']
-            bio = self._safe_get(user_info, 'biography', '')    
-            follower_count = self._safe_get(user_info, 'edge_followed_by', {}).get('count', 0)
-            following_count = self._safe_get(user_info, 'edge_follow', {}).get('count', 0)
-            logger.debug("Utilisation des données JSON complètes")
-        else:
-            # Fallback sur les champs directs si JSON non disponible
-            bio = self._safe_get(user_data, 'bio', '')
-            follower_count = self._safe_get(user_data, 'followers_count', 0)
-            following_count = self._safe_get(user_data, 'following_count', 0)
-      
-            
-            logger.debug("Utilisation des champs directs (JSON non disponible)")
-        
-
-        # Extraction des données
-        recent_posts = user_posts if user_posts else []
+        bio = user.biography or ''
+        follower_count = user.nbFollowers or 0
+        following_count = user.nbFollowings or 0
         
         # Calcul des scores composants
-        profile_consistency = self._analyze_profile_consistency(bio, recent_posts)
-        organic_content = self._analyze_organic_content(bio, recent_posts)
+        profile_consistency = self._analyze_profile_consistency(bio, posts)
+        organic_content = self._analyze_organic_content(bio, posts)
         behavioral_naturalness = self._analyze_behavioral_naturalness(
-            recent_posts, follower_count, following_count
+            posts, follower_count, following_count
         )
-        authentic_personality = self._analyze_authentic_personality(bio, recent_posts)
-        temporal_spontaneity = self._analyze_temporal_spontaneity(recent_posts)
+        authentic_personality = self._analyze_authentic_personality(bio, posts)
+        temporal_spontaneity = self._analyze_temporal_spontaneity(posts)
         
         final_score = (
             self.weight_profile_consistency * profile_consistency +
@@ -905,9 +802,9 @@ class AuthenticityScorer(BaseScorer):
         )
         
         # Détection des indicateurs spécifiques
-        commercial_indicators = self._count_commercial_indicators(bio, recent_posts)
-        bot_indicators = self._count_bot_indicators(recent_posts)
-        authenticity_indicators = self._count_authenticity_indicators(bio, recent_posts)
+        commercial_indicators = self._count_commercial_indicators(bio, posts)
+        bot_indicators = self._count_bot_indicators(posts)
+        authenticity_indicators = self._count_authenticity_indicators(bio, posts)
         
         return {
             'final_score': final_score,
@@ -950,23 +847,29 @@ class AuthenticityScorer(BaseScorer):
                 'follow_ratio': {
                     'followers': follower_count,
                     'following': following_count,
-                    'ratio': follower_count / max(following_count, 1)
+                    'ratio': self.safe_divide(follower_count, max(following_count, 1))
                 }
             },
             'analysis_summary': {
-                'total_posts_analyzed': min(len(recent_posts), self.max_posts_analyze),
-                'posts_with_timestamps': sum(1 for post in recent_posts 
-                                           if 'timestamp' in post or 'created_at' in post),
+                'total_posts_analyzed': min(len(posts), self.max_posts_analyze),
+                'posts_with_timestamps': sum(1 for post in posts if post.posted_at),
                 'bio_analyzed': bool(bio)
             },
             'authenticity_assessment': self._assess_authenticity_level(final_score),
             'recommendations': self._generate_authenticity_recommendations(
                 profile_consistency, organic_content, behavioral_naturalness,
                 authentic_personality, temporal_spontaneity
-            )
+            ),
+            'user_info': {
+                'username': user.name,
+                'bio_length': len(bio),
+                'total_posts': len(posts),
+                'followers': follower_count,
+                'following': following_count
+            }
         }
     
-    def _count_commercial_indicators(self, bio: str, posts: List[Dict[str, Any]]) -> Dict[str, int]:
+    def _count_commercial_indicators(self, bio: str, posts: List[PostEntityDTO]) -> Dict[str, int]:
         """Compte les indicateurs commerciaux détectés."""
         indicators = {
             'sponsored_content': 0,
@@ -977,7 +880,7 @@ class AuthenticityScorer(BaseScorer):
         }
         
         all_texts = [bio] if bio else []
-        all_texts.extend([self._extract_post_caption(post) for post in posts])
+        all_texts.extend([post.caption or '' for post in posts])
         
         for text in all_texts:
             if not text:
@@ -1006,7 +909,7 @@ class AuthenticityScorer(BaseScorer):
         
         return indicators
     
-    def _count_bot_indicators(self, posts: List[Dict[str, Any]]) -> Dict[str, int]:
+    def _count_bot_indicators(self, posts: List[PostEntityDTO]) -> Dict[str, int]:
         """Compte les indicateurs de comportement automatisé."""
         indicators = {
             'repetitive_patterns': 0,
@@ -1016,7 +919,7 @@ class AuthenticityScorer(BaseScorer):
         }
         
         for post in posts:
-            caption = self._extract_post_caption(post)
+            caption = post.caption or ''
             if not caption:
                 continue
             
@@ -1026,6 +929,9 @@ class AuthenticityScorer(BaseScorer):
             
             # Hashtags excessifs
             hashtag_count = len(re.findall(r'#\w+', caption))
+            if post.hashtags:
+                hashtag_count += len(post.hashtags)
+            
             if hashtag_count > 15:
                 indicators['excessive_hashtags'] += 1
             
@@ -1035,7 +941,7 @@ class AuthenticityScorer(BaseScorer):
         
         return indicators
     
-    def _count_authenticity_indicators(self, bio: str, posts: List[Dict[str, Any]]) -> Dict[str, int]:
+    def _count_authenticity_indicators(self, bio: str, posts: List[PostEntityDTO]) -> Dict[str, int]:
         """Compte les indicateurs d'authenticité."""
         indicators = {
             'personal_expressions': 0,
@@ -1046,7 +952,7 @@ class AuthenticityScorer(BaseScorer):
         }
         
         all_texts = [bio] if bio else []
-        all_texts.extend([self._extract_post_caption(post) for post in posts])
+        all_texts.extend([post.caption or '' for post in posts])
         
         for text in all_texts:
             if not text:
@@ -1062,7 +968,6 @@ class AuthenticityScorer(BaseScorer):
             
             # Language naturel
             natural_count = 0
-             
             for pattern in self.natural_language_indicators:
                 if re.search(pattern, text):
                     natural_count += 1
@@ -1108,8 +1013,10 @@ class AuthenticityScorer(BaseScorer):
             'description': description
         }
     
-    def _generate_authenticity_recommendations(self, profile_consistency: float, 
-                                             organic_content: float, behavioral_naturalness: float,
+    def _generate_authenticity_recommendations(self, 
+                                             profile_consistency: float, 
+                                             organic_content: float, 
+                                             behavioral_naturalness: float,
                                              authentic_personality: float, 
                                              temporal_spontaneity: float) -> List[str]:
         """Génère des recommandations pour améliorer l'authenticité."""
@@ -1132,6 +1039,9 @@ class AuthenticityScorer(BaseScorer):
         
         # Recommandations spécifiques pour très bons scores
         if all(score > 0.7 for score in [profile_consistency, organic_content, authentic_personality]):
-            recommendations.append("Excellent niveau d'authenticité ! Continuez à être vous-même")
+            recommendations.append("✓ Excellent niveau d'authenticité ! Continuez à être vous-même")
+        
+        if not recommendations:
+            recommendations.append("✓ Bon niveau d'authenticité global")
         
         return recommendations

@@ -1,12 +1,6 @@
 """
 Scorer de qualité du contenu Instagram basé sur l'analyse linguistique et structurelle.
-
-Ce scorer évalue la qualité du contenu publié en analysant:
-- Richesse et longueur des captions
-- Qualité linguistique (grammaire, orthographe, vocabulaire)
-- Originalité et diversité du contenu
-- Cohérence thématique
-- Structure et présentation
+Version refactorisée utilisant les DTOs UserEntityDTO et PostEntityDTO.
 """
 
 import re
@@ -17,8 +11,9 @@ import logging
 import numpy as np
 from datetime import datetime, timedelta
 
-from ..core.base_scorer import BaseScorer
-from ..core.score_registry import register_scorer
+from ..core.base_scorer import BaseScorer, ScoreCalculationError
+from db_data.models.user.user_entity_dto import UserEntityDTO
+from db_data.models.post.post_entity_dto import PostEntityDTO
 
 # Imports conditionnels pour l'analyse linguistique
 try:
@@ -38,7 +33,6 @@ except ImportError:
 logger = logging.getLogger(__name__)
 
 
-@register_scorer(category='content')
 class QualityScorer(BaseScorer):
     """
     Scorer de qualité du contenu basé sur l'analyse linguistique et structurelle.
@@ -53,7 +47,9 @@ class QualityScorer(BaseScorer):
     Score final: combinaison pondérée normalisée entre 0 et 1
     """
     
-    REQUIRED_FIELDS = ['bio', 'recent_posts']
+    # Champs requis du DTO
+    REQUIRED_USER_FIELDS = ['biography']
+    REQUIRES_POSTS = True
     OUTPUT_RANGE = (0.0, 1.0)
     
     def __init__(self, config: Dict[str, Any]):
@@ -65,7 +61,7 @@ class QualityScorer(BaseScorer):
         """
         super().__init__(config)
         
-        # Poids des composants
+        # Poids des composants (avec valeurs par défaut)
         self.weight_linguistic_richness = self.weights.get('linguistic_richness', 0.3)
         self.weight_writing_quality = self.weights.get('writing_quality', 0.25)
         self.weight_originality = self.weights.get('originality', 0.2)
@@ -73,11 +69,10 @@ class QualityScorer(BaseScorer):
         self.weight_engagement_value = self.weights.get('engagement_value', 0.1)
         
         # Paramètres d'analyse
-        self.params = config.get('parameters', {})
-        self.max_posts_analyze = self.params.get('max_posts_analyze', 100)
-        self.min_caption_length = self.params.get('min_caption_length', 20)
-        self.spam_threshold = self.params.get('spam_threshold', 0.8)
-        self.language_model = self.params.get('language_model', 'language_model')
+        self.max_posts_analyze = config.get('max_posts_analyze', 100)
+        self.min_caption_length = config.get('min_caption_length', 20)
+        self.spam_threshold = config.get('spam_threshold', 0.8)
+        self.language_model = config.get('language_model', 'fr_core_news_sm')
         
         # Initialisation du modèle linguistique
         self.nlp = None
@@ -87,16 +82,13 @@ class QualityScorer(BaseScorer):
         # Dictionnaires et patterns pour l'analyse
         self._initialize_quality_patterns()
         
-        # Cache pour l'analyse de contenu
-        self._content_cache = {}
-        
-        logger.debug(f"QualityScorer initialisé avec modèle: {self.language_model}")
+        logger.info(f"✓ QualityScorer initialisé (spaCy: {HAS_SPACY}, textstat: {HAS_TEXTSTAT})")
     
     def _initialize_language_model(self):
         """Initialise le modèle linguistique spaCy."""
         try:
             self.nlp = spacy.load(self.language_model)
-            logger.info(f"Modèle spaCy chargé: {self.language_model}")
+            logger.info(f"✓ Modèle spaCy chargé: {self.language_model}")
         except OSError:
             # Fallback vers modèle anglais si français non disponible
             try:
@@ -161,66 +153,70 @@ class QualityScorer(BaseScorer):
             re.compile(r'(giveaway|concours|gratuit|free)', re.IGNORECASE)
         ]
     
-    def calculate(self, user_data: Dict[str, Any],user_posts:List[Dict[str,Any]]) -> float:
+    def calculate(self, 
+                  user: UserEntityDTO, 
+                  posts: Optional[List[PostEntityDTO]] = None) -> float:
         """
         Calcule le score de qualité du contenu pour un utilisateur.
         
         Args:
-            user_data: Données utilisateur contenant bio et recent_posts
+            user: DTO de l'utilisateur avec biography
+            posts: Liste des posts de l'utilisateur
             
         Returns:
-            Score de qualité entre 0 et 1
+            Score de qualité brut (sera normalisé par BaseScorer)
+            
+        Raises:
+            ScoreCalculationError: Si erreur durant le calcul
         """
-        # Extraction des données textuelles
-        bio = self._safe_get(user_data, 'bio', '')
-        recent_posts = user_posts if user_posts else []
-        
-        if not recent_posts:
-            logger.warning("Aucun post récent pour l'analyse de qualité")
-            return 0.0
-        
-        # Calcul des scores composants
-        linguistic_score = self._analyze_linguistic_richness(bio, recent_posts)
-        writing_score = self._analyze_writing_quality(bio, recent_posts)
-        originality_score = self._analyze_originality(recent_posts)
-        coherence_score = self._analyze_thematic_coherence(bio, recent_posts)
-        engagement_score = self._analyze_engagement_value(bio, recent_posts)
-        
-        # Score composite pondéré
-        quality_score = (
-            self.weight_linguistic_richness * linguistic_score +
-            self.weight_writing_quality * writing_score +
-            self.weight_originality * originality_score +
-            self.weight_thematic_coherence * coherence_score +
-            self.weight_engagement_value * engagement_score
-        )
-        
-        logger.debug(
-            f"Qualité calculée: linguistic={linguistic_score:.3f}, writing={writing_score:.3f}, "
-            f"originality={originality_score:.3f}, coherence={coherence_score:.3f}, "
-            f"engagement={engagement_score:.3f} -> {quality_score:.3f}"
-        )
-        
-        return quality_score
+        try:
+            # Extraction des données textuelles
+            bio = user.biography or ''
+            
+            if not posts:
+                logger.warning("Aucun post récent pour l'analyse de qualité")
+                return 0.0
+            
+            # Calcul des scores composants
+            linguistic_score = self._analyze_linguistic_richness(bio, posts)
+            writing_score = self._analyze_writing_quality(bio, posts)
+            originality_score = self._analyze_originality(posts)
+            coherence_score = self._analyze_thematic_coherence(bio, posts)
+            engagement_score = self._analyze_engagement_value(bio, posts)
+            
+            # Score composite pondéré
+            quality_score = (
+                self.weight_linguistic_richness * linguistic_score +
+                self.weight_writing_quality * writing_score +
+                self.weight_originality * originality_score +
+                self.weight_thematic_coherence * coherence_score +
+                self.weight_engagement_value * engagement_score
+            )
+            
+            logger.debug(
+                f"Qualité: linguistic={linguistic_score:.3f}, writing={writing_score:.3f}, "
+                f"originality={originality_score:.3f}, coherence={coherence_score:.3f}, "
+                f"engagement={engagement_score:.3f} -> {quality_score:.3f}"
+            )
+            
+            return quality_score
+            
+        except Exception as e:
+            raise ScoreCalculationError(
+                self.name,
+                f"Erreur calcul qualité: {str(e)}",
+                e
+            )
     
-    def _analyze_linguistic_richness(self, bio: str, posts: List[Dict[str, Any]]) -> float:
-        """
-        Analyse la richesse linguistique du contenu.
-        
-        Args:
-            bio: Biographie
-            posts: Posts récents
-            
-        Returns:
-            Score de richesse linguistique
-        """
+    def _analyze_linguistic_richness(self, bio: str, posts: List[PostEntityDTO]) -> float:
+        """Analyse la richesse linguistique du contenu."""
         all_texts = []
         if bio:
             all_texts.append(bio)
         
         # Extraction du texte des posts
         for post in posts[:self.max_posts_analyze]:
-            caption = self._extract_post_caption(post)
+            caption = post.caption or ''
             if caption and len(caption.strip()) >= self.min_caption_length:
                 all_texts.append(caption)
         
@@ -255,14 +251,14 @@ class QualityScorer(BaseScorer):
         
         return np.mean(scores) if scores else 0.0
     
-    def _analyze_writing_quality(self, bio: str, posts: List[Dict[str, Any]]) -> float:
+    def _analyze_writing_quality(self, bio: str, posts: List[PostEntityDTO]) -> float:
         """Analyse la qualité rédactionnelle du contenu."""
         all_texts = []
         if bio:
             all_texts.append(bio)
         
         for post in posts[:self.max_posts_analyze]:
-            caption = self._extract_post_caption(post)
+            caption = post.caption or ''
             if caption:
                 all_texts.append(caption)
         
@@ -298,14 +294,14 @@ class QualityScorer(BaseScorer):
         
         return np.mean(scores) if scores else 0.0
     
-    def _analyze_originality(self, posts: List[Dict[str, Any]]) -> float:
+    def _analyze_originality(self, posts: List[PostEntityDTO]) -> float:
         """Analyse l'originalité et la diversité du contenu."""
         if not posts:
             return 0.0
         
         captions = []
         for post in posts[:self.max_posts_analyze]:
-            caption = self._extract_post_caption(post)
+            caption = post.caption or ''
             if caption and len(caption.strip()) >= self.min_caption_length:
                 captions.append(caption.lower().strip())
         
@@ -333,7 +329,7 @@ class QualityScorer(BaseScorer):
         
         return originality_score
     
-    def _analyze_thematic_coherence(self, bio: str, posts: List[Dict[str, Any]]) -> float:
+    def _analyze_thematic_coherence(self, bio: str, posts: List[PostEntityDTO]) -> float:
         """Analyse la cohérence thématique du contenu."""
         if not posts:
             return 0.0
@@ -346,7 +342,7 @@ class QualityScorer(BaseScorer):
         captions = []
         
         for post in posts[:self.max_posts_analyze]:
-            caption = self._extract_post_caption(post)
+            caption = post.caption or ''
             if caption:
                 captions.append(caption)
                 themes = self._extract_themes(caption)
@@ -359,7 +355,7 @@ class QualityScorer(BaseScorer):
         bio_coherence = 0.0
         if bio_themes:
             bio_coherence = np.mean([
-                len(themes.intersection(bio_themes)) / max(len(themes), 1)
+                self.safe_divide(len(themes.intersection(bio_themes)), max(len(themes), 1))
                 for themes in post_themes if themes
             ])
         
@@ -378,7 +374,7 @@ class QualityScorer(BaseScorer):
         
         return np.mean(coherence_scores)
     
-    def _analyze_engagement_value(self, bio: str, posts: List[Dict[str, Any]]) -> float:
+    def _analyze_engagement_value(self, bio: str, posts: List[PostEntityDTO]) -> float:
         """Analyse la valeur d'engagement du contenu."""
         scores = []
         
@@ -389,15 +385,15 @@ class QualityScorer(BaseScorer):
         
         # Analyse des posts
         for post in posts[:self.max_posts_analyze]:
-            caption = self._extract_post_caption(post)
+            caption = post.caption or ''
             if caption and len(caption.strip()) >= self.min_caption_length:
                 
                 engagement_score = self._calculate_text_engagement_value(caption)
                 
                 # Bonus si le post a des métriques d'engagement réelles
-                if 'likes_count' in post or 'comments_count' in post:
-                    likes = self._safe_get(post, 'likes_count', 0)
-                    comments = self._safe_get(post, 'comments_count', 0)
+                if post.likesCount or post.commentsCount:
+                    likes = post.likesCount or 0
+                    comments = post.commentsCount or 0
                     
                     # Normalisation basique (à adapter selon le profil)
                     engagement_bonus = min((likes + comments * 5) / 1000, 0.3)
@@ -407,18 +403,7 @@ class QualityScorer(BaseScorer):
         
         return np.mean(scores) if scores else 0.0
     
-    def _extract_post_caption(self, post: Dict[str, Any]) -> str:
-        """Extrait le texte d'un post."""
-        caption_fields = ['caption', 'text', 'description']
-        
-        for field in caption_fields:
-            if field in post:
-                caption_data = post[field]
-                if isinstance(caption_data, dict):
-                    return caption_data.get('text', '')
-                elif isinstance(caption_data, str):
-                    return caption_data
-        return ''
+    # ==================== Méthodes utilitaires ====================
     
     def _calculate_vocabulary_diversity(self, text: str) -> float:
         """Calcule la diversité du vocabulaire (ratio type/token)."""
@@ -432,7 +417,7 @@ class QualityScorer(BaseScorer):
             return 0.0
         
         unique_words = set(words)
-        diversity_ratio = len(unique_words) / len(words)
+        diversity_ratio = self.safe_divide(len(unique_words), len(words))
         
         # Normalisation (TTR typique entre 0.3-0.8)
         return min(diversity_ratio / 0.6, 1.0)
@@ -461,7 +446,7 @@ class QualityScorer(BaseScorer):
             return 0.0
         
         avg_word_length = np.mean([len(word) for word in words])
-        long_words_ratio = len([w for w in words if len(w) > 6]) / len(words)
+        long_words_ratio = self.safe_divide(len([w for w in words if len(w) > 6]), len(words))
         
         # Combinaison des métriques
         complexity = (avg_word_length / 10.0) * 0.6 + long_words_ratio * 0.4
@@ -483,7 +468,7 @@ class QualityScorer(BaseScorer):
         if total_words == 0:
             return 0.0
         
-        return min(sophisticated_count / total_words, 1.0)
+        return min(self.safe_divide(sophisticated_count, total_words), 1.0)
     
     def _calculate_readability_score(self, text: str) -> float:
         """Calcule un score de lisibilité composite."""
@@ -522,7 +507,10 @@ class QualityScorer(BaseScorer):
                 return 0.0
             
             # Ratio de mots reconnus vs non reconnus
-            recognized_ratio = len([token for token in doc if not token.is_oov]) / total_tokens
+            recognized_ratio = self.safe_divide(
+                len([token for token in doc if not token.is_oov]), 
+                total_tokens
+            )
             
             # Analyse de la structure syntaxique
             has_verbs = any(token.pos_ == 'VERB' for token in doc)
@@ -562,10 +550,6 @@ class QualityScorer(BaseScorer):
         if len(re.findall(r'[A-Z]', text)) > len(text) * 0.3:
             score -= 0.2
         
-        # 4. Erreurs de base détectables
-        if 'a sa place' in text.lower() and 'à sa place' not in text.lower():
-            score -= 0.1
-        
         return max(0.0, score)
     
     def _analyze_punctuation_quality(self, text: str) -> float:
@@ -589,12 +573,6 @@ class QualityScorer(BaseScorer):
         # 3. Espacement autour de la ponctuation
         bad_spacing = len(re.findall(r'\w[.!?][a-zA-Z]', text))  # Pas d'espace après
         score -= min(bad_spacing * 0.1, 0.3)
-        
-        # 4. Virgules appropriées (approximatif)
-        sentences = re.split(r'[.!?]+', text)
-        for sentence in sentences:
-            if len(sentence.split()) > 15 and ',' not in sentence:
-                score -= 0.1  # Phrase longue sans virgule
         
         return max(0.0, score)
     
@@ -689,7 +667,7 @@ class QualityScorer(BaseScorer):
                 union = len(caption_words[i].union(caption_words[j]))
                 
                 if union > 0:
-                    jaccard = intersection / union
+                    jaccard = self.safe_divide(intersection, union)
                     similarities.append(jaccard)
         
         # Diversité = 1 - similarité moyenne
@@ -723,7 +701,7 @@ class QualityScorer(BaseScorer):
                 if similarity > 0.8:
                     quasi_duplicates += 1
         
-        total_penalty = (duplicates + quasi_duplicates) / len(captions)
+        total_penalty = self.safe_divide(duplicates + quasi_duplicates, len(captions))
         return min(total_penalty, 1.0)
     
     def _calculate_text_similarity(self, text1: str, text2: str) -> float:
@@ -739,7 +717,7 @@ class QualityScorer(BaseScorer):
         intersection = len(words1.intersection(words2))
         union = len(words1.union(words2))
         
-        return intersection / union if union > 0 else 0.0
+        return self.safe_divide(intersection, union)
     
     def _analyze_creative_expression(self, captions: List[str]) -> float:
         """Analyse la créativité dans l'expression."""
@@ -819,7 +797,7 @@ class QualityScorer(BaseScorer):
             return 0.0
         
         # Nombre de thèmes uniques / nombre maximum possible
-        theme_diversity = len(all_themes) / len(theme_patterns)
+        theme_diversity = self.safe_divide(len(all_themes), len(theme_patterns))
         
         # Bonus si distribution équilibrée
         if len(caption_themes) > 1:
@@ -883,7 +861,7 @@ class QualityScorer(BaseScorer):
                 # Jaccard similarity entre thèmes
                 intersection = len(current_themes.intersection(next_themes))
                 union = len(current_themes.union(next_themes))
-                coherence = intersection / union if union > 0 else 0
+                coherence = self.safe_divide(intersection, union)
                 coherence_scores.append(coherence)
         
         return np.mean(coherence_scores) if coherence_scores else 0.0
@@ -913,7 +891,7 @@ class QualityScorer(BaseScorer):
             theme_consistency = []
             for theme in all_window_themes:
                 appearances = sum(1 for themes in window_themes if theme in themes)
-                consistency = appearances / len(window_themes)
+                consistency = self.safe_divide(appearances, len(window_themes))
                 theme_consistency.append(consistency)
             
             window_stability = np.mean(theme_consistency)
@@ -944,7 +922,7 @@ class QualityScorer(BaseScorer):
                     connector_usage += 1
                     break  # Un seul point par caption
         
-        structure_score += min(connector_usage / len(captions), 0.4)
+        structure_score += min(self.safe_divide(connector_usage, len(captions)), 0.4)
         
         # 2. Évolution du sentiment/ton
         sentiment_evolution = self._analyze_sentiment_evolution(captions)
@@ -986,7 +964,7 @@ class QualityScorer(BaseScorer):
             # Score de sentiment normalisé
             total_sentiment_words = pos_count + neg_count
             if total_sentiment_words > 0:
-                sentiment = (pos_count - neg_count) / total_sentiment_words
+                sentiment = self.safe_divide(pos_count - neg_count, total_sentiment_words)
             else:
                 sentiment = 0.0  # Neutre
             
@@ -1023,7 +1001,7 @@ class QualityScorer(BaseScorer):
                     reference_count += 1
                     break
         
-        return min(reference_count / len(captions), 1.0)
+        return min(self.safe_divide(reference_count, len(captions)), 1.0)
     
     def _calculate_text_engagement_value(self, text: str) -> float:
         """Calcule la valeur d'engagement potentiel d'un texte."""
@@ -1079,32 +1057,32 @@ class QualityScorer(BaseScorer):
         
         return max(0.0, min(engagement_score, 1.0))
     
-    def get_required_fields(self) -> List[str]:
-        """Retourne les champs requis pour ce scorer."""
-        return self.REQUIRED_FIELDS
+    # ==================== Méthodes d'analyse détaillée ====================
     
-    def get_quality_breakdown(self, user_data: Dict[str, Any], user_posts:List[Dict[str,Any]]) -> Dict[str, Any]:
+    def get_quality_breakdown(self, 
+                             user: UserEntityDTO, 
+                             posts: Optional[List[PostEntityDTO]] = None) -> Dict[str, Any]:
         """
         Fournit une analyse détaillée du score de qualité.
         
         Args:
-            user_data: Données utilisateur
+            user: DTO de l'utilisateur
+            posts: Liste des posts de l'utilisateur
             
         Returns:
             Analyse détaillée de la qualité du contenu
         """
-        if not self._validate_input_data(user_data):
-            return {'error': 'Données insuffisantes pour analyse qualité'}
+        if not posts:
+            posts = []
         
-        bio = self._safe_get(user_data, 'bio', '')
-        recent_posts = user_posts if user_posts else []
+        bio = user.biography or ''
         
         # Calcul des scores composants
-        linguistic_score = self._analyze_linguistic_richness(bio, recent_posts)
-        writing_score = self._analyze_writing_quality(bio, recent_posts)
-        originality_score = self._analyze_originality(recent_posts)
-        coherence_score = self._analyze_thematic_coherence(bio, recent_posts)
-        engagement_score = self._analyze_engagement_value(bio, recent_posts)
+        linguistic_score = self._analyze_linguistic_richness(bio, posts)
+        writing_score = self._analyze_writing_quality(bio, posts)
+        originality_score = self._analyze_originality(posts)
+        coherence_score = self._analyze_thematic_coherence(bio, posts)
+        engagement_score = self._analyze_engagement_value(bio, posts)
         
         final_score = (
             self.weight_linguistic_richness * linguistic_score +
@@ -1115,9 +1093,9 @@ class QualityScorer(BaseScorer):
         )
         
         # Analyse du contenu analysé
-        analyzed_posts = min(len(recent_posts), self.max_posts_analyze)
-        valid_captions = sum(1 for post in recent_posts[:analyzed_posts] 
-                           if len(self._extract_post_caption(post).strip()) >= self.min_caption_length)
+        analyzed_posts = min(len(posts), self.max_posts_analyze)
+        valid_captions = sum(1 for post in posts[:analyzed_posts] 
+                           if post.caption and len(post.caption.strip()) >= self.min_caption_length)
         
         return {
             'final_score': final_score,
@@ -1154,7 +1132,7 @@ class QualityScorer(BaseScorer):
                 }
             },
             'content_analysis': {
-                'total_posts': len(recent_posts),
+                'total_posts': len(posts),
                 'analyzed_posts': analyzed_posts,
                 'valid_captions': valid_captions,
                 'bio_analyzed': bool(bio),
@@ -1165,7 +1143,12 @@ class QualityScorer(BaseScorer):
             'recommendations': self._generate_quality_recommendations(
                 linguistic_score, writing_score, originality_score, 
                 coherence_score, engagement_score
-            )
+            ),
+            'user_info': {
+                'username': user.name,
+                'bio_length': len(bio),
+                'total_posts': len(posts)
+            }
         }
     
     def _assess_quality_level(self, score: float) -> Dict[str, str]:
@@ -1191,9 +1174,12 @@ class QualityScorer(BaseScorer):
             'description': description
         }
     
-    def _generate_quality_recommendations(self, linguistic_score: float, writing_score: float,
-                                        originality_score: float, coherence_score: float,
-                                        engagement_score: float) -> List[str]:
+    def _generate_quality_recommendations(self, 
+                                         linguistic_score: float, 
+                                         writing_score: float,
+                                         originality_score: float, 
+                                         coherence_score: float,
+                                         engagement_score: float) -> List[str]:
         """Génère des recommandations d'amélioration basées sur les scores."""
         recommendations = []
         
@@ -1214,6 +1200,9 @@ class QualityScorer(BaseScorer):
         
         # Recommandations générales
         if all(score > 0.7 for score in [linguistic_score, writing_score, originality_score]):
-            recommendations.append("Excellent travail ! Continuez à maintenir cette qualité")
+            recommendations.append("✓ Excellent travail ! Continuez à maintenir cette qualité")
+        
+        if not recommendations:
+            recommendations.append("✓ Bonne qualité globale de contenu")
         
         return recommendations
