@@ -1,153 +1,344 @@
+"""
+Test du ActivityScorer avec bonnes pratiques.
+"""
+
+import sys
+from pathlib import Path
 import json
-import time
-from datetime import datetime
-from typing import Dict, List, Any, Optional
 import logging
-from src.data.data_loader import InstagramDataLoader, DatabaseConfig, LoaderConfig
+from typing import Dict, Any, List, Optional
+
+# Ajouter le projet au PYTHONPATH
+project_root = Path(__file__).resolve().parent.parent.parent.parent
+sys.path.insert(0, str(project_root))
+
+from db_data.loader.data_loader import InstagramDataLoader, DatabaseConfig, LoaderConfig
+from db_data.repositories.user_repository import UserRepository
+from db_data.repositories.post_repository import PostRepository
+from db_data.services.user_service import UserService
+from db_data.services.post_service import PostService
+from db_data.models.user.user_entity_dto import UserEntityDTO
+from db_data.models.post.post_entity_dto import PostEntityDTO
+
 from src.scoring.profile.activity_scorer import ActivityScorer
+from src.utils.config_manager import config_manager
+from src.utils.cache_manager import cache_manager
 
-import os
-import yaml
+# Configuration du logging
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+)
+logger = logging.getLogger(__name__)
 
 
-class SimpleCacheManager:
+class ActivityScorerTester:
     """
-    Gestionnaire de cache simple pour démonstration.
+    Classe pour tester le ActivityScorer avec une architecture propre.
     """
     
     def __init__(self):
-        self._cache = {}
-        self._timestamps = {}
+        """Initialise le testeur."""
+        self.loader_config = self._create_loader_config()
+        self.data_loader = InstagramDataLoader(self.loader_config, cache_manager)
+        
+        # Services
+        self.user_service = UserService(
+            repository=UserRepository(data_loader=self.data_loader)
+        )
+        self.post_service = PostService(
+            repository=PostRepository(data_loader=self.data_loader)
+        )
+        
+        # Scorer
+        scorer_config = config_manager.get_scorer_config('activity')
+        self.scorer = ActivityScorer(scorer_config)
+        
+        logger.info("✅ ActivityScorerTester initialisé")
     
-    def get(self, key: str) -> Optional[Any]:
-        """Récupère une valeur du cache."""
-        if key in self._cache:
-            return self._cache[key]
-        return None
+    def _create_loader_config(self) -> LoaderConfig:
+        """Crée la configuration du loader depuis l'environnement."""
+        import os
+        
+        db_config = DatabaseConfig(
+            type=os.getenv('DB_TYPE', 'postgresql'),
+            host=os.getenv('DB_HOST', 'localhost'),
+            port=int(os.getenv('DB_PORT', '5432')),
+            database=os.getenv('DB_NAME', 'instagram_analyzer'),
+            username=os.getenv('DB_USER', 'postgres'),
+            password=os.getenv('DB_PASSWORD', 'Sam7Zou2')
+        )
+        
+        return LoaderConfig(
+            cache_enabled=True,
+            cache_ttl_seconds=1800,  # 30 minutes
+            batch_size=1000,
+            max_retries=3,
+            timeout_seconds=30,
+            log_level='INFO',
+            database=db_config
+        )
     
-    def set(self, key: str, value: Any, ttl: Optional[int] = None) -> None:
-        """Stocke une valeur dans le cache."""
-        self._cache[key] = value
-        self._timestamps[key] = time.time()
+    def _get_username(self, user) -> str:
+        """
+        Obtient le username de manière robuste.
+        
+        Args:
+            user: Instance de UserEntity ou UserEntityDTO
+            
+        Returns:
+            Username ou "Unknown"
+        """
+        # Essayer différents attributs possibles
+        for attr in ['username', 'name']:
+            if hasattr(user, attr):
+                value = getattr(user, attr)
+                if value:
+                    return value
+        return "Unknown"
     
-    def clear(self) -> None:
-        """Vide le cache."""
-        self._cache.clear()
-        self._timestamps.clear()
-    
-    def size(self) -> int:
-        """Retourne la taille du cache."""
-        return len(self._cache)
-
-
-def create_database_config() -> DatabaseConfig:
-    """
-    Crée la configuration de base de données.
-    Récupère les paramètres depuis les variables d'environnement si disponibles.
-    """
-    return DatabaseConfig(
-        type=os.getenv('DB_TYPE', 'postgresql'),
-        host=os.getenv('DB_HOST', 'localhost'),
-        port=int(os.getenv('DB_PORT', '5432')),
-        database=os.getenv('DB_NAME', 'instagram_analyzer'),
-        username=os.getenv('DB_USER', 'postgres'),
-        password=os.getenv('DB_PASSWORD', 'Sam7Zou2'),
-        sqlite_path=os.getenv('SQLITE_PATH', 'instagram.db')
-    )
-
-def create_loader_config() -> LoaderConfig:
-    """
-    Crée la configuration du loader.
-    """
-    return LoaderConfig(
-        cache_enabled=True,
-        cache_ttl_seconds=1800,  # 30 minutes
-        batch_size=1000,
-        max_retries=3,
-        timeout_seconds=30,
-        log_level='INFO',
-        database=create_database_config()
-    )
-
-def test_activity_scorer():
-    try:
-        config = create_loader_config()
-        cache_manager = SimpleCacheManager()
-        loader = InstagramDataLoader(config, cache_manager)
+    def test_user_by_id(self, user_id: str) -> Optional[Dict[str, Any]]:
+        """
+        Test le scorer sur un utilisateur via son ID.
         
-        # Debug: Check what load_user_by_username returns
-        myuser = loader.load_user_by_username(username="gavi_pierre_junior")
-        print(f"Debug - myuser type: {type(myuser)}")
-        print(f"Debug - myuser content: {myuser}")
+        Args:
+            user_id: ID de l'utilisateur
+            
+        Returns:
+            Résultats du scoring ou None
+        """
+        logger.info(f"🔍 Test pour l'utilisateur ID: {user_id}")
         
-        # Check if myuser is a string (error case)
-        if isinstance(myuser, str):
-            print(f"Error: load_user_by_username returned a string: {myuser}")
-            return False
-        
-        # Check if myuser is None
-        if myuser is None:
-            print("Error: User 'gavi_pierre_junior' not found")
-            return False
-        
-        posts = loader.get_posts(user_id="gavi_pierre_junior")
-        print(f"Debug - posts type: {type(posts)}")
-        print(f"Debug - posts count: {len(posts) if isinstance(posts, list) else 'Not a list'}")
-        
-        # Check if posts is valid
-        if not isinstance(posts, list):
-            print(f"Error: get_posts returned {type(posts)} instead of list")
-            return False
-        
-        config1 = {
-            "enabled": "true",
-            "version": "1.0",
-            "description": "Score d'activité basé sur fréquence et régularité des posts",
-            "normalization": "minmax",
-            "weights": {
-                "posting_frequency": 0.4,   # Fréquence de publication
-                "regularity": 0.3,         # Régularité temporelle
-                "content_diversity": 0.3,   # Diversité des types de contenu
-            },
-            "parameters": {
-               "optimal_posts_per_week": 5,    # Fréquence optimale
-               "regularity_window_days": 90,   # Fenêtre pour analyser régularité
+        try:
+            # 1. Récupérer l'utilisateur via le service
+            user = self.user_service.get_user(user_id)
+            
+            if not user:
+                logger.error(f"❌ Utilisateur ID '{user_id}' non trouvé")
+                return None
+            
+            username = self._get_username(user)
+            logger.info(f"✅ Utilisateur trouvé: {username} (ID: {user.id})")
+            
+            # 2. Récupérer les posts
+            posts = self.post_service.get_user_posts(user.id)
+            logger.info(f"✅ {len(posts)} posts récupérés")
+            
+            if not posts:
+                logger.warning(f"⚠️  Aucun post pour {username}")
+                return None
+            
+            # 3. Calculer le score
+            logger.info("📊 Calcul du score de activity...")
+            activity_score = self.scorer.calculate_safe(user, posts)
+            
+            # 4. Obtenir le détail
+            breakdown = self.scorer.get_activity_breakdown(user,posts)
+            
+            # 5. Construire le résultat
+            result = {
+                'username': username,
+                'user_id': user.id,
+                'nb_followers': user.nbFollowers,
+                'nb_posts_analyzed': len(posts),
+                'activity_score': activity_score,
+                'breakdown': breakdown,
+                'scorer_metrics': self.scorer.get_metrics()
             }
-        }
-        
-        scorer = ActivityScorer(config1)
-        output = []
-        
-        # Safe extraction of username
-        username = "Unknown"
-        if isinstance(myuser, dict):
-            username = myuser.get("name") or myuser.get("username") or "Unknown"
-        
-        # Calculate scores
-        activity_score = scorer.calculate(myuser,posts)
-        breakdown = scorer.get_activity_breakdown(posts)
-        analysis = scorer.analyze_activity_level(myuser, posts)
-      
-        result = {
-            "username": username,
-            "activity_score": activity_score,
-            "breakdown": breakdown,
-            "analysis": analysis
-        }
-        output.append(result)
-
-        # Export vers JSON bien formaté
-        with open("activity_scores.json", "w", encoding="utf-8") as f:
-            json.dump(output, f, indent=4, ensure_ascii=False, default=str)
-
-        print("✅ JSON généré: activity_scores.json")
-        print(f"Score d'activité pour {result['username']}: {result['activity_score']:.3f}")
-
-    except Exception as e:
-        print(f"❌ Erreur lors du test d'activité: {e}")
-        import traceback
-        traceback.print_exc()
-        return False
+            
+            logger.info(f"✅ Score calculé: {activity_score:.4f}")
+            
+            return result
+            
+        except Exception as e:
+            logger.error(f"❌ Erreur lors du test: {e}", exc_info=True)
+            return None
     
+    def test_top_users(self, top_n: int = 5) -> List[Dict[str, Any]]:
+        """
+        Test le scorer sur les top N utilisateurs par followers.
+        
+        Args:
+            top_n: Nombre d'utilisateurs à tester
+            
+        Returns:
+            Liste des résultats
+        """
+        logger.info(f"🔍 Test sur les top {top_n} utilisateurs")
+        
+        try:
+            # Récupérer les top utilisateurs via le service
+            top_users = self.user_service.get_top_followed_users(top_n=top_n)
+            
+            if not top_users:
+                logger.error("❌ Aucun utilisateur trouvé")
+                return []
+            
+            logger.info(f"✅ {len(top_users)} utilisateurs récupérés")
+            
+            results = []
+            
+            for i, user in enumerate(top_users, 1):
+                username = self._get_username(user)
+                logger.info(f"\n{'='*60}")
+                logger.info(f"Test {i}/{len(top_users)}: {username}")
+                logger.info(f"{'='*60}")
+                
+                result = self.test_user_by_id(user.id)
+                
+                if result:
+                    results.append(result)
+                
+                # Petit délai entre les utilisateurs
+                import time
+                time.sleep(0.5)
+            
+            return results
+            
+        except Exception as e:
+            logger.error(f"❌ Erreur lors du test des top users: {e}", exc_info=True)
+            return []
+    
+    def test_users_list(self, user_ids: List[str]) -> List[Dict[str, Any]]:
+        """
+        Test le scorer sur une liste d'IDs utilisateurs.
+        
+        Args:
+            user_ids: Liste d'IDs utilisateurs
+            
+        Returns:
+            Liste des résultats
+        """
+        logger.info(f"🔍 Test sur {len(user_ids)} utilisateurs")
+        
+        results = []
+        
+        for i, user_id in enumerate(user_ids, 1):
+            logger.info(f"\n{'='*60}")
+            logger.info(f"Test {i}/{len(user_ids)}: ID {user_id}")
+            logger.info(f"{'='*60}")
+            
+            result = self.test_user_by_id(user_id)
+            
+            if result:
+                results.append(result)
+            
+            # Petit délai entre les utilisateurs
+            import time
+            time.sleep(0.5)
+        
+        return results
+    
+    def export_results(self, results: List[Dict[str, Any]], 
+                      output_file: str = "activity_scores.json") -> None:
+        """
+        Export les résultats vers un fichier JSON.
+        
+        Args:
+            results: Résultats à exporter
+            output_file: Chemin du fichier de sortie
+        """
+        try:
+            # Créer le dossier de sortie si nécessaire
+            output_path = Path(output_file)
+            output_path.parent.mkdir(parents=True, exist_ok=True)
+            
+            with open(output_file, "w", encoding="utf-8") as f:
+                json.dump(results, f, indent=4, ensure_ascii=False, default=str)
+            
+            logger.info(f"✅ Résultats exportés: {output_file}")
+            
+        except Exception as e:
+            logger.error(f"❌ Erreur export: {e}")
+    
+    def print_summary(self, results: List[Dict[str, Any]]) -> None:
+        """
+        Affiche un résumé des résultats.
+        
+        Args:
+            results: Résultats à résumer
+        """
+        if not results:
+            logger.warning("⚠️  Aucun résultat à afficher")
+            return
+        
+        print("\n" + "="*80)
+        print("  📊 RÉSUMÉ DES SCORES DE activity")
+        print("="*80 + "\n")
+        
+        for i, result in enumerate(results, 1):
+            print(f"{i}. {result['username']}")
+            print(f"   Score: {result['activity_score']:.4f}")
+            print(f"   Followers: {result.get('nb_followers', 0):,}")
+            print(f"   Posts analysés: {result['nb_posts_analyzed']}")
+            
+            if 'breakdown' in result and result['breakdown']:
+                breakdown = result['breakdown']
+                print(f"   Détails:")
+                print(f"     - activity positif: {breakdown.get('positive_activity', 0):.3f}")
+                print(f"     - Émotions spirituelles: {breakdown.get('spiritual_emotions', 0):.3f}")
+                print(f"     - Spirituel vs Matériel: {breakdown.get('spiritual_vs_material', 0):.3f}")
+            
+            print()
+        
+        # Statistiques globales
+        if results:
+            avg_score = sum(r['activity_score'] for r in results if r['activity_score']) / len(results)
+            total_posts = sum(r['nb_posts_analyzed'] for r in results)
+            
+            print(f"📈 Score moyen: {avg_score:.4f}")
+            print(f"📊 Total utilisateurs: {len(results)}")
+            print(f"📄 Total posts analysés: {total_posts:,}")
+        
+        # Stats du cache
+        cache_stats = cache_manager.get_stats()
+        print(f"\n💾 Cache: {cache_stats.get('size', 0)} entrées, "
+                f"hit rate: {cache_stats.get('hit_rate', 0.0):.1%}")
+
+
+def main():
+    """Point d'entrée principal."""
+    print("\n" + "="*80)
+    print("  🧪 TEST DU activity SCORER")
+    print("="*80 + "\n")
+    
+    try:
+        # Initialiser le testeur
+        tester = ActivityScorerTester()
+        
+        # ============================================
+        # Option 1: Test sur un utilisateur spécifique par ID
+        # ============================================
+        user_id = "gavi_pierre_junior"
+        results = []
+        result = tester.test_user_by_id(user_id)
+        if result:
+            results.append(result)
+        
+        # ============================================
+        # Option 2: Test sur les top N utilisateurs
+        # ============================================
+        #results = tester.test_top_users(top_n=5)
+        
+        # ============================================
+        # Option 3: Test sur une liste d'IDs spécifiques
+        # ============================================
+        # user_ids = ["id1", "id2", "id3"]
+        # results = tester.test_users_list(user_ids)
+        
+        # Afficher le résumé
+        tester.print_summary(results)
+        
+        # Exporter les résultats
+        tester.export_results(results, "output/activity_scores.json")
+        
+        print("\n✅ Tests terminés avec succès!")
+        
+    except KeyboardInterrupt:
+        print("\n\n⚠️  Tests interrompus par l'utilisateur")
+    except Exception as e:
+        logger.error(f"❌ Erreur fatale: {e}", exc_info=True)
+
+
 if __name__ == "__main__":
-    test_activity_scorer()
+    main()
