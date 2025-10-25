@@ -1,5 +1,6 @@
 """
 Scorer d'autorité Instagram basé sur les indicateurs de crédibilité et professionnalisme.
+Version refactorisée utilisant les DTOs UserEntityDTO et PostEntityDTO.
 
 Ce scorer évalue l'autorité d'un compte Instagram en analysant:
 - Statut de vérification
@@ -9,12 +10,14 @@ Ce scorer évalue l'autorité d'un compte Instagram en analysant:
 """
 
 import re
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional
 import logging
 from urllib.parse import urlparse
 
-from ..core.base_scorer import BaseScorer
+from ..core.base_scorer import BaseScorer, ScoreCalculationError
 from ..core.score_registry import register_scorer
+from db_data.models.user.user_entity_dto import UserEntityDTO
+from db_data.models.post.post_entity_dto import PostEntityDTO
 
 logger = logging.getLogger(__name__)
 
@@ -33,7 +36,9 @@ class AuthorityScorer(BaseScorer):
     Score final: combinaison pondérée normalisée entre 0 et 1
     """
     
-    REQUIRED_FIELDS = ['is_verified', 'is_business', 'external_url', 'bio']
+    # Champs requis du DTO
+    REQUIRED_USER_FIELDS = ['name', 'biography']
+    REQUIRES_POSTS = False  # N'a pas besoin des posts
     OUTPUT_RANGE = (0.0, 1.0)
     
     def __init__(self, config: Dict[str, Any]):
@@ -58,11 +63,10 @@ class AuthorityScorer(BaseScorer):
         
         # Domaines considérés comme professionnels
         self.professional_domains = {
-             # Domaines professionnels
+            # Domaines professionnels
             'linkedin.com', 'youtube.com', 'twitter.com', 'facebook.com',
             'tiktok.com', 'website.com', 'blog.com', 'portfolio.com',
             'company.com', 'organization.org', 'institution.edu',
-
             # Domaines religieux (français et anglais)
             'eglise.fr', 'eglise.com', 'paroisse.fr', 'temple.fr', 'ministère.fr',
             'church.org', 'church.com', 'parish.org', 'temple.org', 'ministry.org',
@@ -81,51 +85,147 @@ class AuthorityScorer(BaseScorer):
             'marketer', 'strategist', 'planner', 'manager',
             'director', 'producer', 'editor', 'journalist',
             'blogger', 'vlogger', 'podcaster', 'educator', 'teacher',
-            
             # Mots-clés religieux / chrétiens
             'church', 'nonprofit', 'ngo', 'charity',
             'community', 'eglise', 'association', 'collectif',
             'pastor', 'priest', 'reverend', 'minister', 'bishop', 'vicar', 'pastoral'
         }
-
         
-        logger.debug(f"AuthorityScorer initialisé avec poids: verified={self.weight_verified}, business={self.weight_business}")
+        logger.info(
+            f"✓ AuthorityScorer initialisé: verified={self.weight_verified}, "
+            f"business={self.weight_business}"
+        )
     
-    def calculate(self, user_data: Dict[str, Any]) -> float:
+    def calculate(self, 
+                  user: UserEntityDTO, 
+                  posts: Optional[List[PostEntityDTO]] = None) -> float:
         """
         Calcule le score d'autorité pour un utilisateur.
         
         Args:
-            user_data: Données utilisateur contenant indicateurs d'autorité
+            user: DTO de l'utilisateur avec informations de profil
+            posts: Liste des posts (non utilisée pour ce scorer)
             
         Returns:
-            Score d'autorité entre 0 et 1
+            Score d'autorité brut (sera normalisé par BaseScorer)
+            
+        Raises:
+            ScoreCalculationError: Si erreur durant le calcul
         """
-        # Extraction des données de base
-        is_verified = self._safe_get(user_data, 'is_verified', False)
-        is_business = self._safe_get(user_data, 'is_business', False)
-        external_url = self._safe_get(user_data, 'external_url', '')
+        try:
+            # Extraction des données de base depuis le DTO
+            is_verified = self._extract_verification_status(user)
+            is_business = self._extract_business_status(user)
+            external_url = self._extract_external_url(user)
+            
+            # Calcul des scores composants
+            verified_score = self._calculate_verification_score(is_verified)
+            business_score = self._calculate_business_score(is_business, user)
+            url_score = self._calculate_url_score(external_url)
+            completeness_score = self._calculate_completeness_score(user)
+            
+            # Score composite pondéré
+            authority_score = (
+                self.weight_verified * verified_score +
+                self.weight_business * business_score +
+                self.weight_external_url * url_score +
+                self.weight_completeness * completeness_score
+            )
+            
+            logger.debug(
+                f"Autorité calculée pour {user.name}: verified={verified_score:.3f}, "
+                f"business={business_score:.3f}, url={url_score:.3f}, "
+                f"completeness={completeness_score:.3f} -> {authority_score:.3f}"
+            )
+            
+            return authority_score
+            
+        except Exception as e:
+            raise ScoreCalculationError(
+                self.name,
+                f"Erreur calcul autorité: {str(e)}",
+                e
+            )
+    
+    # ==================== Méthodes d'extraction depuis DTO ====================
+    
+    def _extract_verification_status(self, user: UserEntityDTO) -> bool:
+        """
+        Extrait le statut de vérification depuis le DTO.
         
-        # Calcul des scores composants
-        verified_score = self._calculate_verification_score(is_verified)
-        business_score = self._calculate_business_score(is_business, user_data)
-        url_score = self._calculate_url_score(external_url)
-        completeness_score = self._calculate_completeness_score(user_data)
+        Args:
+            user: DTO de l'utilisateur
+            
+        Returns:
+            True si le compte est vérifié
+        """
+        # Vérification dans json_data
+        if user.json_data:
+            try:
+                user_info = user.json_data.get('data', {}).get('user', {})
+                is_verified = user_info.get('is_verified', False)
+                if is_verified:
+                    return True
+            except (AttributeError, TypeError):
+                pass
         
-        # Score composite pondéré
-        authority_score = (
-            self.weight_verified * verified_score +
-            self.weight_business * business_score +
-            self.weight_external_url * url_score +
-            self.weight_completeness * completeness_score
-        )
+        return False
+    
+    def _extract_business_status(self, user: UserEntityDTO) -> bool:
+        """
+        Extrait le statut business/creator depuis le DTO.
         
-        logger.debug(
-            f"Autorité calculée: verified={verified_score:.3f}, business={business_score:.3f}, "
-            f"url={url_score:.3f}, completeness={completeness_score:.3f} -> {authority_score:.3f}"
-        )
+        Args:
+            user: DTO de l'utilisateur
+            
+        Returns:
+            True si le compte est business ou creator
+        """
+        # Vérification dans json_data
+        if user.json_data:
+            try:
+                user_info = user.json_data.get('data', {}).get('user', {})
+                is_business = user_info.get('is_business_account', False)
+                is_professional = user_info.get('is_professional_account', False)
+                
+                if is_business or is_professional:
+                    return True
+            except (AttributeError, TypeError):
+                pass
         
-        return authority_score
+        # Vérification via la présence de catégorie
+        if user.category:
+            return True
+        
+        return False
+    
+    def _extract_external_url(self, user: UserEntityDTO) -> str:
+        """
+        Extrait l'URL externe depuis le DTO.
+        
+        Args:
+            user: DTO de l'utilisateur
+            
+        Returns:
+            URL externe ou chaîne vide
+        """
+        # Priorité au champ direct
+        if user.externalUrl:
+            return user.externalUrl
+        
+        # Fallback sur json_data
+        if user.json_data:
+            try:
+                user_info = user.json_data.get('data', {}).get('user', {})
+                external_url = user_info.get('external_url', '')
+                if external_url:
+                    return external_url
+            except (AttributeError, TypeError):
+                pass
+        
+        return ''
+    
+    # ==================== Méthodes de calcul des scores ====================
     
     def _calculate_verification_score(self, is_verified: bool) -> float:
         """
@@ -139,13 +239,13 @@ class AuthorityScorer(BaseScorer):
         """
         return self.verified_bonus if is_verified else 0.0
     
-    def _calculate_business_score(self, is_business: bool, user_data: Dict[str, Any]) -> float:
+    def _calculate_business_score(self, is_business: bool, user: UserEntityDTO) -> float:
         """
         Calcule le score de professionnalisme business.
         
         Args:
             is_business: Statut de compte business
-            user_data: Données utilisateur complètes
+            user: DTO de l'utilisateur
             
         Returns:
             Score de business
@@ -155,19 +255,32 @@ class AuthorityScorer(BaseScorer):
         # Bonus additionnels pour comptes business
         if is_business:
             # Présence de catégorie business
-            business_category = self._safe_get(user_data, 'business_category', '')
-            if business_category:
+            if user.category:
                 base_score += 0.1
             
-            # Informations de contact business
-            contact_info = self._safe_get(user_data, 'business_contact_method', '')
-            if contact_info:
-                base_score += 0.1
-            
-            # Adresse physique
-            business_address = self._safe_get(user_data, 'business_address', '')
-            if business_address:
-                base_score += 0.1
+            # Informations de contact business depuis json_data
+            if user.json_data:
+                try:
+                    user_info = user.json_data.get('data', {}).get('user', {})
+                    
+                    # Email public
+                    if user_info.get('public_email'):
+                        base_score += 0.05
+                    
+                    # Téléphone public
+                    if user_info.get('public_phone_number'):
+                        base_score += 0.05
+                    
+                    # Adresse business
+                    if user_info.get('business_address_json'):
+                        base_score += 0.1
+                    
+                    # Catégorie business
+                    if user_info.get('business_category_name'):
+                        base_score += 0.05
+                        
+                except (AttributeError, TypeError):
+                    pass
         
         return min(base_score, 1.0)
     
@@ -195,7 +308,7 @@ class AuthorityScorer(BaseScorer):
             if any(prof_domain in domain for prof_domain in self.professional_domains):
                 score += 0.4
             
-            # Bonus pour domaines personnalisés (non générics)
+            # Bonus pour domaines personnalisés (non génériques)
             generic_domains = {'linktree.com', 'linktr.ee', 'bit.ly', 'tinyurl.com'}
             if not any(generic in domain for generic in generic_domains):
                 score += 0.2
@@ -210,42 +323,51 @@ class AuthorityScorer(BaseScorer):
             logger.debug(f"Erreur parsing URL {external_url}: {str(e)}")
             return 0.1  # Score minimal pour URL présente mais invalide
     
-    def _calculate_completeness_score(self, user_data: Dict[str, Any]) -> float:
+    def _calculate_completeness_score(self, user: UserEntityDTO) -> float:
         """
         Calcule le score de complétude du profil.
         
         Args:
-            user_data: Données complètes du profil
+            user: DTO de l'utilisateur
             
         Returns:
             Score de complétude
         """
         completeness_factors = []
         
-        # Bio présente et substantielle
-        user_json = self._safe_get(user_data, 'json', {})
+        # Extraction des données depuis json_data ou champs directs
+        bio = user.biography or ''
+        full_name = user.name or ''
+        profile_pic_url = ''
+        email = ''
+        phone = ''
+        category = user.category or ''
         
-        if user_json and user_json.get('data', {}).get('user'):
-            # Utilisation de la structure JSON complète
-            user_info = user_json['data']['user']
-            bio = self._safe_get(user_info, 'biography', '')
-            profile_pic_url = self._safe_get(user_data, 'profile_pic_url', '')
-            full_name = self._safe_get(user_data, 'full_name', '')
-            email = self._safe_get(user_data, 'public_email', '')
-            phone = self._safe_get(user_data, 'public_phone_number', '')
-            category = self._safe_get(user_data, 'category_name', '')
-            logger.debug("Utilisation des données JSON complètes")
-        else:
-            # Fallback sur les champs directs si JSON non disponible
-            bio = self._safe_get(user_data, 'bio', '')
-            profile_pic_url = self._safe_get(user_data, 'profile_pic_url', '')
-            full_name = self._safe_get(user_data, 'username', '')
-            email = self._safe_get(user_data, 'public_email', '')
-            phone = self._safe_get(user_data, 'public_phone_number', '')
-            category = self._safe_get(user_data, 'category', '')
-            logger.debug("Utilisation des champs directs (JSON non disponible)")
-
-
+        # Extraction depuis json_data si disponible
+        if user.json_data:
+            try:
+                user_info = user.json_data.get('data', {}).get('user', {})
+                
+                # Bio enrichie
+                bio = user_info.get('biography', bio)
+                
+                # Photo de profil
+                profile_pic_url = user_info.get('profile_pic_url_hd') or user_info.get('profile_pic_url', '')
+                
+                # Nom complet
+                full_name = user_info.get('full_name', full_name)
+                
+                # Email et téléphone
+                email = user_info.get('public_email', '')
+                phone = user_info.get('public_phone_number', '')
+                
+                # Catégorie
+                category = user_info.get('category_name', category)
+                
+            except (AttributeError, TypeError):
+                logger.debug("Erreur extraction json_data pour completeness")
+        
+        # Bio présente et substantielle
         if bio and len(bio.strip()) > 10:
             completeness_factors.append(0.3)
             
@@ -272,28 +394,29 @@ class AuthorityScorer(BaseScorer):
         
         return min(sum(completeness_factors), 1.0)
     
+    # ==================== Méthodes d'analyse détaillée ====================
     
-    def get_authority_breakdown(self, user_data: Dict[str, Any]) -> Dict[str, Any]:
+    def get_authority_breakdown(self, 
+                               user: UserEntityDTO, 
+                               posts: Optional[List[PostEntityDTO]] = None) -> Dict[str, Any]:
         """
         Fournit une décomposition détaillée du score d'autorité.
         
         Args:
-            user_data: Données utilisateur
+            user: DTO de l'utilisateur
+            posts: Liste des posts (non utilisée)
             
         Returns:
             Dictionnaire avec le détail de chaque composant
         """
-        if not self._validate_input_data(user_data):
-            return {}
-        
-        is_verified = self._safe_get(user_data, 'is_verified', False)
-        is_business = self._safe_get(user_data, 'is_business', False)
-        external_url = self._safe_get(user_data, 'external_url', '')
+        is_verified = self._extract_verification_status(user)
+        is_business = self._extract_business_status(user)
+        external_url = self._extract_external_url(user)
         
         verified_score = self._calculate_verification_score(is_verified)
-        business_score = self._calculate_business_score(is_business, user_data)
+        business_score = self._calculate_business_score(is_business, user)
         url_score = self._calculate_url_score(external_url)
-        completeness_score = self._calculate_completeness_score(user_data)
+        completeness_score = self._calculate_completeness_score(user)
         
         final_score = (
             self.weight_verified * verified_score +
@@ -329,24 +452,34 @@ class AuthorityScorer(BaseScorer):
                     'weight': self.weight_completeness,
                     'contribution': self.weight_completeness * completeness_score
                 }
+            },
+            'user_info': {
+                'username': user.name,
+                'user_id': user.id,
+                'followers': user.nbFollowers,
+                'category': user.category
             }
         }
     
-    def analyze_authority_level(self, user_data: Dict[str, Any]) -> Dict[str, Any]:
+    def analyze_authority_level(self, 
+                               user: UserEntityDTO, 
+                               posts: Optional[List[PostEntityDTO]] = None) -> Dict[str, Any]:
         """
         Analyse le niveau d'autorité et fournit des insights détaillés.
         
         Args:
-            user_data: Données utilisateur
+            user: DTO de l'utilisateur
+            posts: Liste des posts (non utilisée)
             
         Returns:
             Analyse complète du niveau d'autorité
         """
-        score = self.calculate_safe(user_data)
-        if score is None:
+        try:
+            score = self.calculate(user, posts)
+        except ScoreCalculationError:
             return {'error': 'Impossible de calculer le score d\'autorité'}
         
-        breakdown = self.get_authority_breakdown(user_data)
+        breakdown = self.get_authority_breakdown(user, posts)
         
         # Détermination du niveau d'autorité
         if score >= 0.8:
@@ -378,10 +511,10 @@ class AuthorityScorer(BaseScorer):
                 authority_gaps.append(component_name)
         
         # Recommandations spécifiques
-        recommendations = self._generate_authority_recommendations(components, user_data)
+        recommendations = self._generate_authority_recommendations(components, user)
         
         # Score de confiance (basé sur combinaison des indicateurs)
-        trust_indicators = self._analyze_trust_indicators(user_data)
+        trust_indicators = self._analyze_trust_indicators(user)
         
         return {
             'authority_score': score,
@@ -395,8 +528,9 @@ class AuthorityScorer(BaseScorer):
             'credibility_assessment': self._assess_credibility(score, components)
         }
     
-    def _generate_authority_recommendations(self, components: Dict[str, Dict], 
-                                          user_data: Dict[str, Any]) -> List[str]:
+    def _generate_authority_recommendations(self, 
+                                          components: Dict[str, Dict], 
+                                          user: UserEntityDTO) -> List[str]:
         """Génère des recommandations pour améliorer l'autorité."""
         recommendations = []
         
@@ -421,38 +555,54 @@ class AuthorityScorer(BaseScorer):
             )
         
         if completeness_score < 0.7:
-            bio = self._safe_get(user_data, 'bio', '')
+            bio = user.biography or ''
             if not bio or len(bio) < 50:
                 recommendations.append(
                     "Développer une bio professionnelle détaillée avec mots-clés pertinents"
                 )
             
-            if not self._safe_get(user_data, 'public_email', ''):
+            # Vérification email depuis json_data
+            has_email = False
+            if user.json_data:
+                try:
+                    user_info = user.json_data.get('data', {}).get('user', {})
+                    has_email = bool(user_info.get('public_email'))
+                except (AttributeError, TypeError):
+                    pass
+            
+            if not has_email:
                 recommendations.append(
                     "Ajouter un email de contact professionnel visible"
                 )
         
         return recommendations
     
-    def _analyze_trust_indicators(self, user_data: Dict[str, Any]) -> Dict[str, Any]:
+    def _analyze_trust_indicators(self, user: UserEntityDTO) -> Dict[str, Any]:
         """Analyse les indicateurs de confiance du compte."""
-        indicators = {
-            'verification_badge': self._safe_get(user_data, 'is_verified', False),
-            'business_account': self._safe_get(user_data, 'is_business', False),
-            'external_website': bool(self._safe_get(user_data, 'external_url', '')),
-            'complete_profile': len(self._safe_get(user_data, 'bio', '')) > 50,
-            'professional_bio': False,
-            'contact_info_public': bool(
-                self._safe_get(user_data, 'public_email', '') or 
-                self._safe_get(user_data, 'public_phone_number', '')
-            )
-        }
+        is_verified = self._extract_verification_status(user)
+        is_business = self._extract_business_status(user)
+        external_url = self._extract_external_url(user)
+        bio = user.biography or ''
         
-        # Vérification bio professionnelle
-        bio = self._safe_get(user_data, 'bio', '').lower()
-        indicators['professional_bio'] = any(
-            keyword in bio for keyword in self.professional_keywords
-        )
+        # Extraction des infos de contact depuis json_data
+        has_contact_info = False
+        if user.json_data:
+            try:
+                user_info = user.json_data.get('data', {}).get('user', {})
+                has_email = bool(user_info.get('public_email'))
+                has_phone = bool(user_info.get('public_phone_number'))
+                has_contact_info = has_email or has_phone
+            except (AttributeError, TypeError):
+                pass
+        
+        indicators = {
+            'verification_badge': is_verified,
+            'business_account': is_business,
+            'external_website': bool(external_url),
+            'complete_profile': len(bio) > 50,
+            'professional_bio': any(keyword in bio.lower() for keyword in self.professional_keywords),
+            'contact_info_public': has_contact_info
+        }
         
         # Score de confiance global
         trust_score = sum(indicators.values()) / len(indicators)
@@ -476,7 +626,8 @@ class AuthorityScorer(BaseScorer):
         else:
             return 'very_low'
     
-    def _assess_credibility(self, authority_score: float, 
+    def _assess_credibility(self, 
+                          authority_score: float, 
                           components: Dict[str, Dict]) -> Dict[str, Any]:
         """Évalue la crédibilité globale du compte."""
         # Facteurs de crédibilité pondérés
@@ -509,4 +660,38 @@ class AuthorityScorer(BaseScorer):
             'risk_assessment': risk_assessment,
             'verification_status': components.get('verification', {}).get('is_verified', False),
             'professional_indicators': business_factor > 0.5
+        }
+    
+    def get_comprehensive_authority_analysis(self, 
+                                            user: UserEntityDTO, 
+                                            posts: Optional[List[PostEntityDTO]] = None) -> Dict[str, Any]:
+        """
+        Analyse complète et exhaustive de l'autorité avec tous les insights disponibles.
+        
+        Args:
+            user: DTO de l'utilisateur
+            posts: Liste des posts (non utilisée)
+            
+        Returns:
+            Analyse complète de l'autorité avec recommandations
+        """
+        analysis = self.analyze_authority_level(user, posts)
+        
+        if 'error' in analysis:
+            return analysis
+        
+        return {
+            'summary': {
+                'authority_score': analysis['authority_score'],
+                'authority_level': analysis['authority_level'],
+                'level_description': analysis['level_description'],
+                'trust_level': analysis['trust_indicators']['trust_level']
+            },
+            'detailed_breakdown': analysis['score_breakdown'],
+            'strengths': analysis['strengths'],
+            'gaps': analysis['gaps'],
+            'trust_indicators': analysis['trust_indicators'],
+            'credibility_assessment': analysis['credibility_assessment'],
+            'recommendations': analysis['recommendations'],
+            'user_info': analysis['score_breakdown']['user_info']
         }

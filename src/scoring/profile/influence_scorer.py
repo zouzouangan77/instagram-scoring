@@ -1,5 +1,6 @@
 """
 Scorer d'influence Instagram basé sur les métriques de base du profil.
+Version refactorisée utilisant les DTOs UserEntityDTO et PostEntityDTO.
 
 Ce scorer évalue l'influence d'un compte Instagram en combinant:
 - Nombre de followers
@@ -8,16 +9,16 @@ Ce scorer évalue l'influence d'un compte Instagram en combinant:
 """
 
 import numpy as np
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional
 import logging
 
-from ..core.base_scorer import BaseScorer
-from ..core.score_registry import register_scorer
+from ..core.base_scorer import BaseScorer, ScoreCalculationError
+from db_data.models.user.user_entity_dto import UserEntityDTO
+from db_data.models.post.post_entity_dto import PostEntityDTO
 
 logger = logging.getLogger(__name__)
 
 
-@register_scorer(category='profile')
 class InfluenceScorer(BaseScorer):
     """
     Scorer d'influence basé sur les métriques fondamentales Instagram.
@@ -30,7 +31,9 @@ class InfluenceScorer(BaseScorer):
     Score final: combinaison pondérée normalisée entre 0 et 1
     """
     
-    #REQUIRED_FIELDS = ['followers_count', 'following_count', 'posts_count']
+    # Champs requis du DTO
+    REQUIRED_USER_FIELDS = ['nbFollowers', 'nbFollowings', 'nbPublications']
+    REQUIRES_POSTS = False  # Les métriques sont dans le user, pas besoin des posts
     OUTPUT_RANGE = (0.0, 1.0)
     
     def __init__(self, config: Dict[str, Any]):
@@ -46,63 +49,143 @@ class InfluenceScorer(BaseScorer):
         self.weight_followers = self.weights.get('followers', 0.4)
         self.weight_ratio = self.weights.get('ratio', 0.3)
         self.weight_activity = self.weights.get('activity', 0.3)
-        
+       
         # Paramètres de normalisation
-        self.params = config.get('parameters', {})
-        self.max_followers_log = self.params.get('max_followers_log', 6.0)  # 10^6 = 1M
-        self.max_ratio = self.params.get('max_ratio', 10.0)
-        self.max_posts = self.params.get('max_posts', 1000)
+        self.max_followers_log = self. config.get('max_followers_log', 0.6)  # 10^6 = 1M
+        self.max_ratio = self.config.get('max_ratio', 10.0)
+        self.max_posts = self.config.get('max_posts', 1000)
         
-        logger.debug(f"InfluenceScorer initialisé: poids=({self.weight_followers}, {self.weight_ratio}, {self.weight_activity})")
+        logger.info(
+            f"✓ InfluenceScorer initialisé: poids=(followers={self.weight_followers}, "
+            f"ratio={self.weight_ratio}, activity={self.weight_activity})"
+        )
     
-    def calculate(self, user_data: Dict[str, Any]) -> float:
+    def calculate(self, 
+                  user: UserEntityDTO, 
+                  posts: Optional[List[PostEntityDTO]] = None) -> float:
         """
         Calcule le score d'influence pour un utilisateur.
         
         Args:
-            user_data: Données de l'utilisateur contenant followers_count, following_count, posts_count
+            user: DTO de l'utilisateur avec métriques Instagram
+            posts: Liste des posts (non utilisée pour ce scorer)
             
         Returns:
-            Score d'influence entre 0 et 1
-        """
-       # Tentative d'extraction depuis la structure JSON complète d'abord
-        user_json = self._safe_get(user_data, 'json', {})
-        
-        if user_json and user_json.get('data', {}).get('user'):
-            # Utilisation de la structure JSON complète
-            user_info = user_json['data']['user']
-            followers = self._safe_get(user_info, 'edge_followed_by', {}).get('count', 0)
-            following = self._safe_get(user_info, 'edge_follow', {}).get('count', 0)
-            posts = self._safe_get(user_info, 'edge_owner_to_timeline_media', {}).get('count', 0)
-
-            logger.debug("Utilisation des données JSON complètes")
-        else:
-            # Fallback sur les champs directs si JSON non disponible
-            followers = self._safe_get(user_data, 'followers_count', 0)
-            following = self._safe_get(user_data, 'following_count', 0)
-            posts = self._safe_get(user_data, 'posts_count', 0)
+            Score d'influence brut (sera normalisé par BaseScorer)
             
-            logger.debug("Utilisation des champs directs (JSON non disponible)")
+        Raises:
+            ScoreCalculationError: Si erreur durant le calcul
+        """
+        try:
+            # Extraction des métriques depuis le DTO
+            followers = self._extract_followers_count(user)
+            following = self._extract_following_count(user)
+            posts_count = self._extract_posts_count(user)
+            
+            # Calcul des scores composants
+            follower_score = self._calculate_follower_score(followers)
+            ratio_score = self._calculate_ratio_score(followers, following)
+            activity_score = self._calculate_activity_score(posts_count)
+            
+            # Score composite pondéré
+            influence_score = (
+                self.weight_followers * follower_score +
+                self.weight_ratio * ratio_score +
+                self.weight_activity * activity_score
+            )
+            
+            logger.debug(
+                f"Influence: followers={follower_score:.3f}, "
+                f"ratio={ratio_score:.3f}, activity={activity_score:.3f} -> {influence_score:.3f}"
+            )
+            
+            return influence_score
+            
+        except Exception as e:
+            raise ScoreCalculationError(
+                self.name,
+                f"Erreur calcul influence: {str(e)}",
+                e
+            )
+    
+    def _extract_followers_count(self, user: UserEntityDTO) -> int:
+        """
+        Extrait le nombre de followers depuis le DTO.
+        Essaie d'abord nbFollowers, puis json_data si disponible.
         
-
-        # Calcul des scores composants
-        follower_score = self._calculate_follower_score(followers)
-        ratio_score = self._calculate_ratio_score(followers, following)
-        activity_score = self._calculate_activity_score(posts)
-      
-        # Score composite pondéré
-        influence_score = (
-            self.weight_followers * follower_score +
-            self.weight_ratio * ratio_score +
-            self.weight_activity * activity_score
-        )
+        Args:
+            user: DTO de l'utilisateur
+            
+        Returns:
+            Nombre de followers
+        """
+        # Priorité aux champs directs
+        if user.nbFollowers is not None and user.nbFollowers > 0:
+            return user.nbFollowers
         
-        logger.debug(
-            f"Influence calculée: followers={follower_score:.3f}, "
-            f"ratio={ratio_score:.3f}, activity={activity_score:.3f} -> {influence_score:.3f}"
-        )
+        # Fallback sur json_data si disponible
+        if user.json_data:
+            try:
+                user_info = user.json_data.get('data', {}).get('user', {})
+                followers = user_info.get('edge_followed_by', {}).get('count', 0)
+                if followers > 0:
+                    return followers
+            except (AttributeError, TypeError):
+                pass
         
-        return influence_score
+        return 0
+    
+    def _extract_following_count(self, user: UserEntityDTO) -> int:
+        """
+        Extrait le nombre de comptes suivis depuis le DTO.
+        
+        Args:
+            user: DTO de l'utilisateur
+            
+        Returns:
+            Nombre de comptes suivis
+        """
+        # Priorité aux champs directs
+        if user.nbFollowings is not None and user.nbFollowings > 0:
+            return user.nbFollowings
+        
+        # Fallback sur json_data si disponible
+        if user.json_data:
+            try:
+                user_info = user.json_data.get('data', {}).get('user', {})
+                following = user_info.get('edge_follow', {}).get('count', 0)
+                if following > 0:
+                    return following
+            except (AttributeError, TypeError):
+                pass
+        
+        return 0
+    
+    def _extract_posts_count(self, user: UserEntityDTO) -> int:
+        """
+        Extrait le nombre de posts depuis le DTO.
+        
+        Args:
+            user: DTO de l'utilisateur
+            
+        Returns:
+            Nombre de posts
+        """
+        # Priorité aux champs directs
+        if user.nbPublications is not None and user.nbPublications > 0:
+            return user.nbPublications
+        
+        # Fallback sur json_data si disponible
+        if user.json_data:
+            try:
+                user_info = user.json_data.get('data', {}).get('user', {})
+                posts = user_info.get('edge_owner_to_timeline_media', {}).get('count', 0)
+                if posts > 0:
+                    return posts
+            except (AttributeError, TypeError):
+                pass
+        
+        return 0
     
     def _calculate_follower_score(self, followers: int) -> float:
         """
@@ -121,7 +204,7 @@ class InfluenceScorer(BaseScorer):
             return 0.0
         
         # Échelle logarithmique: log10(followers + 1)
-        log_followers = self._safe_log(followers + 1, base=10)
+        log_followers = np.log10(followers + 1)
         
         # Normalisation par rapport au maximum configuré
         score = min(log_followers / self.max_followers_log, 1.0)
@@ -150,7 +233,7 @@ class InfluenceScorer(BaseScorer):
             return 0.0
         
         # Calcul du ratio avec protection contre division par zéro
-        ratio = self._safe_divide(followers, following, default=0.0)
+        ratio = self.safe_divide(followers, following)
         
         # Normalisation avec saturation au maximum configuré
         score = min(ratio / self.max_ratio, 1.0)
@@ -178,105 +261,97 @@ class InfluenceScorer(BaseScorer):
         
         return score
     
+    # ==================== Méthodes d'analyse détaillée ====================
     
-    def get_score_breakdown(self, user_data: Dict[str, Any]) -> Dict[str, float]:
+    def get_influence_breakdown(self, 
+                               user: UserEntityDTO,
+                               posts: Optional[List[PostEntityDTO]] = None) -> Dict[str, Any]:
         """
         Fournit une décomposition détaillée du score d'influence.
         
         Args:
-            user_data: Données utilisateur
+            user: DTO de l'utilisateur
+            posts: Liste des posts (non utilisée)
             
         Returns:
-            Dictionnaire avec le détail de chaque composant
+            Analyse détaillée de l'influence avec tous les composants
         """
+        # Extraction des métriques
+        followers = self._extract_followers_count(user)
+        following = self._extract_following_count(user)
+        posts_count = self._extract_posts_count(user)
         
-        user_json = self._safe_get(user_data, 'json', {})
-        
-        if user_json and user_json.get('data', {}).get('user'):
-            # Utilisation de la structure JSON complète
-            user_info = user_json['data']['user']
-            followers = self._safe_get(user_info, 'edge_followed_by', {}).get('count', 0)
-            following = self._safe_get(user_info, 'edge_follow', {}).get('count', 0)
-            posts = self._safe_get(user_info, 'edge_owner_to_timeline_media', {}).get('count', 0)
-
-            logger.debug("Utilisation des données JSON complètes")
-        else:
-            # Fallback sur les champs directs si JSON non disponible
-            followers = self._safe_get(user_data, 'followers_count', 0)
-            following = self._safe_get(user_data, 'following_count', 0)
-            posts = self._safe_get(user_data, 'posts_count', 0)
-            
-            logger.debug("Utilisation des champs directs (JSON non disponible)")
-        
+        # Calcul des scores composants
         follower_score = self._calculate_follower_score(followers)
         ratio_score = self._calculate_ratio_score(followers, following)
-        activity_score = self._calculate_activity_score(posts)
+        activity_score = self._calculate_activity_score(posts_count)
         
+        # Score final
         final_score = (
             self.weight_followers * follower_score +
             self.weight_ratio * ratio_score +
             self.weight_activity * activity_score
         )
         
+        # Calcul du ratio réel
+        actual_ratio = self.safe_divide(followers, following) if following > 0 else float('inf')
+        
         return {
             'final_score': final_score,
-            'components': {
+            'component_scores': {
                 'follower_score': {
                     'raw_value': followers,
                     'normalized_score': follower_score,
                     'weight': self.weight_followers,
-                    'weighted_contribution': self.weight_followers * follower_score
+                    'contribution': self.weight_followers * follower_score,
+                    'description': 'Score basé sur la taille de l\'audience'
                 },
                 'ratio_score': {
-                    'raw_ratio': self._safe_divide(followers, following) if following > 0 else float('inf'),
+                    'raw_ratio': actual_ratio,
                     'normalized_score': ratio_score,
                     'weight': self.weight_ratio,
-                    'weighted_contribution': self.weight_ratio * ratio_score
+                    'contribution': self.weight_ratio * ratio_score,
+                    'description': 'Score basé sur le ratio followers/following'
                 },
                 'activity_score': {
-                    'raw_value': posts,
+                    'raw_value': posts_count,
                     'normalized_score': activity_score,
                     'weight': self.weight_activity,
-                    'weighted_contribution': self.weight_activity * activity_score
+                    'contribution': self.weight_activity * activity_score,
+                    'description': 'Score basé sur le nombre de posts'
                 }
+            },
+            'metrics': {
+                'followers': followers,
+                'following': following,
+                'posts': posts_count,
+                'ratio': actual_ratio
+            },
+            'influence_assessment': self._assess_influence_level(final_score, followers),
+            'user_info': {
+                'username': user.name,
+                'has_category': user.category is not None,
+                'category': user.category
             }
         }
     
-    def analyze_influence_tier(self, user_data: Dict[str, Any]) -> Dict[str, Any]:
+    def _assess_influence_level(self, score: float, followers: int) -> Dict[str, Any]:
         """
-        Analyse le niveau d'influence et fournit des insights.
+        Évalue le niveau d'influence basé sur le score et les followers.
         
         Args:
-            user_data: Données utilisateur
+            score: Score d'influence (0-1)
+            followers: Nombre de followers
             
         Returns:
-            Analyse détaillée du niveau d'influence
+            Dictionnaire avec niveau et description
         """
-        score = self.calculate_safe(user_data)
-        if score is None:
-            return {'error': 'Impossible de calculer le score'}
-        
-        breakdown = self.get_score_breakdown(user_data)
-        user_json = self._safe_get(user_data, 'json', {})
-        
-        if user_json and user_json.get('data', {}).get('user'):
-            # Utilisation de la structure JSON complète
-            user_info = user_json['data']['user']
-            followers = self._safe_get(user_info, 'edge_followed_by', {}).get('count', 0)
-
-            logger.debug("Utilisation des données JSON complètes")
-        else:
-            # Fallback sur les champs directs si JSON non disponible
-            followers = self._safe_get(user_data, 'followers_count', 0)
-            
-            logger.debug("Utilisation des champs directs (JSON non disponible)")
-        
         # Détermination du tier d'influence
         if score >= 0.8:
             tier = 'mega_influencer'
             description = 'Mega-influenceur avec très forte audience'
         elif score >= 0.6:
-            tier = 'macro_influencer'  
+            tier = 'macro_influencer'
             description = 'Macro-influenceur avec large audience'
         elif score >= 0.4:
             tier = 'micro_influencer'
@@ -288,57 +363,24 @@ class InfluenceScorer(BaseScorer):
             tier = 'regular_user'
             description = 'Utilisateur régulier'
         
-        # Identification des forces et faiblesses
-        components = breakdown.get('components', {})
-        strengths = []
-        weaknesses = []
-        
-        for component, data in components.items():
-            normalized_score = data.get('normalized_score', 0)
-            if normalized_score >= 0.7:
-                strengths.append(component)
-            elif normalized_score <= 0.3:
-                weaknesses.append(component)
-        
-        # Recommandations d'amélioration
-        recommendations = self._generate_recommendations(components)
+        # Classification additionnelle par nombre de followers
+        if followers >= 1_000_000:
+            follower_tier = 'mega'
+        elif followers >= 100_000:
+            follower_tier = 'macro'
+        elif followers >= 10_000:
+            follower_tier = 'micro'
+        elif followers >= 1_000:
+            follower_tier = 'nano'
+        else:
+            follower_tier = 'regular'
         
         return {
-            'influence_score': score,
             'tier': tier,
-            'tier_description': description,
-            'follower_count': followers,
-            'score_breakdown': breakdown,
-            'strengths': strengths,
-            'weaknesses': weaknesses,
-            'recommendations': recommendations,
+            'description': description,
+            'follower_tier': follower_tier,
             'percentile_estimate': self._estimate_percentile(score)
         }
-    
-    def _generate_recommendations(self, components: Dict[str, Dict[str, float]]) -> List[str]:
-        """Génère des recommandations d'amélioration basées sur les scores."""
-        recommendations = []
-        
-        follower_score = components.get('follower_score', {}).get('normalized_score', 0)
-        ratio_score = components.get('ratio_score', {}).get('normalized_score', 0)
-        activity_score = components.get('activity_score', {}).get('normalized_score', 0)
-        
-        if follower_score < 0.5:
-            recommendations.append(
-                "Développer la stratégie d'acquisition d'audience avec contenu de qualité et engagement"
-            )
-        
-        if ratio_score < 0.5:
-            recommendations.append(
-                "Optimiser le ratio followers/following en étant plus sélectif dans les comptes suivis"
-            )
-        
-        if activity_score < 0.5:
-            recommendations.append(
-                "Augmenter la fréquence de publication avec un calendrier éditorial régulier"
-            )
-        
-        return recommendations
     
     def _estimate_percentile(self, score: float) -> int:
         """
