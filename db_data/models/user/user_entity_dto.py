@@ -1,13 +1,14 @@
 from typing import  Optional, Any
 from datetime import datetime
-from pydantic import BaseModel
+from pydantic import BaseModel,ConfigDict, Field
 
 
 class UserEntityDTO(BaseModel):
+    model_config = ConfigDict(from_attributes=True,populate_by_name=True)
     id: str
     name: Optional[str] = None
     biography: Optional[str] = None
-    json: Optional[Any] = None
+    json_data: Optional[Any] = Field(default=None, alias='json')
     nbFollowers: Optional[int] = None
     nbFollowings: Optional[int] = None
     nbPublications: Optional[int] = None
@@ -25,6 +26,5 @@ class UserEntityDTO(BaseModel):
     createdAt: Optional[datetime] = None
     updatedAt: Optional[datetime] = None
 
-    class Config:
-        orm_mode = True
+    
 

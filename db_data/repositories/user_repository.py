@@ -34,7 +34,7 @@ class UserRepository:
         try:
             rows = self.data_loader.load_from_database(query, params=(True, limit))
             entities = [UserEntity(**row) for row in rows]
-            return UserEntityDtoMapper.from_entity_list(entities)
+            return UserEntityDtoMapper.to_dto_list(entities)
         except Exception as e:
             self.logger.error(f"Erreur lors du chargement des utilisateurs : {e}")
             return []
@@ -56,6 +56,8 @@ class UserRepository:
             if self.data_loader.cache_manager:
                 cached_user = self.data_loader.cache_manager.get(cache_key)
                 if cached_user:
+                    if isinstance(cached_user, UserEntity):
+                        return UserEntityDtoMapper.to_dto(cached_user)
                     return cached_user
 
             rows = self.data_loader.load_from_database(query, params=(user_id,True))
@@ -65,7 +67,7 @@ class UserRepository:
             if entity and self.data_loader.cache_manager:
                 self.data_loader.cache_manager.set(cache_key, entity, ttl=self.data_loader.config.cache_ttl_seconds)
 
-            return UserEntityDtoMapper.from_entity(entity)
+            return UserEntityDtoMapper.to_dto(entity)
         except Exception as e:
             self.logger.error(f"Erreur lors de la récupération de l'utilisateur {user_id}: {e}")
             return None
@@ -93,7 +95,7 @@ class UserRepository:
         try:
             rows = self.data_loader.load_from_database(query, params=(user_id, True))
             entities = [UserEntity(**row) for row in rows]
-            return UserEntityDtoMapper.from_entity_list(entities)
+            return UserEntityDtoMapper.to_dto_list(entities)
         except Exception as e:
             self.logger.error(f"Erreur lors du chargement des utilisateurs : {e}")
             return []
@@ -121,7 +123,7 @@ class UserRepository:
         try:
             rows = self.data_loader.load_from_database(query, params=(user_id, True))
             entities = [UserEntity(**row) for row in rows]
-            return UserEntityDtoMapper.from_entity_list(entities)
+            return UserEntityDtoMapper.to_dto_list(entities)
         except Exception as e:
             self.logger.error(f"Erreur lors du chargement des utilisateurs : {e}")
             return []

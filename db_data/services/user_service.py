@@ -55,7 +55,7 @@ class UserService:
         Retourne les followers pour un utilisateur donné.
         """
         try:
-            return self.repository.get_followers_by_user_id(user_id)  
+            return self.repository.get_user_followers(user_id)
         except Exception as e:
             self.logger.error(f"Erreur lors de la récupération des followers pour l'utilisateur {user_id} : {e}")
             return []  
@@ -65,7 +65,7 @@ class UserService:
         Retourne les utilisateurs suivis par un utilisateur donné.
         """
         try:
-            return self.repository.get_following_by_user_id(user_id)  
+            return self.repository.get_user_followings(user_id)
         except Exception as e:
             self.logger.error(f"Erreur lors de la récupération des utilisateurs suivis pour l'utilisateur {user_id} : {e}")
             return []
