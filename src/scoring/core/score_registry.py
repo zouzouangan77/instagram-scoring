@@ -37,15 +37,12 @@ class ScorerRegistry:
         self._dependencies: Dict[str, Set[str]] = defaultdict(set)
         self._metadata: Dict[str, Dict[str, Any]] = {}
         self._categories: Dict[str, Set[str]] = {
-
             'content': set(),
             'profile': set(),
             'demographie': set()
-
-
         }
         
-        logger.info("ScorerRegistry initialisé")
+        logger.info("✓ ScorerRegistry initialisé")
     
     def register_scorer(self, scorer_class: Type[BaseScorer], 
                        category: str = 'profile',
@@ -70,7 +67,7 @@ class ScorerRegistry:
         scorer_name = self._get_scorer_name(scorer_class)
         
         if scorer_name in self._scorers:
-            logger.warning(f"Scorer {scorer_name} déjà enregistré, remplacement")
+            logger.warning(f"⚠ Scorer {scorer_name} déjà enregistré, remplacement")
         
         # Enregistrement
         self._scorers[scorer_name] = scorer_class
@@ -83,7 +80,7 @@ class ScorerRegistry:
         # Métadonnées
         self._metadata[scorer_name] = self._extract_metadata(scorer_class, category)
         
-        logger.info(f"Scorer enregistré: {scorer_name} (catégorie: {category})")
+        logger.info(f"✓ Scorer enregistré: {scorer_name} (catégorie: {category})")
         return scorer_name
     
     def get_scorer(self, scorer_name: str, force_new: bool = False) -> Optional[BaseScorer]:
@@ -98,7 +95,7 @@ class ScorerRegistry:
             Instance du scorer ou None si non trouvé
         """
         if scorer_name not in self._scorers:
-            logger.error(f"Scorer non enregistré: {scorer_name}")
+            logger.error(f"✗ Scorer non enregistré: {scorer_name}")
             return None
         
         # Réutilisation d'instance existante
@@ -111,7 +108,7 @@ class ScorerRegistry:
             
             # Vérification que le scorer est activé
             if not config.get('enabled', True):
-                logger.info(f"Scorer désactivé: {scorer_name}")
+                logger.info(f"⊘ Scorer désactivé: {scorer_name}")
                 return None
             
             # Instantiation
@@ -121,11 +118,11 @@ class ScorerRegistry:
             # Mise en cache
             self._instances[scorer_name] = instance
             
-            logger.debug(f"Instance créée pour {scorer_name}")
+            logger.debug(f"✓ Instance créée pour {scorer_name}")
             return instance
             
         except Exception as e:
-            logger.error(f"Erreur création instance {scorer_name}: {str(e)}")
+            logger.error(f"✗ Erreur création instance {scorer_name}: {str(e)}")
             return None
     
     def get_available_scorers(self, category: Optional[str] = None,
@@ -234,6 +231,41 @@ class ScorerRegistry:
         """
         return self._metadata.get(scorer_name)
     
+    def get_all_scorer_requirements(self) -> Dict[str, Dict[str, Any]]:
+        """
+        Récupère les requirements de tous les scorers enregistrés.
+        
+        Returns:
+            Dictionnaire {scorer_name: requirements}
+        """
+        requirements = {}
+        
+        for scorer_name, scorer_class in self._scorers.items():
+            requirements[scorer_name] = {
+                'requires_posts': getattr(scorer_class, 'REQUIRES_POSTS', False),
+                'required_user_fields': getattr(scorer_class, 'REQUIRED_USER_FIELDS', []),
+                'output_range': getattr(scorer_class, 'OUTPUT_RANGE', (0.0, 1.0)),
+                'category': self._metadata.get(scorer_name, {}).get('category', 'unknown'),
+                'enabled': config_manager.get_scorer_config(scorer_name).get('enabled', True)
+            }
+        
+        return requirements
+    
+    def get_scorers_requiring_posts(self) -> List[str]:
+        """
+        Retourne la liste des scorers qui requièrent des posts.
+        
+        Returns:
+            Liste des noms de scorers
+        """
+        scorers_with_posts = []
+        
+        for scorer_name, scorer_class in self._scorers.items():
+            if getattr(scorer_class, 'REQUIRES_POSTS', False):
+                scorers_with_posts.append(scorer_name)
+        
+        return scorers_with_posts
+    
     def get_registry_summary(self) -> Dict[str, Any]:
         """
         Récupère un résumé de l'état du registre.
@@ -243,11 +275,18 @@ class ScorerRegistry:
         """
         enabled_scorers = self.get_available_scorers(enabled_only=True)
         dependency_errors = self.validate_dependencies()
+        scorers_requiring_posts = self.get_scorers_requiring_posts()
         
         category_counts = {
             cat: len([s for s in scorers if s in enabled_scorers])
             for cat, scorers in self._categories.items()
         }
+        
+        # Aggrégation des champs requis
+        all_required_fields = set()
+        for scorer_class in self._scorers.values():
+            required_fields = getattr(scorer_class, 'REQUIRED_USER_FIELDS', [])
+            all_required_fields.update(required_fields)
         
         return {
             'total_registered': len(self._scorers),
@@ -255,7 +294,11 @@ class ScorerRegistry:
             'categories': category_counts,
             'has_dependency_errors': len(dependency_errors) > 0,
             'dependency_errors': dependency_errors,
-            'instantiated_scorers': list(self._instances.keys())
+            'instantiated_scorers': list(self._instances.keys()),
+            'scorers_requiring_posts': scorers_requiring_posts,
+            'total_requiring_posts': len(scorers_requiring_posts),
+            'all_required_user_fields': sorted(all_required_fields),
+            'enabled_scorers': enabled_scorers
         }
     
     def auto_discover_scorers(self, base_path: Optional[str] = None):
@@ -271,6 +314,8 @@ class ScorerRegistry:
             base_path = Path(base_path)
         
         discovered_count = 0
+        
+        logger.info(f"🔍 Découverte automatique des scorers dans {base_path}")
         
         # Parcours des dossiers de catégories
         for category_dir in base_path.iterdir():
@@ -299,11 +344,12 @@ class ScorerRegistry:
                             
                             self.register_scorer(obj, category_name)
                             discovered_count += 1
+                            logger.debug(f"  ✓ {name} découvert")
                             
                 except Exception as e:
-                    logger.warning(f"Erreur import {py_file}: {str(e)}")
+                    logger.warning(f"⚠ Erreur import {py_file}: {str(e)}")
         
-        logger.info(f"Découverte automatique: {discovered_count} scorers trouvés")
+        logger.info(f"✓ Découverte automatique: {discovered_count} scorers trouvés")
     
     def _get_scorer_name(self, scorer_class: Type[BaseScorer]) -> str:
         """Extrait le nom du scorer depuis la classe."""
@@ -314,21 +360,109 @@ class ScorerRegistry:
     
     def _extract_metadata(self, scorer_class: Type[BaseScorer], 
                          category: str) -> Dict[str, Any]:
-        """Extrait les métadonnées d'une classe scorer."""
+        """
+        Extrait les métadonnées d'une classe scorer.
+        
+        IMPORTANT: Utilise les nouvelles constantes de BaseScorer:
+        - REQUIRED_USER_FIELDS au lieu de REQUIRED_FIELDS
+        - REQUIRES_POSTS pour indiquer si des posts sont nécessaires
+        """
+        scorer_name = self._get_scorer_name(scorer_class)
+        
+        # Extraction de la description depuis la docstring
+        description = ''
+        if scorer_class.__doc__:
+            doc_lines = scorer_class.__doc__.strip().split('\n')
+            # Prendre la première ligne non-vide
+            for line in doc_lines:
+                stripped = line.strip()
+                if stripped:
+                    description = stripped
+                    break
+        
         return {
             'class_name': scorer_class.__name__,
             'module': scorer_class.__module__,
             'category': category,
-            'description': getattr(scorer_class, '__doc__', '').strip().split('\n')[0] if scorer_class.__doc__ else '',
-            'required_fields': getattr(scorer_class, 'REQUIRED_FIELDS', []),
+            'description': description,
+            # CHANGEMENT IMPORTANT: REQUIRED_USER_FIELDS au lieu de REQUIRED_FIELDS
+            'required_user_fields': getattr(scorer_class, 'REQUIRED_USER_FIELDS', []),
+            'requires_posts': getattr(scorer_class, 'REQUIRES_POSTS', False),
             'output_range': getattr(scorer_class, 'OUTPUT_RANGE', (0.0, 1.0)),
-            'dependencies': list(self._dependencies.get(self._get_scorer_name(scorer_class), set()))
+            'dependencies': list(self._dependencies.get(scorer_name, set()))
         }
+    
+    def validate_scorer_class(self, scorer_class: Type[BaseScorer]) -> Dict[str, Any]:
+        """
+        Valide qu'une classe scorer est correctement implémentée.
+        
+        Args:
+            scorer_class: Classe à valider
+            
+        Returns:
+            Rapport de validation avec erreurs/warnings
+        """
+        validation = {
+            'valid': True,
+            'errors': [],
+            'warnings': []
+        }
+        
+        # Vérification héritage
+        if not issubclass(scorer_class, BaseScorer):
+            validation['valid'] = False
+            validation['errors'].append("Doit hériter de BaseScorer")
+            return validation
+        
+        # Vérification méthode calculate
+        if not hasattr(scorer_class, 'calculate'):
+            validation['valid'] = False
+            validation['errors'].append("Méthode calculate() manquante")
+        else:
+            # Vérification signature
+            sig = inspect.signature(scorer_class.calculate)
+            params = list(sig.parameters.keys())
+            
+            if 'user' not in params:
+                validation['valid'] = False
+                validation['errors'].append(
+                    "calculate() doit avoir un paramètre 'user: UserEntityDTO'"
+                )
+            
+            if 'posts' not in params:
+                validation['warnings'].append(
+                    "calculate() devrait avoir un paramètre 'posts: Optional[List[PostEntityDTO]]'"
+                )
+        
+        # Vérification constantes de classe
+        if not hasattr(scorer_class, 'REQUIRED_USER_FIELDS'):
+            validation['warnings'].append(
+                "Constante REQUIRED_USER_FIELDS non définie"
+            )
+        
+        if not hasattr(scorer_class, 'REQUIRES_POSTS'):
+            validation['warnings'].append(
+                "Constante REQUIRES_POSTS non définie"
+            )
+        
+        if not hasattr(scorer_class, 'OUTPUT_RANGE'):
+            validation['warnings'].append(
+                "Constante OUTPUT_RANGE non définie"
+            )
+        
+        # Vérification docstring
+        if not scorer_class.__doc__ or not scorer_class.__doc__.strip():
+            validation['warnings'].append(
+                "Docstring manquante ou vide"
+            )
+        
+        return validation
     
     def clear_instances(self):
         """Vide le cache des instances de scorers."""
+        count = len(self._instances)
         self._instances.clear()
-        logger.info("Cache des instances vidé")
+        logger.info(f"✓ Cache des instances vidé ({count} instances)")
     
     def reload_scorer(self, scorer_name: str):
         """
@@ -339,13 +473,55 @@ class ScorerRegistry:
         """
         if scorer_name in self._instances:
             del self._instances[scorer_name]
+            logger.debug(f"Instance {scorer_name} supprimée du cache")
         
         # Force le rechargement de la configuration
         config_manager.load_config('scoring_config', reload=True)
         
         # Nouvelle instance
-        self.get_scorer(scorer_name, force_new=True)
-        logger.info(f"Scorer rechargé: {scorer_name}")
+        new_instance = self.get_scorer(scorer_name, force_new=True)
+        
+        if new_instance:
+            logger.info(f"✓ Scorer rechargé: {scorer_name}")
+        else:
+            logger.error(f"✗ Échec rechargement: {scorer_name}")
+    
+    def unregister_scorer(self, scorer_name: str):
+        """
+        Désenregistre un scorer du registre.
+        
+        Args:
+            scorer_name: Nom du scorer à désenregistrer
+        """
+        if scorer_name not in self._scorers:
+            logger.warning(f"⚠ Scorer {scorer_name} non enregistré")
+            return
+        
+        # Suppression de toutes les références
+        del self._scorers[scorer_name]
+        
+        if scorer_name in self._instances:
+            del self._instances[scorer_name]
+        
+        if scorer_name in self._dependencies:
+            del self._dependencies[scorer_name]
+        
+        if scorer_name in self._metadata:
+            del self._metadata[scorer_name]
+        
+        # Suppression des catégories
+        for category_scorers in self._categories.values():
+            category_scorers.discard(scorer_name)
+        
+        logger.info(f"✓ Scorer désenregistré: {scorer_name}")
+    
+    def __repr__(self) -> str:
+        return (
+            f"ScorerRegistry("
+            f"registered={len(self._scorers)}, "
+            f"instantiated={len(self._instances)}, "
+            f"categories={len(self._categories)})"
+        )
 
 
 # Instance globale du registre
@@ -358,13 +534,18 @@ def register_scorer(category: str = 'profile',
     Décorateur pour enregistrer automatiquement un scorer.
     
     Usage:
-        @register_scorer(category='profile', dependencies=['influence'])
+        @register_scorer(category='content', dependencies=['influence'])
         class MyScorer(BaseScorer):
-            pass
+            REQUIRED_USER_FIELDS = ['bio', 'username']
+            REQUIRES_POSTS = True
+            
+            def calculate(self, user: UserEntityDTO, posts: Optional[List[PostEntityDTO]]) -> float:
+                # ...
+                return score
     
     Args:
-        category: Catégorie du scorer
-        dependencies: Dépendances du scorer
+        category: Catégorie du scorer ('profile', 'content', 'demographie')
+        dependencies: Dépendances du scorer (autres scores requis)
     """
     def decorator(scorer_class: Type[BaseScorer]):
         scorer_registry.register_scorer(scorer_class, category, dependencies)

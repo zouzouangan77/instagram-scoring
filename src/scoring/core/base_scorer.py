@@ -2,17 +2,18 @@
 Classe de base pour tous les scorers du système de scoring Instagram.
 
 Cette classe définit l'interface commune et les fonctionnalités de base
-pour tous les scorers spécialisés.
+pour tous les scorers spécialisés, en utilisant les DTOs typés.
 """
 
 from abc import ABC, abstractmethod
-from typing import Dict, Any, Optional, Union, List
+from typing import Dict, Any, Optional, List
 import numpy as np
-import pandas as pd
 from datetime import datetime
 import logging
-import warnings
 import inspect
+
+from db_data.models.user.user_entity_dto import UserEntityDTO
+from db_data.models.post.post_entity_dto import PostEntityDTO
 
 logger = logging.getLogger(__name__)
 
@@ -22,12 +23,19 @@ class BaseScorer(ABC):
     Classe abstraite de base pour tous les scorers.
     
     Fournit l'interface commune et les utilitaires de base pour:
-    - Calcul des scores
+    - Calcul des scores avec DTOs typés
     - Normalisation
     - Validation
     - Gestion des erreurs
     - Logging et monitoring
     """
+    
+    # Champs requis par défaut (à override dans les classes filles)
+    REQUIRED_USER_FIELDS: List[str] = []
+    REQUIRES_POSTS: bool = False
+    
+    # Plage de sortie du score
+    OUTPUT_RANGE: tuple = (0.0, 1.0)
     
     def __init__(self, config: Dict[str, Any]):
         """
@@ -37,8 +45,8 @@ class BaseScorer(ABC):
             config: Configuration du scorer contenant poids, paramètres, etc.
         """
         self.config = config
-        self.name = self.__class__.__name__
-        self.version = config.get('version', '1.0')
+        self.name = self._extract_scorer_name()
+        self.version = config.get('version', '1.0.0')
         self.weights = config.get('weights', {})
         self.enabled = config.get('enabled', True)
         
@@ -48,164 +56,139 @@ class BaseScorer(ABC):
         self.normalization_method = config.get('normalization', 'minmax')
         
         # Métriques de monitoring
-        self.calculation_count = 0
-        self.error_count = 0
-        self.last_calculation_time = None
-
-        # Détection automatique de la signature de calculate()
-        self._supports_user_posts = self._check_calculate_signature()
+        self._calculation_count = 0
+        self._error_count = 0
+        self._last_calculation_time = None
+        self._total_calculation_time = 0.0
         
-        logger.info(f"Initializing {self.name} v{self.version}")
-
+        logger.info(f"✓ {self.name} v{self.version} initialisé")
     
-    def _check_calculate_signature(self) -> bool:
-        """
-        Vérifie si la méthode calculate() de cette classe supporte le paramètre user_posts.
-        
-        Returns:
-            True si calculate() accepte user_posts, False sinon
-        """
-        try:
-            # Récupère la signature de la méthode calculate de la classe fille
-            sig = inspect.signature(self.calculate)
-            params = list(sig.parameters.keys())
-            
-            # Vérifie si user_posts est dans les paramètres (en excluant 'self')
-            return 'user_posts' in params or len(params) > 2  # self + user_data + autre paramètre
-        except Exception:
-            return False
+    def _extract_scorer_name(self) -> str:
+        """Extrait le nom du scorer depuis le nom de classe."""
+        name = self.__class__.__name__
+        if name.endswith('Scorer'):
+            name = name[:-6]
+        return name.lower()
     
     @abstractmethod
-    def calculate(self, user_data: Dict[str, Any]) -> float:
+    def calculate(self, 
+                  user: UserEntityDTO, 
+                  posts: Optional[List[PostEntityDTO]] = None) -> float:
         """
         Calcule le score pour un utilisateur donné.
         
         Args:
-            user_data: Dictionnaire contenant toutes les données de l'utilisateur
+            user: DTO de l'utilisateur avec toutes ses données
+            posts: Liste optionnelle des posts de l'utilisateur
             
         Returns:
-            Score calculé (float entre 0 et 1 après normalisation)
-
-        Note:
-            Les classes filles peuvent override cette méthode avec une signature étendue:
-            calculate(self, user_data: Dict[str, Any], user_posts: List[Dict[str, Any]] = None)
-            
+            Score brut calculé (sera normalisé automatiquement)
             
         Raises:
             NotImplementedError: Doit être implémentée par les classes filles
+            ScoreCalculationError: Si erreur durant le calcul
         """
-        pass
+        raise NotImplementedError(f"{self.name} doit implémenter calculate()")
     
-    def calculate_safe(self, user_data: Dict[str, Any], user_posts: Optional[List[Dict[str, Any]]] = None) -> Optional[float]:
+    def calculate_safe(self, 
+                       user: UserEntityDTO, 
+                       posts: Optional[List[PostEntityDTO]] = None) -> Optional[float]:
         """
-        Version sécurisée du calcul de score avec gestion d'erreurs et rétrocompatibilité.
+        Version sécurisée du calcul de score avec gestion d'erreurs complète.
         
         Args:
-            user_data: Données utilisateur
-            user_posts: Posts de l'utilisateur (optionnel, pour les nouveaux scorers)
+            user: DTO de l'utilisateur
+            posts: Posts de l'utilisateur (optionnel)
             
         Returns:
-            Score calculé ou None en cas d'erreur
+            Score normalisé entre 0 et 1, ou None en cas d'erreur
         """
         if not self.enabled:
-            logger.debug(f"{self.name} est désactivé")
+            logger.debug(f"⊘ {self.name} est désactivé")
             return None
-            
+        
+        start_time = datetime.now()
+        
         try:
-            start_time = datetime.now()
-            
             # Validation des données d'entrée
-            if not self._validate_input_data(user_data):
-                logger.warning(f"Données invalides pour {self.name}")
+            if not self._validate_input(user, posts):
+                logger.warning(f"⚠ Données invalides pour {self.name}")
+                self._error_count += 1
                 return None
             
-            # Calcul du score avec gestion de la rétrocompatibilité
-            raw_score = self._calculate_with_compatibility(user_data, user_posts)
+            # Calcul du score brut
+            raw_score = self.calculate(user, posts)
             
             if raw_score is None:
+                logger.warning(f"⚠ {self.name} a retourné None")
                 return None
             
-            # Normalisation
+            # Normalisation du score
             normalized_score = self.normalize(raw_score)
             
             # Validation du score final
-            if not self.validate_score(normalized_score):
-                logger.error(f"Score invalide généré par {self.name}: {normalized_score}")
+            if not self._validate_score(normalized_score):
+                logger.error(f"✗ Score invalide généré par {self.name}: {normalized_score}")
+                self._error_count += 1
                 return None
             
             # Mise à jour des métriques
-            self.calculation_count += 1
-            self.last_calculation_time = datetime.now()
-            calculation_duration = (self.last_calculation_time - start_time).total_seconds()
+            self._update_metrics(start_time)
             
             logger.debug(
-                f"{self.name} calculé en {calculation_duration:.3f}s: {normalized_score:.4f}"
+                f"✓ {self.name}: {normalized_score:.4f} "
+                f"(brut: {raw_score:.4f}, durée: {self._get_last_duration():.3f}s)"
             )
             
             return normalized_score
             
-        except Exception as e:
-            self.error_count += 1
-            logger.error(f"Erreur dans {self.name}: {str(e)}", exc_info=True)
+        except ScoreCalculationError as e:
+            self._error_count += 1
+            logger.error(f"✗ Erreur métier dans {self.name}: {str(e)}")
             return None
-        
-
-    def _calculate_with_compatibility(self, user_data: Dict[str, Any], 
-                                    user_posts: Optional[List[Dict[str, Any]]] = None) -> Optional[float]:
+            
+        except Exception as e:
+            self._error_count += 1
+            logger.error(f"✗ Erreur inattendue dans {self.name}: {str(e)}", exc_info=True)
+            return None
+    
+    def _validate_input(self, 
+                       user: UserEntityDTO, 
+                       posts: Optional[List[PostEntityDTO]]) -> bool:
         """
-        Appelle calculate() avec gestion de la rétrocompatibilité.
+        Valide les données d'entrée nécessaires au calcul.
         
         Args:
-            user_data: Données utilisateur
-            user_posts: Posts de l'utilisateur (optionnel)
+            user: DTO utilisateur
+            posts: Liste des posts
             
         Returns:
-            Score calculé ou None en cas d'erreur
+            True si les données sont valides
         """
-        try:
-            # Inspection de la signature de calculate() au runtime
-            sig = inspect.signature(self.calculate)
-            params = list(sig.parameters.keys())
+        # Vérification basique
+        if not isinstance(user, UserEntityDTO):
+            logger.error(f"user doit être un UserEntityDTO, reçu: {type(user)}")
+            return False
+        
+        # Vérification des champs requis
+        for field in self.REQUIRED_USER_FIELDS:
+            value = getattr(user, field, None)
+            if value is None:
+                logger.warning(f"Champ requis manquant: {field}")
+                return False
+        
+        # Vérification des posts si requis
+        if self.REQUIRES_POSTS:
+            if posts is None or len(posts) == 0:
+                logger.warning(f"{self.name} requiert des posts")
+                return False
             
-            # Méthode 1: Si calculate() accepte user_posts explicitement
-            if 'user_posts' in params:
-                logger.debug(f"{self.name} utilise la nouvelle signature avec user_posts")
-                return self.calculate(user_data, user_posts)
-            
-            # Méthode 2: Si calculate() accepte **kwargs
-            elif any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()):
-                logger.debug(f"{self.name} utilise **kwargs")
-                return self.calculate(user_data, user_posts=user_posts)
-            
-            # Méthode 3: Si calculate() a plus de 2 paramètres (self, user_data, autre)
-            elif len(params) > 2:  # self + user_data + au moins un autre
-                logger.debug(f"{self.name} utilise signature étendue")
-                return self.calculate(user_data, user_posts)
-            
-            # Méthode 4: Ancienne signature (rétrocompatibilité)
-            else:
-                logger.debug(f"{self.name} utilise l'ancienne signature")
-                # Si user_posts est fourni, l'ajouter temporairement à user_data
-                if user_posts is not None:
-                    # Copie pour ne pas modifier l'original
-                    enhanced_user_data = user_data.copy()
-                    enhanced_user_data['posts'] = user_posts
-                    return self.calculate(enhanced_user_data)
-                else:
-                    return self.calculate(user_data)
-                    
-        except TypeError as e:
-            # Si erreur de signature, essayer la méthode de fallback
-            if "unexpected keyword argument" in str(e) or "takes" in str(e):
-                logger.debug(f"{self.name} fallback vers ancienne signature")
-                if user_posts is not None:
-                    enhanced_user_data = user_data.copy()
-                    enhanced_user_data['posts'] = user_posts
-                    return self.calculate(enhanced_user_data)
-                else:
-                    return self.calculate(user_data)
-            else:
-                raise e
+            # Validation du type des posts
+            if not all(isinstance(p, PostEntityDTO) for p in posts):
+                logger.error("Tous les posts doivent être des PostEntityDTO")
+                return False
+        
+        return True
     
     def normalize(self, score: float) -> float:
         """
@@ -220,32 +203,57 @@ class BaseScorer(ABC):
         if score is None or np.isnan(score):
             return 0.0
         
-        if self.normalization_method == 'minmax':
-            # Normalisation Min-Max
-            if self.max_score == self.min_score:
-                return 0.0
-            normalized = (score - self.min_score) / (self.max_score - self.min_score)
+        try:
+            if self.normalization_method == 'minmax':
+                normalized = self._normalize_minmax(score)
+                
+            elif self.normalization_method == 'sigmoid':
+                normalized = self._normalize_sigmoid(score)
+                
+            elif self.normalization_method == 'tanh':
+                normalized = self._normalize_tanh(score)
+                
+            elif self.normalization_method == 'log':
+                normalized = self._normalize_log(score)
+                
+            elif self.normalization_method == 'none':
+                normalized = score
+                
+            else:
+                logger.warning(
+                    f"Méthode de normalisation inconnue: {self.normalization_method}, "
+                    f"utilisation de minmax"
+                )
+                normalized = self._normalize_minmax(score)
             
-        elif self.normalization_method == 'sigmoid':
-            # Normalisation sigmoïde (good pour scores non bornés)
-            normalized = 1 / (1 + np.exp(-score))
+            # Clamp entre 0 et 1
+            return np.clip(normalized, 0.0, 1.0)
             
-        elif self.normalization_method == 'tanh':
-            # Normalisation tanh
-            normalized = (np.tanh(score) + 1) / 2
-            
-        elif self.normalization_method == 'none':
-            # Pas de normalisation
-            normalized = score
-            
-        else:
-            logger.warning(f"Méthode de normalisation inconnue: {self.normalization_method}")
-            normalized = score
-        
-        # Clamp entre 0 et 1
-        return max(0.0, min(1.0, normalized))
+        except Exception as e:
+            logger.error(f"Erreur normalisation: {e}")
+            return 0.0
     
-    def validate_score(self, score: float) -> bool:
+    def _normalize_minmax(self, score: float) -> float:
+        """Normalisation Min-Max."""
+        if self.max_score == self.min_score:
+            return 0.0
+        return (score - self.min_score) / (self.max_score - self.min_score)
+    
+    def _normalize_sigmoid(self, score: float) -> float:
+        """Normalisation sigmoïde (pour scores non bornés)."""
+        return 1.0 / (1.0 + np.exp(-score))
+    
+    def _normalize_tanh(self, score: float) -> float:
+        """Normalisation tanh."""
+        return (np.tanh(score) + 1.0) / 2.0
+    
+    def _normalize_log(self, score: float) -> float:
+        """Normalisation logarithmique."""
+        if score <= 0:
+            return 0.0
+        return np.log1p(score) / np.log1p(self.max_score)
+    
+    def _validate_score(self, score: float) -> bool:
         """
         Valide qu'un score est dans les bornes acceptables.
         
@@ -253,105 +261,40 @@ class BaseScorer(ABC):
             score: Score à valider
             
         Returns:
-            True si le score est valide, False sinon
+            True si le score est valide
         """
         if score is None:
             return False
-            
+        
+        if not isinstance(score, (int, float)):
+            return False
+        
         if np.isnan(score) or np.isinf(score):
             return False
-            
+        
         if not (0.0 <= score <= 1.0):
+            logger.warning(f"Score hors bornes [0,1]: {score}")
             return False
-            
-        return True
-    
-    def _validate_input_data(self, user_data: Dict[str, Any]) -> bool:
-        """
-        Valide les données d'entrée nécessaires au calcul.
-        
-        Args:
-            user_data: Données utilisateur à valider
-            
-        Returns:
-            True si les données sont valides, False sinon
-        """
-        if not isinstance(user_data, dict):
-            return False
-        
-        # Vérification des champs requis (à override dans les classes filles)
-        required_fields = self.get_required_fields()
-        
-        for field in required_fields:
-            if field not in user_data:
-                logger.warning(f"Champ requis manquant: {field}")
-                return False
-                
-            if user_data[field] is None:
-                logger.warning(f"Champ requis None: {field}")
-                return False
         
         return True
     
-    def get_required_fields(self) -> List[str]:
-        """
-        Retourne la liste des champs requis dans user_data.
-        
-        À override dans les classes filles selon leurs besoins spécifiques.
-        
-        Returns:
-            Liste des noms de champs requis
-        """
-        return []
+    def _update_metrics(self, start_time: datetime):
+        """Met à jour les métriques de performance."""
+        self._calculation_count += 1
+        self._last_calculation_time = datetime.now()
+        duration = (self._last_calculation_time - start_time).total_seconds()
+        self._total_calculation_time += duration
     
-    def get_score_metadata(self) -> Dict[str, Any]:
-        """
-        Retourne les métadonnées du scorer.
-        
-        Returns:
-            Dictionnaire avec les informations du scorer
-        """
-        return {
-            'name': self.name,
-            'version': self.version,
-            'enabled': self.enabled,
-            'normalization_method': self.normalization_method,
-            'min_score': self.min_score,
-            'max_score': self.max_score,
-            'calculation_count': self.calculation_count,
-            'error_count': self.error_count,
-            'last_calculation_time': self.last_calculation_time.isoformat() if self.last_calculation_time else None,
-            'error_rate': self.error_count / max(1, self.calculation_count)
-        }
+    def _get_last_duration(self) -> float:
+        """Retourne la durée du dernier calcul."""
+        if self._last_calculation_time and self._calculation_count > 0:
+            return self._total_calculation_time / self._calculation_count
+        return 0.0
     
-    def reset_metrics(self):
-        """Remet à zéro les métriques de monitoring."""
-        self.calculation_count = 0
-        self.error_count = 0
-        self.last_calculation_time = None
-        logger.info(f"Métriques remises à zéro pour {self.name}")
+    # ==================== Méthodes utilitaires ====================
     
-    def _safe_get(self, data: Dict[str, Any], key: str, default: Any = 0) -> Any:
-        """
-        Récupère une valeur de façon sécurisée avec valeur par défaut.
-        
-        Args:
-            data: Dictionnaire de données
-            key: Clé à récupérer
-            default: Valeur par défaut si clé inexistante
-            
-        Returns:
-            Valeur trouvée ou valeur par défaut
-        """
-        try:
-            value = data.get(key, default)
-            if value is None:
-                return default
-            return value
-        except (KeyError, TypeError):
-            return default
-    
-    def _safe_divide(self, numerator: float, denominator: float, default: float = 0.0) -> float:
+    def safe_divide(self, numerator: float, denominator: float, 
+                    default: float = 0.0) -> float:
         """
         Division sécurisée évitant la division par zéro.
         
@@ -363,31 +306,34 @@ class BaseScorer(ABC):
         Returns:
             Résultat de la division ou valeur par défaut
         """
-        if denominator == 0 or np.isnan(denominator) or np.isinf(denominator):
-            return default
-        
-        result = numerator / denominator
-        
-        if np.isnan(result) or np.isinf(result):
-            return default
+        try:
+            if denominator == 0 or np.isnan(denominator) or np.isinf(denominator):
+                return default
             
-        return result
+            result = numerator / denominator
+            
+            if np.isnan(result) or np.isinf(result):
+                return default
+            
+            return result
+        except:
+            return default
     
-    def _safe_log(self, value: float, base: float = np.e) -> float:
+    def safe_log(self, value: float, base: float = np.e) -> float:
         """
         Logarithme sécurisé évitant les valeurs négatives et nulles.
         
         Args:
             value: Valeur pour le logarithme
-            base: Base du logarithme (défaut: e)
+            base: Base du logarithme
             
         Returns:
             Logarithme de la valeur ou 0 si valeur <= 0
         """
-        if value <= 0 or np.isnan(value) or np.isinf(value):
-            return 0.0
-        
         try:
+            if value <= 0 or np.isnan(value) or np.isinf(value):
+                return 0.0
+            
             if base == np.e:
                 return np.log(value)
             else:
@@ -395,10 +341,79 @@ class BaseScorer(ABC):
         except:
             return 0.0
     
+    def calculate_growth_rate(self, current: float, previous: float) -> float:
+        """
+        Calcule le taux de croissance entre deux valeurs.
+        
+        Args:
+            current: Valeur actuelle
+            previous: Valeur précédente
+            
+        Returns:
+            Taux de croissance (0 si previous = 0)
+        """
+        if previous == 0:
+            return 0.0 if current == 0 else 1.0
+        return (current - previous) / previous
+    
+    # ==================== Métriques et monitoring ====================
+    
+    def get_metrics(self) -> Dict[str, Any]:
+        """
+        Retourne les métriques du scorer.
+        
+        Returns:
+            Dictionnaire avec les métriques de performance
+        """
+        avg_duration = self.safe_divide(
+            self._total_calculation_time, 
+            self._calculation_count
+        )
+        
+        return {
+            'name': self.name,
+            'version': self.version,
+            'enabled': self.enabled,
+            'normalization_method': self.normalization_method,
+            'output_range': self.OUTPUT_RANGE,
+            'calculation_count': self._calculation_count,
+            'error_count': self._error_count,
+            'error_rate': self.safe_divide(self._error_count, self._calculation_count),
+            'avg_calculation_time': avg_duration,
+            'total_calculation_time': self._total_calculation_time,
+            'last_calculation_time': (
+                self._last_calculation_time.isoformat() 
+                if self._last_calculation_time else None
+            ),
+            'requires_posts': self.REQUIRES_POSTS,
+            'required_fields': self.REQUIRED_USER_FIELDS
+        }
+    
+    def reset_metrics(self):
+        """Remet à zéro les métriques de monitoring."""
+        self._calculation_count = 0
+        self._error_count = 0
+        self._last_calculation_time = None
+        self._total_calculation_time = 0.0
+        logger.info(f"📊 Métriques remises à zéro pour {self.name}")
+    
     def __repr__(self) -> str:
-        return f"{self.name}(version={self.version}, enabled={self.enabled})"
+        status = "✓" if self.enabled else "✗"
+        return (
+            f"{status} {self.name}("
+            f"v{self.version}, "
+            f"calc={self._calculation_count}, "
+            f"err={self._error_count})"
+        )
+    
+    def __str__(self) -> str:
+        return f"{self.name} Scorer v{self.version}"
 
 
 class ScoreCalculationError(Exception):
     """Exception spécialisée pour les erreurs de calcul de score."""
-    pass
+    
+    def __init__(self, scorer_name: str, message: str, original_error: Optional[Exception] = None):
+        self.scorer_name = scorer_name
+        self.original_error = original_error
+        super().__init__(f"[{scorer_name}] {message}")
