@@ -13,7 +13,7 @@ from ..core.base_scorer import BaseScorer, ScoreCalculationError
 from ..core.keywords import KeywordManager
 from db_data.models.user.user_entity_dto import UserEntityDTO
 from db_data.models.post.post_entity_dto import PostEntityDTO
-
+from src.scoring.core.score_registry import register_scorer
 # Imports conditionnels pour les modèles NLP
 try:
     from transformers import AutoTokenizer, AutoModel
@@ -25,7 +25,7 @@ except ImportError:
 
 logger = logging.getLogger(__name__)
 
-
+@register_scorer(category='content')
 class ReligiousScorer(BaseScorer):
     """
     Scorer de contenu religieux basé sur l'analyse textuelle multi-niveaux.

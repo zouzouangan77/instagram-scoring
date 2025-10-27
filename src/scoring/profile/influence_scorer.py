@@ -12,13 +12,15 @@ import numpy as np
 from typing import Dict, Any, List, Optional
 import logging
 
+from src.scoring.core.score_registry import register_scorer
+
 from ..core.base_scorer import BaseScorer, ScoreCalculationError
 from db_data.models.user.user_entity_dto import UserEntityDTO
 from db_data.models.post.post_entity_dto import PostEntityDTO
 
 logger = logging.getLogger(__name__)
 
-
+@register_scorer(category='profile')
 class InfluenceScorer(BaseScorer):
     """
     Scorer d'influence basé sur les métriques fondamentales Instagram.

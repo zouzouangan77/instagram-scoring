@@ -16,9 +16,13 @@ import logging
 import numpy as np
 from datetime import datetime
 
+from src.scoring.core.score_registry import register_scorer
+
 from ..core.base_scorer import BaseScorer, ScoreCalculationError
 from db_data.models.user.user_entity_dto import UserEntityDTO
 from db_data.models.post.post_entity_dto import PostEntityDTO
+
+
 
 # Imports conditionnels pour l'analyse de sentiment avancée
 try:
@@ -37,7 +41,7 @@ except ImportError:
 
 logger = logging.getLogger(__name__)
 
-
+@register_scorer(category='content')
 class SentimentScorer(BaseScorer):
     """
     Scorer de sentiment basé sur l'analyse émotionnelle multi-dimensionnelle.

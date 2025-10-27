@@ -12,6 +12,7 @@ import asyncio
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import time
 from collections import defaultdict
+import threading
 
 from .score_registry import scorer_registry
 from .base_scorer import BaseScorer
@@ -59,6 +60,9 @@ class ScoringPipeline:
         # Métriques de performance
         self.execution_metrics = defaultdict(list)
         self.error_metrics = defaultdict(int)
+        
+        # Lock pour le cache thread-safe
+        self._cache_lock = threading.Lock()
 
         logger.info(f"✓ ScoringPipeline initialisé (cache={self.cache_enabled}, parallel={self.parallel_enabled})")
 
@@ -108,44 +112,65 @@ class ScoringPipeline:
         use_cache = use_cache if use_cache is not None else self.cache_enabled
         
         # Extraction de l'ID utilisateur pour le cache
-        user_id = user.user_id or user.username
+        user_id = user.id or user.name
+        
+        # Détermination des scorers à exécuter
+        if scorer_names is None or len(scorer_names) == 0:
+            scorer_names = scorer_registry.get_available_scorers(enabled_only=True)
         
         # Vérification du cache
+        cached_scores = {}
+        scorers_to_calculate = scorer_names.copy()
+        
         if use_cache and user_id:
             cached_result = self._get_cached_scores(user_id, scorer_names)
             if cached_result:
-                logger.debug(f"✓ Scores trouvés en cache pour {user_id}")
-                return cached_result
+                cached_scores = cached_result.get('scores', {})
+                scorers_missing = cached_result.get('_scorers_missing', [])
+                
+                if not scorers_missing:
+                    # ✅ FIX: Tous les scores sont en cache
+                    logger.debug(f"✓ Tous les scores trouvés en cache pour {user_id}")
+                    return cached_result
+                
+                # ✅ FIX: Cache partiel - ne calculer que les manquants
+                scorers_to_calculate = scorers_missing
+                logger.debug(
+                    f"✓ Cache partiel pour {user_id}: "
+                    f"{len(cached_scores)} scores en cache, "
+                    f"{len(scorers_to_calculate)} à calculer"
+                )
         
         try:
-            # Détermination des scorers à exécuter
-            if scorer_names is None:
-                scorer_names = scorer_registry.get_available_scorers(enabled_only=True)
-            
             # Validation des dépendances
             dependency_errors = scorer_registry.validate_dependencies()
             if dependency_errors:
                 logger.warning(f"⚠ Erreurs de dépendances détectées: {dependency_errors}")
             
             # Ordre d'exécution optimal
-            execution_order = scorer_registry.get_execution_order(scorer_names)
+            execution_order = scorer_registry.get_execution_order(scorers_to_calculate)
             logger.debug(f"Ordre d'exécution: {execution_order}")
             
-            # Validation des données requises
-            self._validate_scorer_requirements(user, posts, execution_order)
+            # ✅ FIX: Validation stricte des données requises
+            validation_errors = self._validate_scorer_requirements(user, posts, execution_order)
+            if validation_errors:
+                logger.warning(f"⚠ Erreurs de validation: {validation_errors}")
             
             # Exécution des scorers
-            scores = {}
+            new_scores = {}
             execution_metadata = {}
             
-            if self.parallel_enabled:
-                scores, execution_metadata = self._execute_parallel(
+            if self.parallel_enabled and len(execution_order) > 1:
+                new_scores, execution_metadata = self._execute_parallel(
                     user, posts, execution_order
                 )
             else:
-                scores, execution_metadata = self._execute_sequential(
+                new_scores, execution_metadata = self._execute_sequential(
                     user, posts, execution_order
                 )
+            
+            # ✅ FIX: Fusion des scores cachés et nouveaux
+            scores = {**cached_scores, **new_scores}
             
             # Calcul des scores composites
             composite_scores = self._calculate_composite_scores(scores, user, posts)
@@ -154,7 +179,7 @@ class ScoringPipeline:
             # Construction du résultat final
             result = {
                 'user_id': user_id,
-                'username': user.username,
+                'username': user.name,  # ✅ FIX: Utilisation cohérente de user.name
                 'scores': scores,
                 'timestamp': datetime.now().isoformat(),
                 'version': self.config.get('global', {}).get('version', '1.0'),
@@ -167,15 +192,19 @@ class ScoringPipeline:
                 result['metadata'] = {
                     'execution_order': execution_order,
                     'scorer_metadata': execution_metadata,
-                    'cache_hit': False,
+                    'cache_hit': bool(cached_scores),
+                    'cached_scorers': list(cached_scores.keys()),
+                    'calculated_scorers': list(new_scores.keys()),
                     'parallel_execution': self.parallel_enabled,
                     'scorers_executed': len(scores),
-                    'scorers_failed': len([m for m in execution_metadata.values() if not m.get('success', False)])
+                    'scorers_failed': len([m for m in execution_metadata.values() if not m.get('success', False)]),
+                    'validation_errors': validation_errors
                 }
             
-            # Mise en cache
+            # ✅ FIX: Mise en cache thread-safe
             if use_cache and user_id and scores:
-                self._cache_scores(user_id, result)
+                with self._cache_lock:
+                    self._cache_scores(user_id, result)
             
             # Mise à jour des métriques
             self._update_metrics('pipeline_execution', time.time() - start_time)
@@ -192,8 +221,8 @@ class ScoringPipeline:
             
             return {
                 'user_id': user_id,
-                'username': user.username if hasattr(user, 'username') else None,
-                'scores': {},
+                'username': user.name,  # ✅ FIX
+                'scores': cached_scores,  # ✅ FIX: Retourner au moins les scores cachés
                 'error': str(e),
                 'timestamp': datetime.now().isoformat(),
                 'execution_time_seconds': time.time() - start_time
@@ -217,14 +246,15 @@ class ScoringPipeline:
             Score calculé ou None en cas d'erreur
         """
         use_cache = use_cache if use_cache is not None else self.cache_enabled
-        user_id = user.user_id or user.username
+        user_id = user.id or user.name
         
         # Vérification cache
         if use_cache and user_id:
-            cached_score = self._get_cached_single_score(user_id, scorer_name)
-            if cached_score is not None:
-                logger.debug(f"✓ Score {scorer_name} trouvé en cache pour {user_id}")
-                return cached_score
+            with self._cache_lock:  # ✅ FIX: Thread-safe
+                cached_score = self._get_cached_single_score(user_id, scorer_name)
+                if cached_score is not None:
+                    logger.debug(f"✓ Score {scorer_name} trouvé en cache pour {user_id}")
+                    return cached_score
         
         # Récupération du scorer
         scorer = scorer_registry.get_scorer(scorer_name)
@@ -244,7 +274,8 @@ class ScoringPipeline:
         
         # Mise en cache du score individuel
         if use_cache and user_id and score is not None:
-            self._cache_single_score(user_id, scorer_name, score)
+            with self._cache_lock:  # ✅ FIX: Thread-safe
+                self._cache_single_score(user_id, scorer_name, score)
         
         # Mise à jour des métriques
         self._update_metrics(f'{scorer_name}_execution', execution_time)
@@ -286,7 +317,7 @@ class ScoringPipeline:
                 with ThreadPoolExecutor(max_workers=self.max_workers) as executor:
                     futures = {}
                     for user in batch:
-                        user_id = user.user_id or user.username
+                        user_id = user.id or user.name
                         user_posts = posts_by_user.get(user_id, [])
                         future = executor.submit(
                             self.calculate_scores, 
@@ -302,11 +333,11 @@ class ScoringPipeline:
                             results.append(result)
                         except Exception as e:
                             user = futures[future]
-                            user_id = user.user_id or user.username
+                            user_id = user.id or user.name
                             logger.error(f"✗ Erreur traitement utilisateur {user_id}: {str(e)}")
                             results.append({
                                 'user_id': user_id,
-                                'username': user.username,
+                                'username': user.name,
                                 'scores': {},
                                 'error': str(e),
                                 'timestamp': datetime.now().isoformat()
@@ -314,7 +345,7 @@ class ScoringPipeline:
             else:
                 # Traitement séquentiel
                 for user in batch:
-                    user_id = user.user_id or user.username
+                    user_id = user.id or user.name
                     user_posts = posts_by_user.get(user_id, [])
                     result = self.calculate_scores(user, user_posts, scorer_names)
                     results.append(result)
@@ -328,8 +359,14 @@ class ScoringPipeline:
     def _validate_scorer_requirements(self, 
                                      user: UserEntityDTO,
                                      posts: Optional[List[PostEntityDTO]],
-                                     scorer_names: List[str]):
-        """Valide que les données requises sont disponibles pour les scorers."""
+                                     scorer_names: List[str]) -> List[str]:
+        """
+        Valide que les données requises sont disponibles pour les scorers.
+        
+        ✅ FIX: Retourne une liste d'erreurs au lieu de juste logger
+        """
+        errors = []
+        
         for scorer_name in scorer_names:
             scorer = scorer_registry.get_scorer(scorer_name)
             if not scorer:
@@ -337,16 +374,20 @@ class ScoringPipeline:
             
             # Vérification des champs utilisateur requis
             for field in scorer.REQUIRED_USER_FIELDS:
-                if not hasattr(user, field) or getattr(user, field) is None:
-                    logger.warning(
-                        f"⚠ {scorer_name} requiert le champ '{field}' qui est manquant/null"
-                    )
+                if not hasattr(user, field):
+                    error_msg = f"{scorer_name}: champ '{field}' manquant dans UserEntityDTO"
+                    errors.append(error_msg)
+                    logger.warning(f"⚠ {error_msg}")
+                elif getattr(user, field) is None:
+                    warning_msg = f"{scorer_name}: champ '{field}' est None"
+                    logger.warning(f"⚠ {warning_msg}")
             
             # Vérification des posts si requis
             if scorer.REQUIRES_POSTS and (not posts or len(posts) == 0):
-                logger.warning(
-                    f"⚠ {scorer_name} requiert des posts mais aucun n'est fourni"
-                )
+                warning_msg = f"{scorer_name}: requiert des posts mais aucun fourni"
+                logger.warning(f"⚠ {warning_msg}")
+        
+        return errors
     
     def _execute_sequential(self, 
                            user: UserEntityDTO,
@@ -399,8 +440,7 @@ class ScoringPipeline:
         """
         Exécute les scorers en parallèle en respectant les dépendances.
         
-        Note: Les scorers avec dépendances sont exécutés séquentiellement
-        après les scorers indépendants.
+        ✅ FIX: Les scorers dépendants reçoivent maintenant les scores calculés
         """
         scores = {}
         metadata = {}
@@ -462,10 +502,11 @@ class ScoringPipeline:
                         }
                         self.error_metrics[f'{scorer_name}_errors'] += 1
         
-        # Exécution séquentielle des scorers avec dépendances
+        # ✅ FIX: Exécution séquentielle des scorers avec dépendances
+        # Les scores calculés sont maintenant disponibles via l'objet scores
         for scorer_name in dependent_scorers:
             score, exec_time, scorer_info = self._execute_single_scorer(
-                user, posts, scorer_name
+                user, posts, scorer_name, available_scores=scores
             )
             
             if score is not None:
@@ -489,13 +530,22 @@ class ScoringPipeline:
     def _execute_single_scorer(self, 
                               user: UserEntityDTO,
                               posts: Optional[List[PostEntityDTO]],
-                              scorer_name: str) -> tuple:
-        """Exécute un scorer individuel avec monitoring."""
+                              scorer_name: str,
+                              available_scores: Optional[Dict[str, float]] = None) -> tuple:
+        """
+        Exécute un scorer individuel avec monitoring.
+        
+        ✅ FIX: Accepte available_scores pour les scorers avec dépendances
+        """
         start_time = time.time()
         
         scorer = scorer_registry.get_scorer(scorer_name)
         if not scorer:
             return None, time.time() - start_time, {}
+        
+        # ✅ FIX: Si le scorer a une méthode pour recevoir les dépendances
+        if available_scores and hasattr(scorer, 'set_dependency_scores'):
+            scorer.set_dependency_scores(available_scores)
         
         score = scorer.calculate_safe(user, posts)
         execution_time = time.time() - start_time
@@ -571,26 +621,60 @@ class ScoringPipeline:
         return composite_scores
     
     def _get_cached_scores(self, 
-                          user_id: str, 
-                          scorer_names: Optional[List[str]]) -> Optional[Dict[str, Any]]:
-        """Récupère les scores depuis le cache."""
+                       user_id: str, 
+                       scorer_names: Optional[List[str]]) -> Optional[Dict[str, Any]]:
+        """
+        Récupère les scores mis en cache pour un utilisateur.
+        
+        ✅ FIX: Amélioration de la gestion du cache partiel
+        """
         if not hasattr(cache_manager, 'get'):
             return None
-            
+
         try:
             cache_key = f"scores:{user_id}"
             cached_data = cache_manager.get(cache_key)
             
-            if cached_data and scorer_names:
-                # Vérifier que tous les scores demandés sont présents
-                cached_scores = cached_data.get('scores', {})
-                if all(scorer_name in cached_scores for scorer_name in scorer_names):
+            if not cached_data:
+                return None
+            
+            cached_scores = cached_data.get('scores', {})
+
+            if scorer_names:
+                # Identifier les scorers manquants
+                scorers_missing = [s for s in scorer_names if s not in cached_scores]
+                
+                if not scorers_missing:
+                    # Tous les scores demandés sont en cache
                     cached_data['metadata'] = cached_data.get('metadata', {})
                     cached_data['metadata']['cache_hit'] = True
+                    cached_data['metadata']['cache_type'] = 'full'
                     return cached_data
+
+                # Cache partiel
+                partial_result = {
+                    'user_id': cached_data.get('user_id'),
+                    'username': cached_data.get('username'),
+                    'scores': {s: cached_scores[s] for s in scorer_names if s in cached_scores},
+                    'timestamp': cached_data.get('timestamp'),
+                    'version': cached_data.get('version'),
+                    'execution_time_seconds': 0,
+                    'total_posts_analyzed': cached_data.get('total_posts_analyzed', 0),
+                    'metadata': {
+                        'cache_hit': True,
+                        'cache_type': 'partial'
+                    },
+                    '_scorers_missing': scorers_missing
+                }
+                
+                return partial_result
             
+            # Pas de filtre sur les scorers → renvoyer tout
+            cached_data['metadata'] = cached_data.get('metadata', {})
+            cached_data['metadata']['cache_hit'] = True
+            cached_data['metadata']['cache_type'] = 'full'
             return cached_data
-            
+
         except Exception as e:
             logger.warning(f"⚠ Erreur accès cache pour {user_id}: {str(e)}")
             return None
@@ -848,7 +932,7 @@ class ScoringPipeline:
         Returns:
             Dictionnaire avec les requirements de chaque scorer
         """
-        if scorer_names is None:
+        if scorer_names is None or len(scorer_names) == 0:
             scorer_names = scorer_registry.get_available_scorers(enabled_only=True)
         
         requirements = {
@@ -899,7 +983,7 @@ class ScoringPipeline:
         Returns:
             Rapport de validation avec erreurs/warnings
         """
-        if scorer_names is None:
+        if scorer_names is None or len(scorer_names) == 0:
             scorer_names = scorer_registry.get_available_scorers(enabled_only=True)
         
         validation_report = {
@@ -969,7 +1053,7 @@ class ScoringPipeline:
         Returns:
             Plan d'exécution avec ordre, requirements et validations
         """
-        if scorer_names is None:
+        if scorer_names is None or len(scorer_names) == 0:
             scorer_names = scorer_registry.get_available_scorers(enabled_only=True)
         
         # Ordre d'exécution
@@ -1046,14 +1130,16 @@ class ScoringPipeline:
         try:
             if user_id:
                 # Effacer le cache pour un utilisateur spécifique
-                cache_key = f"scores:{user_id}"
-                if hasattr(cache_manager, 'delete'):
-                    cache_manager.delete(cache_key)
+                with self._cache_lock:  # ✅ FIX: Thread-safe
+                    cache_key = f"scores:{user_id}"
+                    if hasattr(cache_manager, 'delete'):
+                        cache_manager.delete(cache_key)
                 logger.info(f"✓ Cache effacé pour {user_id}")
             else:
                 # Effacer tout le cache
-                if hasattr(cache_manager, 'clear'):
-                    cache_manager.clear()
+                with self._cache_lock:  # ✅ FIX: Thread-safe
+                    if hasattr(cache_manager, 'clear'):
+                        cache_manager.clear()
                 logger.info("✓ Tout le cache effacé")
         except Exception as e:
             logger.error(f"✗ Erreur lors de l'effacement du cache: {str(e)}")

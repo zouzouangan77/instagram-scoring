@@ -9,6 +9,8 @@ from typing import Dict, Any, List, Set, Optional
 import logging
 import numpy as np
 
+from src.scoring.core.score_registry import register_scorer
+
 from ..core.base_scorer import BaseScorer, ScoreCalculationError
 from ..core.keywords import KeywordManager
 from db_data.models.user.user_entity_dto import UserEntityDTO
@@ -16,7 +18,7 @@ from db_data.models.post.post_entity_dto import PostEntityDTO
 
 logger = logging.getLogger(__name__)
 
-
+@register_scorer(category='demographie')
 class StudentScorer(BaseScorer):
     """
     Scorer de détection de profils étudiants basé sur l'analyse textuelle multi-niveaux.

@@ -1,6 +1,9 @@
-from pydantic import BaseModel, Field
-from typing import Dict, Any, Optional, List
+"""
+Modèles pour les informations des scorers.
+"""
 
+from pydantic import BaseModel, Field
+from typing import Dict, Any, Optional, List, Tuple
 
 from api.models.enums_model import ScorerCategory
 
@@ -11,9 +14,28 @@ class ScorerMetadata(BaseModel):
     module: str = Field(..., description="Module Python")
     category: ScorerCategory = Field(..., description="Catégorie du scorer")
     description: str = Field(..., description="Description")
-    required_fields: List[str] = Field(..., description="Champs requis")
-    output_range: tuple = Field(..., description="Range de sortie du score")
-    dependencies: List[str] = Field(..., description="Dépendances")
+    
+    # ✅ CHANGEMENT IMPORTANT: required_fields → required_user_fields
+    required_user_fields: List[str] = Field(
+        ..., 
+        description="Champs utilisateur requis (UserEntityDTO)"
+    )
+    
+    # ✅ AJOUT: Indicateur si le scorer nécessite des posts
+    requires_posts: bool = Field(
+        ...,
+        description="Indique si le scorer nécessite des posts (PostEntityDTO[])"
+    )
+    
+    output_range: Tuple[float, float] = Field(
+        ..., 
+        description="Range de sortie du score (min, max)"
+    )
+    
+    dependencies: List[str] = Field(
+        ..., 
+        description="Dépendances (autres scorers requis)"
+    )
 
 
 class ScorerInfo(BaseModel):

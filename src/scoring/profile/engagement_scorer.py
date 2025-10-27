@@ -15,13 +15,15 @@ from datetime import datetime, timedelta
 import logging
 from statistics import mean, median, stdev
 
+from src.scoring.core.score_registry import register_scorer
+
 from ..core.base_scorer import BaseScorer, ScoreCalculationError
 from db_data.models.user.user_entity_dto import UserEntityDTO
 from db_data.models.post.post_entity_dto import PostEntityDTO
 
 logger = logging.getLogger(__name__)
 
-
+@register_scorer(category='profile')
 class EngagementScorer(BaseScorer):
     """
     Scorer d'engagement basé sur les métriques d'interaction Instagram.

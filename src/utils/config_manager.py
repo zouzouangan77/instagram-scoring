@@ -361,25 +361,42 @@ class ConfigManager:
         return errors
     
     def _validate_weights_config(self, config: Dict[str, Any]) -> List[str]:
-        """Valide la configuration des poids."""
+        """Valide la configuration des poids (avec tolérance pour les coefficients non normalisés)."""
+        import math
+
         errors = []
-        
-        for composite_name, weights in config.items():
-            if not isinstance(weights, dict):
-                errors.append(f"Poids de {composite_name} doivent être un dict")
-                continue
-            
-            # Vérifier que les poids sont numériques
-            for weight_name, weight_value in weights.items():
-                if not isinstance(weight_value, (int, float)):
-                    errors.append(f"{composite_name}.{weight_name}: poids doit être numérique")
-            
-            # Vérifier que la somme des poids est proche de 1.0
-            total_weight = sum(w for w in weights.values() if isinstance(w, (int, float)))
-            if abs(total_weight - 1.0) > 0.01:
-                errors.append(f"{composite_name}: somme des poids ({total_weight}) != 1.0")
-        
+
+        def validate_section(section_name: str, section_dict: Dict[str, Any]):
+            if not isinstance(section_dict, dict):
+                return
+
+            numeric_weights = {
+                k: v for k, v in section_dict.items()
+                if isinstance(v, (int, float))
+            }
+
+            # Seulement vérifier la somme si la section a un flag ou un mot clé "normalized"
+            if numeric_weights and (
+                "normalized" in section_name
+                or "composite" in section_name
+                or "global" in section_name
+            ):
+                total = sum(numeric_weights.values())
+                if not math.isclose(total, 1.0, rel_tol=1e-2):
+                    errors.append(f"{section_name}: somme des poids ({total:.3f}) != 1.0")
+
+            # Validation récursive
+            for key, subval in section_dict.items():
+                if isinstance(subval, dict):
+                    validate_section(f"{section_name}.{key}", subval)
+
+        for key, val in config.items():
+            if isinstance(val, dict):
+                validate_section(key, val)
+
         return errors
+
+
     
     def _validate_thresholds_config(self, config: Dict[str, Any]) -> List[str]:
         """Valide la configuration des seuils."""

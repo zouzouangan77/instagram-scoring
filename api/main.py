@@ -4,11 +4,6 @@ API REST pour le système de scoring Instagram.
 Cette API expose les fonctionnalités du système de scoring via des endpoints HTTP.
 Documentation auto-générée disponible sur /docs
 """
-# api/main.py
-"""
-API REST pour le système de scoring Instagram.
-...
-"""
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -45,13 +40,12 @@ else:
 
 from api.models.monitoring_model import HealthCheckResponse
 
-# ... reste du code
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Gestionnaire de cycle de vie de l'application (remplace on_event)."""
     # Startup
-    logger.info("Démarrage de l'API Instagram Scoring...")
+    logger.info("🚀 Démarrage de l'API Instagram Scoring...")
 
     try:
         # Initialisation du système de scoring
@@ -59,48 +53,97 @@ async def lifespan(app: FastAPI):
         from src.scoring.core.score_pipeline import scoring_pipeline
 
         # Auto-découverte des scorers avec chemin correct
-        import os
-        from pathlib import Path
-
-        # Déterminer le chemin correct
         current_dir = Path(__file__).parent.parent
         scorers_path = current_dir / "src" / "scoring"
 
-        logger.info(f"Recherche des scorers dans: {scorers_path}")
+        logger.info(f"🔍 Recherche des scorers dans: {scorers_path}")
 
         if scorers_path.exists():
             scorer_registry.auto_discover_scorers(base_path=str(scorers_path))
+            
+            # Afficher le résumé du registre
+            summary = scorer_registry.get_registry_summary()
+            logger.info(
+                f"✅ {summary['total_registered']} scorers enregistrés, "
+                f"{summary['total_enabled']} activés"
+            )
         else:
-            logger.warning(f"Chemin des scorers non trouvé: {scorers_path}")
+            logger.warning(f"⚠️ Chemin des scorers non trouvé: {scorers_path}")
             logger.warning("L'API démarrera sans auto-découverte des scorers")
 
-        # Réchauffement du pipeline
+        # ✅ RÉCHAUFFEMENT DU PIPELINE avec DTOs
         try:
-            scoring_pipeline.warm_up()
+            # Créer des DTOs d'exemple pour le warm-up
+            from db_data.models.user.user_entity_dto import UserEntityDTO
+            from db_data.models.post.post_entity_dto import PostEntityDTO
+            
+            # Utilisateur d'exemple
+            sample_user = UserEntityDTO(
+                id="warmup_test_user",
+                username="Test User",
+                biography="Test biography for warmup",
+                nbFollowers=10000,
+                nbFollowing=500,
+                nbPosts=200,
+                isVerified=False,
+                isPrivate=False
+            )
+            
+            # Posts d'exemple
+            sample_posts = [
+                PostEntityDTO(
+                    postId="warmup_post_1",
+                    caption="Test post for warmup 🙏",
+                    hashtags=["test", "warmup"],
+                    nbLikes=100,
+                    nbComments=10,
+                    postDate=datetime.now()
+                )
+            ]
+            
+            logger.info("🔥 Réchauffement du pipeline...")
+            warmup_result = scoring_pipeline.warm_up(
+                sample_user=sample_user,
+                sample_posts=sample_posts
+            )
+            
+            logger.info(
+                f"✅ Pipeline réchauffé: {warmup_result['loaded_scorers']}/{warmup_result['total_scorers']} "
+                f"scorers chargés en {warmup_result['warmup_time_seconds']:.3f}s"
+            )
+            
+            if warmup_result['failed_scorers']:
+                logger.warning(
+                    f"⚠️ Scorers non chargés: {', '.join(warmup_result['failed_scorers'])}"
+                )
+                
         except Exception as e:
-            logger.warning(f"Impossible de réchauffer le pipeline: {e}")
+            logger.warning(f"⚠️ Impossible de réchauffer le pipeline: {e}")
+            logger.warning("Le pipeline sera initialisé à la première requête")
 
         # Enregistrement du temps de démarrage
         app.state.start_time = datetime.now()
 
         logger.info("✅ API démarrée avec succès")
+        logger.info(f"📚 Documentation disponible sur: http://localhost:8081/docs")
+        logger.info(f"💚 Health check disponible sur: http://localhost:8081/health")
 
     except Exception as e:
         logger.error(f"❌ Erreur au démarrage: {str(e)}", exc_info=True)
         # On ne raise pas l'exception pour permettre à l'API de démarrer quand même
-        logger.warning("L'API démarrera en mode dégradé")
+        logger.warning("⚠️ L'API démarrera en mode dégradé")
 
     yield
 
     # Shutdown
-    logger.info("Arrêt de l'API...")
+    logger.info("🛑 Arrêt de l'API...")
 
     try:
         from src.scoring.core.score_registry import scorer_registry
         scorer_registry.clear_instances()
         logger.info("✅ API arrêtée proprement")
     except Exception as e:
-        logger.error(f"Erreur à l'arrêt: {str(e)}")
+        logger.error(f"❌ Erreur à l'arrêt: {str(e)}")
 
 
 # Création de l'application FastAPI avec lifespan
@@ -115,10 +158,16 @@ app = FastAPI(
     * **Scorers** - Gestion et configuration des différents scorers
     * **Monitoring** - Métriques de performance et health checks
     * **Admin** - Administration du système (cache, configuration)
+    * **Data** - Accès aux données utilisateurs et posts depuis la base
+    
+    ## Deux modes d'utilisation:
+    
+    1. **Mode Lookup** (recommandé): Fournir uniquement `user_id`, les données sont récupérées automatiquement
+    2. **Mode Direct**: Fournir `user_data` et `posts` complets (UserEntityDTO et PostEntityDTO)
     
     ## Authentification
     
-    Certains endpoints nécessitent une clé API valide.
+    Certains endpoints d'administration nécessitent une clé API valide.
     """,
     version="1.0.0",
     contact={
@@ -144,34 +193,58 @@ app.add_middleware(
 # Inclusion des routers
 from api.routers import scoring_router, scorers_router, monitoring_router, admin_router, data_router
 
-app.include_router(scoring_router.router, prefix="/api/v1/scoring", tags=["Scoring"])
-app.include_router(scorers_router.router, prefix="/api/v1/scorers", tags=["Scorers"])
-app.include_router(monitoring_router.router, prefix="/api/v1/monitoring", tags=["Monitoring"])
-app.include_router(admin_router.router, prefix="/api/v1/admin", tags=["Admin"])
+app.include_router(scoring_router.router, prefix="/api/instagram_scoring/scoring", tags=["Scoring"])
+app.include_router(scorers_router.router, prefix="/api/instagram_scoring/scorers", tags=["Scorers"])
+app.include_router(monitoring_router.router, prefix="/api/instagram_scoring/monitoring", tags=["Monitoring"])
+app.include_router(admin_router.router, prefix="/api/instagram_scoring/admin", tags=["Admin"])
 app.include_router(data_router.router)
 
 # Router spécialisé pour l'analyse religieuse (si disponible)
 try:
     from api.routers import religious
-    app.include_router(religious.router, prefix="/api/v1/content", tags=["Content Analysis"])
-    logger.info("Router religious chargé")
+    app.include_router(religious.router, prefix="/api/instagram_scoring/content", tags=["Content Analysis"])
+    logger.info("✅ Router religious chargé")
 except ImportError:
-    logger.warning("Router religious non chargé")
+    logger.warning("⚠️ Router religious non disponible")
 
 
 @app.get("/", tags=["Root"])
 async def root():
     """
     Endpoint racine - Information sur l'API.
+    
+    Retourne les informations de base sur l'API et les liens vers la documentation.
     """
-    return {
-        "name": "Instagram Scoring API",
-        "version": "1.0.0",
-        "status": "running",
-        "timestamp": datetime.now().isoformat(),
-        "documentation": "/docs",
-        "health_check": "/health"
-    }
+    try:
+        from src.scoring.core.score_registry import scorer_registry
+        summary = scorer_registry.get_registry_summary()
+        
+        return {
+            "name": "Instagram Scoring API",
+            "version": "1.0.0",
+            "status": "running",
+            "timestamp": datetime.now().isoformat(),
+            "scorers": {
+                "total": summary['total_registered'],
+                "enabled": summary['total_enabled']
+            },
+            "links": {
+                "documentation": "/docs",
+                "health_check": "/health",
+                "scorers": "/api/instagram_scoring/scorers/list",
+                "metrics": "/api/instagram_scoring/monitoring/metrics"
+            }
+        }
+    except Exception as e:
+        logger.warning(f"Erreur récupération summary: {e}")
+        return {
+            "name": "Instagram Scoring API",
+            "version": "1.0.0",
+            "status": "running",
+            "timestamp": datetime.now().isoformat(),
+            "documentation": "/docs",
+            "health_check": "/health"
+        }
 
 
 @app.get("/health", response_model=HealthCheckResponse, tags=["Root"])
@@ -184,6 +257,10 @@ async def health_check():
     - État du pipeline de scoring
     - État des scorers
     - État du cache
+    - Configuration
+    
+    Returns:
+        HealthCheckResponse avec le statut détaillé de tous les composants
     """
     try:
         from src.scoring.core.score_pipeline import scoring_pipeline
@@ -202,7 +279,7 @@ async def health_check():
         )
 
     except Exception as e:
-        logger.error(f"Erreur health check: {str(e)}")
+        logger.error(f"❌ Erreur health check: {str(e)}")
         raise HTTPException(status_code=503, detail="Service unavailable")
 
 
@@ -224,14 +301,15 @@ async def http_exception_handler(request, exc):
 @app.exception_handler(Exception)
 async def general_exception_handler(request, exc):
     """Handler pour les exceptions non gérées."""
-    logger.error(f"Exception non gérée: {str(exc)}", exc_info=True)
+    logger.error(f"❌ Exception non gérée: {str(exc)}", exc_info=True)
     return JSONResponse(
         status_code=500,
         content={
             "error": {
                 "code": 500,
                 "message": "Internal server error",
-                "timestamp": datetime.now().isoformat()
+                "timestamp": datetime.now().isoformat(),
+                "details": str(exc) if app.debug else None  # Détails seulement en debug
             }
         }
     )
@@ -239,10 +317,20 @@ async def general_exception_handler(request, exc):
 
 # Point d'entrée pour lancer l'application
 if __name__ == "__main__":
+    import os
+    
+    # Configuration depuis les variables d'environnement
+    host = os.getenv("API_HOST", "0.0.0.0")
+    port = int(os.getenv("API_PORT", "8081"))
+    reload = os.getenv("API_RELOAD", "True").lower() == "true"
+    
+    logger.info(f"🚀 Lancement de l'API sur {host}:{port}")
+    logger.info(f"📝 Mode reload: {reload}")
+    
     uvicorn.run(
         "api.main:app",
-        host="0.0.0.0",
-        port=8081,
-        reload=True,  # Mode développement
+        host=host,
+        port=port,
+        reload=reload,  # Mode développement
         log_level="info"
     )

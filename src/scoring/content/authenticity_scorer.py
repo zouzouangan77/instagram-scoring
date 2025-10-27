@@ -10,6 +10,8 @@ import logging
 import numpy as np
 from datetime import datetime, timedelta
 
+from src.scoring.core.score_registry import register_scorer
+
 from ..core.base_scorer import BaseScorer, ScoreCalculationError
 from ..core.keywords import KeywordManager, ProfileThemes
 from db_data.models.user.user_entity_dto import UserEntityDTO
@@ -17,7 +19,7 @@ from db_data.models.post.post_entity_dto import PostEntityDTO
 
 logger = logging.getLogger(__name__)
 
-
+@register_scorer(category='content')
 class AuthenticityScorer(BaseScorer):
     """
     Scorer d'authenticité basé sur l'analyse comportementale et stylistique.

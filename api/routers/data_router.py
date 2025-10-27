@@ -1,6 +1,21 @@
+"""
+Router pour l'accès aux données Instagram depuis la base de données.
+Utilise les services UserService et PostService pour une architecture propre.
+"""
+
 from fastapi import APIRouter, HTTPException, Query
 from typing import Optional
-from api.data.data_loader import InstagramDataLoader, LoaderConfig, DatabaseConfig
+import logging
+import os
+
+from db_data.loader.data_loader import InstagramDataLoader, LoaderConfig, DatabaseConfig
+from db_data.services.user_service import UserService
+from db_data.services.post_service import PostService
+from db_data.repositories.user_repository import UserRepository
+from db_data.repositories.post_repository import PostRepository
+from src.utils.cache_manager import cache_manager
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(
     prefix="/data",
@@ -8,88 +23,216 @@ router = APIRouter(
     responses={404: {"description": "Not found"}},
 )
 
-# ✅ Initialisation du loader
-db_config = DatabaseConfig(
-    type="postgresql",
-    host="localhost",
-    port=5432,
-    database="instagram_analyzer",
-    username="postgres",
-    password="Sam7Zou2"
-)
-loader = InstagramDataLoader(LoaderConfig(database=db_config))
 
 # ===============================
-# 🧩 ROUTES DISPONIBLES
+# 🔧 INITIALISATION GLOBALE
 # ===============================
 
-@router.get("/users", summary="Récupérer la liste des utilisateurs")
-def get_all_users(limit: int = Query(10, description="Nombre maximum d'utilisateurs à retourner")):
-    """Retourne une liste d'utilisateurs"""
+def init_services():
+    """Initialise les services avec la configuration de la DB."""
+    db_config = DatabaseConfig(
+        type=os.getenv('DB_TYPE', 'postgresql'),
+        host=os.getenv('DB_HOST', 'localhost'),
+        port=int(os.getenv('DB_PORT', '5432')),
+        database=os.getenv('DB_NAME', 'instagram_analyzer'),
+        username=os.getenv('DB_USER', 'postgres'),
+        password=os.getenv('DB_PASSWORD', 'Sam7Zou2')
+    )
+    
+    loader_config = LoaderConfig(
+        cache_enabled=True,
+        cache_ttl_seconds=1800,
+        database=db_config
+    )
+    
+    data_loader = InstagramDataLoader(loader_config, cache_manager)
+    
+    user_service = UserService(
+        repository=UserRepository(data_loader=data_loader)
+    )
+    post_service = PostService(
+        repository=PostRepository(data_loader=data_loader)
+    )
+    
+    # Initialiser aussi le loader pour les hobbies
+    return user_service, post_service, data_loader
+
+
+# Initialisation au démarrage
+try:
+    _user_service, _post_service, _loader = init_services()
+    logger.info("✅ Services de données initialisés")
+except Exception as e:
+    logger.error(f"❌ Erreur initialisation services: {e}")
+    _user_service = None
+    _post_service = None
+    _loader = None
+
+
+# ===============================
+# 📊 ROUTES UTILISATEURS
+# ===============================
+
+@router.get("/users", summary="Liste des utilisateurs")
+def get_all_users(
+    limit: int = Query(10, ge=1, le=100, description="Nombre maximum d'utilisateurs")
+):
+    """Retourne une liste d'utilisateurs (UserEntityDTO)."""
+    if not _user_service:
+        raise HTTPException(status_code=503, detail="Service non disponible")
+    
     try:
-        users = loader.load_all_users(limit=limit)
-        return {"count": len(users), "data": users}
+        users = _user_service.list_users(limit=limit)
+        
+        return {
+            "count": len(users),
+            "data": [user.dict() for user in users]
+        }
     except Exception as e:
+        logger.error(f"❌ Erreur: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 
-@router.get("/users/{user_id}", summary="Récupérer un utilisateur par ID")
+@router.get("/users/{user_id}", summary="Détails d'un utilisateur")
 def get_user_by_id(user_id: str):
-    """Retourne un utilisateur spécifique"""
+    """Retourne un utilisateur spécifique (UserEntityDTO)."""
+    if not _user_service:
+        raise HTTPException(status_code=503, detail="Service non disponible")
+    
     try:
-        user = loader.load_user_by_id(user_id)
+        user = _user_service.get_user(user_id)
+        
         if not user:
-            raise HTTPException(status_code=404, detail="Utilisateur non trouvé")
-        return user
+            raise HTTPException(status_code=404, detail=f"Utilisateur '{user_id}' non trouvé")
+        
+        return user.dict()
+    except HTTPException:
+        raise
     except Exception as e:
+        logger.error(f"❌ Erreur: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 
-@router.get("/users/{user_id}/followers", summary="Récupérer les followers d'un utilisateur")
-def get_user_followers(user_id: str):
-    """Retourne la liste des followers d'un utilisateur"""
+@router.get("/users/{user_id}/followers", summary="Followers d'un utilisateur")
+def get_user_followers(
+    user_id: str,
+    limit: int = Query(50, ge=1, le=500, description="Nombre maximum de followers")
+):
+    """Retourne les followers d'un utilisateur."""
+    if not _user_service:
+        raise HTTPException(status_code=503, detail="Service non disponible")
+    
     try:
-        followers = loader.get_followers(user_id)
-        return {"count": len(followers), "data": followers}
+        # Vérifier que l'utilisateur existe
+        user = _user_service.get_user(user_id)
+        if not user:
+            raise HTTPException(status_code=404, detail=f"Utilisateur '{user_id}' non trouvé")
+        
+        followers = _user_service.get_followers(user_id, limit=limit)
+        
+        return {
+            "user_id": user_id,
+            "username": user.name,
+            "total_followers": user.nbFollowers,
+            "count": len(followers),
+            "data": [f.dict() for f in followers]
+        }
+    except HTTPException:
+        raise
     except Exception as e:
+        logger.error(f"❌ Erreur: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 
-@router.get("/users/{user_id}/followings", summary="Récupérer les followings d'un utilisateur")
-def get_user_followings(user_id: str):
-    """Retourne la liste des followings d'un utilisateur"""
+@router.get("/users/{user_id}/followings", summary="Followings d'un utilisateur")
+def get_user_followings(
+    user_id: str,
+    limit: int = Query(50, ge=1, le=500, description="Nombre maximum de followings")
+):
+    """Retourne les comptes suivis par un utilisateur."""
+    if not _user_service:
+        raise HTTPException(status_code=503, detail="Service non disponible")
+    
     try:
-        followings = loader.get_followings(user_id)
-        return {"count": len(followings), "data": followings}
+        # Vérifier que l'utilisateur existe
+        user = _user_service.get_user(user_id)
+        if not user:
+            raise HTTPException(status_code=404, detail=f"Utilisateur '{user_id}' non trouvé")
+        
+        followings = _user_service.get_following(user_id, limit=limit)
+        
+        return {
+            "user_id": user_id,
+            "username": user.name,
+            "total_followings": user.nbFollowings,
+            "count": len(followings),
+            "data": [f.dict() for f in followings]
+        }
+    except HTTPException:
+        raise
     except Exception as e:
+        logger.error(f"❌ Erreur: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 
-@router.get("/users/{user_id}/posts", summary="Récupérer les posts d'un utilisateur")
-def get_user_posts(user_id: str):
-    """Retourne les posts d’un utilisateur"""
+# ===============================
+# 📝 ROUTES POSTS
+# ===============================
+
+@router.get("/users/{user_id}/posts", summary="Posts d'un utilisateur")
+def get_user_posts(
+    user_id: str,
+    limit: int = Query(50, ge=1, le=200, description="Nombre maximum de posts")
+):
+    """Retourne les posts d'un utilisateur (PostEntityDTO)."""
+    if not _user_service or not _post_service:
+        raise HTTPException(status_code=503, detail="Services non disponibles")
+    
     try:
-        posts = loader.get_posts(user_id)
-        return {"count": len(posts), "data": posts}
+        # Vérifier que l'utilisateur existe
+        user = _user_service.get_user(user_id)
+        if not user:
+            raise HTTPException(status_code=404, detail=f"Utilisateur '{user_id}' non trouvé")
+        
+        posts = _post_service.get_user_posts(user_id, limit=limit)
+        
+        return {
+            "user_id": user_id,
+            "username": user.name,
+            "total_posts": len(posts),
+            "count": len(posts),
+            "data": [post.dict() for post in posts]
+        }
+    except HTTPException:
+        raise
     except Exception as e:
+        logger.error(f"❌ Erreur: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 
-@router.get("/hobbies/{hobby_id}/keywords", summary="Récupérer les mots-clés associés à un hobby")
-def get_hobby_keywords(hobby_id: int):
-    """Retourne les mots-clés liés à un hobby (chrétien, université, etc.)"""
+
+
+# ===============================
+# 📊 ROUTES STATISTIQUES
+# ===============================
+
+@router.get("/stats/top-users", summary="Top utilisateurs par followers")
+def get_top_users(
+    limit: int = Query(10, ge=1, le=50, description="Nombre d'utilisateurs")
+):
+    """Retourne les utilisateurs avec le plus de followers."""
+    if not _user_service:
+        raise HTTPException(status_code=503, detail="Service non disponible")
+    
     try:
-        keywords = loader.load_hobby_keywords_by_hobby_id(hobby_id)
-        return {"count": len(keywords), "keywords": keywords}
+        top_users = _user_service.get_top_followed_users(top_n=limit)
+        
+        return {
+            "count": len(top_users),
+            "data": [user.dict() for user in top_users]
+        }
     except Exception as e:
+        logger.error(f"❌ Erreur: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 
-@router.get("/hobbies/{hobby_id}/users", summary="Récupérer les utilisateurs liés à un hobby")
-def get_hobby_users(hobby_id: int):
-    """Retourne les utilisateurs associés à un hobby"""
-    try:
-        users = loader.load_user_ids_by_hobby(hobby_id)
-        return {"count": len(users), "data": users}
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))

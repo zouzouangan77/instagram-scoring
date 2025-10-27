@@ -17,12 +17,34 @@ from ..models.scorers_info_model import (
     ScorerInfo,
     ScorerListResponse,
     ScorerMetadata,
-
 )
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
+
+
+def get_scorer_performance(scorer_instance) -> Optional[dict]:
+    """
+    Récupère les métriques de performance d'un scorer.
+    
+    Args:
+        scorer_instance: Instance du scorer
+        
+    Returns:
+        Dict des métriques ou None si non disponible
+    """
+    if hasattr(scorer_instance, 'get_performance_metrics'):
+        return scorer_instance.get_performance_metrics()
+    
+    # Fallback: retourner des métriques basiques si disponibles
+    metrics = {}
+    if hasattr(scorer_instance, '_last_execution_time'):
+        metrics['last_execution_time'] = scorer_instance._last_execution_time
+    if hasattr(scorer_instance, '_total_executions'):
+        metrics['total_executions'] = scorer_instance._total_executions
+    
+    return metrics if metrics else None
 
 
 @router.get("/list", response_model=ScorerListResponse, summary="Liste des scorers disponibles")
@@ -60,7 +82,7 @@ async def list_scorers(
                     enabled=scorer_instance.enabled,
                     version=scorer_instance.version,
                     metadata=ScorerMetadata(**metadata) if metadata else None,
-                    performance=scorer_instance.get_score_metadata()
+                    performance=get_scorer_performance(scorer_instance)
                 )
                 scorers_info.append(scorer_info)
 
@@ -115,7 +137,7 @@ async def get_scorer_info(scorer_name: str):
             enabled=scorer_instance.enabled,
             version=scorer_instance.version,
             metadata=ScorerMetadata(**metadata) if metadata else None,
-            performance=scorer_instance.get_score_metadata()
+            performance=get_scorer_performance(scorer_instance)
         )
 
         logger.info(f"Informations récupérées pour scorer: {scorer_name}")
@@ -202,7 +224,7 @@ async def get_scorers_by_category(
                     enabled=scorer_instance.enabled,
                     version=scorer_instance.version,
                     metadata=ScorerMetadata(**metadata) if metadata else None,
-                    performance=scorer_instance.get_score_metadata()
+                    performance=get_scorer_performance(scorer_instance)
                 )
                 scorers_info.append(scorer_info)
 

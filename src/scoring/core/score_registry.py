@@ -39,7 +39,8 @@ class ScorerRegistry:
         self._categories: Dict[str, Set[str]] = {
             'content': set(),
             'profile': set(),
-            'demographie': set()
+            'demographie': set(),
+            'composite': set()
         }
         
         logger.info("✓ ScorerRegistry initialisé")

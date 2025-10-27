@@ -11,6 +11,8 @@ import logging
 import numpy as np
 from datetime import datetime, timedelta
 
+from src.scoring.core.score_registry import register_scorer
+
 from ..core.base_scorer import BaseScorer, ScoreCalculationError
 from db_data.models.user.user_entity_dto import UserEntityDTO
 from db_data.models.post.post_entity_dto import PostEntityDTO
@@ -32,7 +34,7 @@ except ImportError:
 
 logger = logging.getLogger(__name__)
 
-
+@register_scorer(category='content')
 class QualityScorer(BaseScorer):
     """
     Scorer de qualité du contenu basé sur l'analyse linguistique et structurelle.
