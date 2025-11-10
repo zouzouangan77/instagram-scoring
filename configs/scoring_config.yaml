@@ -211,6 +211,31 @@ scorers:
         max_posts_analyze: 100
         student_age_range: [18, 30]
 
+
+
+# Configuration des scores composites (définis dans weights_config.yaml)
+composite_scores:
+  enabled: true
+  gospel_receptivity_composite:
+    description: "Score composite principal pour réceptivité évangile"
+    components:
+      - "religious"
+      - "sentiment"
+
+  
+  evangelization_potential:
+    description: "Potentiel d'évangélisation (réceptivité + influence)"
+    components:
+      - "gospel_receptivity_composite"
+      - "influence"
+      - "student"
+      - "activity"
+      - "authority"
+      - "geographic"
+
+
+
+
 # Configuration de performance
 performance:
   cache_enabled: true
@@ -218,7 +243,7 @@ performance:
   parallel_processing: true
   max_workers: 4
   batch_size: 100
-  timeout_seconds: 30
+  timeout_seconds: 300
 
 # Configuration de monitoring
 monitoring:

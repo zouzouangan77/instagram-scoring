@@ -1,0 +1,344 @@
+# Configuration des poids pour les scores composites
+# Version: 1.0
+# Ce fichier définit comment combiner les scores individuels en scores composites
+
+version: "1.0"
+description: "Configuration des poids pour calculer les scores composites à partir des scores individuels"
+
+# =============================================================================
+# SCORES COMPOSITES PRINCIPAUX
+# =============================================================================
+
+composite_scores:
+  
+  # ---------------------------------------------------------------------------
+  # Score de réceptivité à l'évangile
+  # Mesure la disposition d'un profil à recevoir un message spirituel
+  # ---------------------------------------------------------------------------
+  gospel_receptivity_composite:
+    enabled: true
+    description: "Score composite principal pour la réceptivité à l'évangile"
+    normalization: "minmax"  # Normalisation finale du score composite
+    min_score: 0.0
+    max_score: 1.0
+    
+    # Poids des composants individuels
+    weights:
+      religious: 0.60        # Le contenu religieux existant est le principal indicateur
+      sentiment: 0.40        # Le sentiment positif/spirituel renforce la réceptivité
+    
+    # Règles de calcul
+    calculation_method: "weighted_sum"  # weighted_sum | weighted_average | geometric_mean
+    
+    # Seuils de validation
+    thresholds:
+      minimum: 0.0           # Score minimum possible
+      low: 0.3               # Seuil de réceptivité faible
+      medium: 0.5            # Seuil de réceptivité moyenne
+      high: 0.7              # Seuil de réceptivité élevée
+    
+    # Conditions requises
+    required_components:
+      - "religious"
+      - "sentiment"
+    
+    # Méta-données
+    category: "spiritual"
+    priority: "high"
+    
+  
+  # ---------------------------------------------------------------------------
+  # Potentiel d'évangélisation
+  # Combine réceptivité + capacité d'influence et contexte
+  # ---------------------------------------------------------------------------
+  evangelization_potential:
+    enabled: true
+    description: "Potentiel global d'évangélisation (réceptivité + influence + contexte)"
+    normalization: "minmax"
+    min_score: 0.0
+    max_score: 1.0
+    
+    # Poids des composants
+    weights:
+      # Score composite de base (45%)
+      gospel_receptivity: 0.45
+      
+      # Scores de profil (30%)
+      influence: 0.15          # Capacité à toucher d'autres personnes
+      authority: 0.10          # Crédibilité du profil
+      activity: 0.05           # Niveau d'activité
+      
+      # Scores démographiques (25%)
+      geographic: 0.15         # Proximité géographique (Rouen)
+      student: 0.10            # Cible étudiante prioritaire
+    
+    calculation_method: "weighted_sum"
+    
+    # Seuils d'action
+    thresholds:
+      minimum: 0.0
+      low: 0.35              # Potentiel faible - contact de masse possible
+      medium: 0.55           # Potentiel moyen - contact personnalisé
+      high: 0.75             # Potentiel élevé - priorité absolue
+      exceptional: 0.90      # Potentiel exceptionnel - suivi rapproché
+    
+    # Conditions
+    required_components:
+      - "gospel_receptivity_composite"
+      - "influence"
+      - "geographic"
+    
+    # Composants optionnels (ne bloquent pas le calcul)
+    optional_components:
+      - "student"
+      - "activity"
+      - "authority"
+    
+    # Règles de boost/malus
+    modifiers:
+      # Boost si étudiant à Rouen avec bonne réceptivité
+      student_rouen_boost:
+        condition: "student > 0.6 AND geographic > 0.6"
+        multiplier: 1.2
+        max_boost: 0.15
+      
+      # Boost si influenceur authentique
+      authentic_influencer_boost:
+        condition: "influence > 0.7 AND authenticity > 0.7"
+        multiplier: 1.15
+        max_boost: 0.10
+      
+      # Malus si activité très faible
+      low_activity_penalty:
+        condition: "activity < 0.2"
+        multiplier: 0.85
+        max_penalty: 0.10
+    
+    category: "evangelization"
+    priority: "critical"
+
+
+# =============================================================================
+# SCORES COMPOSITES SECONDAIRES (pour analyse et segmentation)
+# =============================================================================
+
+secondary_composites:
+  
+  # ---------------------------------------------------------------------------
+  # Qualité globale du profil
+  # ---------------------------------------------------------------------------
+  profile_quality:
+    enabled: true
+    description: "Score de qualité globale du profil (autorité + activité + authenticité)"
+    normalization: "minmax"
+    
+    weights:
+      authority: 0.35
+      activity: 0.30
+      authenticity: 0.25
+      quality: 0.10
+    
+    calculation_method: "weighted_average"
+    
+    thresholds:
+      low: 0.3
+      medium: 0.5
+      high: 0.7
+    
+    category: "profile_analysis"
+    priority: "medium"
+  
+  
+  # ---------------------------------------------------------------------------
+  # Score d'engagement global
+  # ---------------------------------------------------------------------------
+  overall_engagement:
+    enabled: true
+    description: "Engagement global (engagement + activité + influence)"
+    normalization: "minmax"
+    
+    weights:
+      engagement: 0.50
+      activity: 0.30
+      influence: 0.20
+    
+    calculation_method: "weighted_average"
+    
+    thresholds:
+      low: 0.3
+      medium: 0.5
+      high: 0.7
+    
+    category: "engagement_analysis"
+    priority: "low"
+  
+  
+  # ---------------------------------------------------------------------------
+  # Score de contenu spirituel
+  # ---------------------------------------------------------------------------
+  spiritual_content:
+    enabled: true
+    description: "Qualité et authenticité du contenu spirituel"
+    normalization: "minmax"
+    
+    weights:
+      religious: 0.40
+      authenticity: 0.30
+      quality: 0.20
+      sentiment: 0.10
+    
+    calculation_method: "weighted_average"
+    
+    thresholds:
+      low: 0.3
+      medium: 0.5
+      high: 0.7
+    
+    category: "content_analysis"
+    priority: "medium"
+
+
+# =============================================================================
+# CONFIGURATION DE CALCUL
+# =============================================================================
+
+calculation_settings:
+  
+  # Méthodes de calcul disponibles
+  methods:
+    weighted_sum:
+      description: "Somme pondérée : Σ(weight_i * score_i)"
+      normalize_weights: true    # Les poids doivent sommer à 1.0
+      
+    weighted_average:
+      description: "Moyenne pondérée : Σ(weight_i * score_i) / Σ(weight_i)"
+      normalize_weights: false
+      
+    geometric_mean:
+      description: "Moyenne géométrique pondérée"
+      normalize_weights: true
+      handle_zeros: "epsilon"    # Remplacer 0 par epsilon (0.001)
+  
+  # Gestion des valeurs manquantes
+  missing_values:
+    strategy: "skip"             # skip | zero | mean | weighted_redistribution
+    
+    # Si strategy = "weighted_redistribution"
+    redistribution:
+      enabled: true
+      method: "proportional"     # Redistribuer les poids proportionnellement
+  
+  # Validation
+  validation:
+    check_weights_sum: true      # Vérifier que les poids somment à 1.0
+    tolerance: 0.01              # Tolérance pour la somme des poids
+    require_all_components: false # Si false, calcule avec composants disponibles
+  
+  # Performance
+  caching:
+    enabled: true
+    ttl_seconds: 1800            # 30 minutes
+  
+  # Monitoring
+  monitoring:
+    log_calculations: true
+    track_component_contributions: true
+    alert_on_extreme_values: true
+    extreme_threshold: 0.95      # Alerter si score > 95%
+
+
+# =============================================================================
+# RÈGLES DE PRIORISATION
+# =============================================================================
+
+prioritization_rules:
+  
+  # Critères pour identifier les profils à haute priorité
+  high_priority_criteria:
+    
+    # Règle 1 : Étudiant rouennais très réceptif
+    student_rouen_receptive:
+      conditions:
+        - "student > 0.7"
+        - "geographic > 0.6"
+        - "gospel_receptivity_composite > 0.6"
+      priority_boost: 0.20
+      label: "Étudiant Rouen - Haute réceptivité"
+    
+    # Règle 2 : Influenceur spirituel authentique
+    spiritual_influencer:
+      conditions:
+        - "influence > 0.7"
+        - "religious > 0.6"
+        - "authenticity > 0.7"
+      priority_boost: 0.15
+      label: "Influenceur spirituel authentique"
+    
+    # Règle 3 : Profil engagé et actif localement
+    active_local:
+      conditions:
+        - "geographic > 0.7"
+        - "activity > 0.6"
+        - "engagement > 0.6"
+      priority_boost: 0.10
+      label: "Profil local très engagé"
+  
+  # Critères d'exclusion ou basse priorité
+  low_priority_criteria:
+    
+    # Profil commercial
+    commercial_account:
+      conditions:
+        - "authenticity < 0.3"
+        - "authority < 0.2"
+      priority_penalty: 0.20
+      label: "Compte commercial/spam"
+    
+    # Profil inactif
+    inactive_account:
+      conditions:
+        - "activity < 0.2"
+        - "engagement < 0.15"
+      priority_penalty: 0.15
+      label: "Compte inactif"
+
+
+# =============================================================================
+# MÉTADONNÉES ET DOCUMENTATION
+# =============================================================================
+
+metadata:
+  version: "1.0"
+  last_updated: "2025-11-10"
+  author: "Scoring System Team"
+  
+  documentation:
+    purpose: |
+      Ce fichier définit comment combiner les scores individuels en scores composites.
+      Le score principal 'evangelization_potential' guide la stratégie d'évangélisation.
+    
+    usage: |
+      Les poids peuvent être ajustés pour affiner la stratégie selon les résultats observés.
+      Recommandation : ajuster progressivement et suivre l'impact sur les métriques clés.
+    
+    score_interpretation:
+      "0.0-0.35": "Potentiel faible - Contact de masse, contenu générique"
+      "0.35-0.55": "Potentiel moyen - Contact personnalisé, invitation événements"
+      "0.55-0.75": "Potentiel élevé - Priorité haute, suivi régulier"
+      "0.75-1.0": "Potentiel exceptionnel - Contact immédiat, relation one-to-one"
+    
+    modification_guidelines: |
+      Pour modifier les poids :
+      1. Documenter la raison du changement
+      2. Tester sur un échantillon (10% des profils)
+      3. Comparer les distributions avant/après
+      4. Valider avec l'équipe avant déploiement complet
+      5. Monitorer les métriques pendant 2 semaines
+  
+  changelog:
+    - version: "1.0"
+      date: "2025-11-10"
+      changes:
+        - "Configuration initiale"
+        - "Définition des scores composites principaux"
+        - "Ajout des règles de priorisation"

@@ -27,12 +27,12 @@ class UserRepository:
         query = f"""
                 SELECT *
                 FROM public."user"
-                WHERE enable = %s
+                WHERE "hasInfo" = %s AND enable = %s
                 ORDER BY {order_by}
                 LIMIT %s
                 """
         try:
-            rows = self.data_loader.load_from_database(query, params=(True, limit))
+            rows = self.data_loader.load_from_database(query, params=(True,True, limit))
             entities = [UserEntity(**row) for row in rows]
             return UserEntityDtoMapper.to_dto_list(entities)
         except Exception as e:

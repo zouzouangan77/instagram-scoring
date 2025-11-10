@@ -17,7 +17,7 @@ class UserService:
         self.logger = logger or logging.getLogger(__name__)
 
 
-    def list_users(self, limit: int = 1000) -> List[UserEntityDTO]:
+    def list_users(self, limit: Optional[int] = 10) -> List[UserEntityDTO]:
         """
         Retourne une liste d'utilisateurs paginée.
         """

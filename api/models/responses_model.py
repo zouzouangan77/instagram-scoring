@@ -1,4 +1,5 @@
-from pydantic import BaseModel, Field
+from datetime import timedelta
+from pydantic import BaseModel, Field, computed_field
 from typing import Dict, Any, Optional, List
 
 
@@ -22,10 +23,10 @@ class ScoreBreakdown(BaseModel):
 class ScoreResponse(BaseModel):
     """Réponse contenant les scores calculés."""
     user_id: Optional[str] = Field(None, description="ID de l'utilisateur")
-    scores: Dict[str, float] = Field(..., description="Dictionnaire des scores calculés")
+    scores: Dict[str, float] = Field(default_factory=dict, description="Dictionnaire des scores calculés")
     timestamp: str = Field(..., description="Timestamp du calcul")
-    version: str = Field(..., description="Version du système de scoring")
-    execution_time_seconds: float = Field(..., description="Temps d'exécution en secondes")
+    version: str = Field(default="1.0", description="Version du système de scoring")
+    execution_time_seconds: float = Field(default=0.0, ge=0, description="Temps d'exécution en secondes")
     metadata: Optional[Dict[str, Any]] = Field(None, description="Métadonnées d'exécution")
     error: Optional[str] = Field(None, description="Message d'erreur si applicable")
 
@@ -50,3 +51,39 @@ class BatchScoreResponse(BaseModel):
     failed: int = Field(..., description="Nombre d'échecs")
     results: List[ScoreResponse] = Field(..., description="Liste des résultats")
     total_execution_time_seconds: float = Field(..., description="Temps total d'exécution")
+
+    @computed_field
+    @property
+    def total_execution_time_formatted(self) -> str:
+        """Temps d'exécution formaté en heures:minutes:secondes."""
+        seconds = self.total_execution_time_seconds
+        td = timedelta(seconds=seconds)
+        
+        hours = int(td.total_seconds() // 3600)
+        minutes = int((td.total_seconds() % 3600) // 60)
+        secs = int(td.total_seconds() % 60)
+        
+        parts = []
+        if hours > 0:
+            parts.append(f"{hours}h")
+        if minutes > 0 or hours > 0:
+            parts.append(f"{minutes}m")
+        parts.append(f"{secs}s")
+        
+        return " ".join(parts)
+    
+    @computed_field
+    @property
+    def success_rate(self) -> float:
+        """Taux de réussite en pourcentage."""
+        if self.total_users == 0:
+            return 0.0
+        return (self.successful / self.total_users) * 100
+
+    @computed_field
+    @property
+    def average_execution_time_per_user(self) -> float:
+        """Temps moyen d'exécution par utilisateur."""
+        if self.total_users == 0:
+            return 0.0
+        return self.total_execution_time_seconds / self.total_users

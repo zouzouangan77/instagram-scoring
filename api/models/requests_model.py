@@ -114,3 +114,36 @@ class BatchScoreRequest(BaseModel):
         if len(v) > 10000:
             raise ValueError("Maximum 10000 utilisateurs par batch")
         return v
+    
+
+class BatchScoreFromDBRequest(BaseModel):
+    """Requête pour calculer des scores en batch depuis la base de données."""
+    limit: int = Field(
+        100,
+        ge=1,
+        le=10000,
+        description="Nombre maximum d'utilisateurs à récupérer et scorer"
+    )
+    offset: int = Field(
+        0,
+        ge=0,
+        description="Offset pour la pagination"
+    )
+    scorer_names: Optional[List[str]] = Field(
+        None,
+        description="Scorers à exécuter (tous si None)"
+    )
+    batch_size: Optional[int] = Field(
+        100,
+        ge=1,
+        le=1000,
+        description="Taille des sous-batches pour le traitement"
+    )
+    fetch_posts: bool = Field(
+        True,
+        description="Récupérer les posts pour chaque utilisateur"
+    )
+    filter_criteria: Optional[Dict[str, Any]] = Field(
+        None,
+        description="Critères de filtrage optionnels (ex: {'min_followers': 1000})"
+    )

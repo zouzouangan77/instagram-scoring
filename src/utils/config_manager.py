@@ -361,26 +361,26 @@ class ConfigManager:
         return errors
     
     def _validate_weights_config(self, config: Dict[str, Any]) -> List[str]:
-        """Valide la configuration des poids (avec tolérance pour les coefficients non normalisés)."""
+        """Valide uniquement les sections de poids, ignore seuils et modificateurs."""
         import math
-
         errors = []
+
+        # Mots-clés à ignorer (non pondérés)
+        IGNORE_SECTIONS = {"thresholds", "modifier", "condition", "required", "optional", "calculation_method"}
 
         def validate_section(section_name: str, section_dict: Dict[str, Any]):
             if not isinstance(section_dict, dict):
                 return
 
-            numeric_weights = {
-                k: v for k, v in section_dict.items()
-                if isinstance(v, (int, float))
-            }
+            # Ne pas valider les sections non pondérées
+            if any(kw in section_name for kw in IGNORE_SECTIONS):
+                return
 
-            # Seulement vérifier la somme si la section a un flag ou un mot clé "normalized"
-            if numeric_weights and (
-                "normalized" in section_name
-                or "composite" in section_name
-                or "global" in section_name
-            ):
+            # Extraire uniquement les valeurs numériques
+            numeric_weights = {k: v for k, v in section_dict.items() if isinstance(v, (int, float))}
+
+            # Vérifier uniquement les sections clairement identifiées comme "weights"
+            if "weights" in section_name:
                 total = sum(numeric_weights.values())
                 if not math.isclose(total, 1.0, rel_tol=1e-2):
                     errors.append(f"{section_name}: somme des poids ({total:.3f}) != 1.0")
@@ -390,11 +390,13 @@ class ConfigManager:
                 if isinstance(subval, dict):
                     validate_section(f"{section_name}.{key}", subval)
 
+        # Lancer la validation depuis la racine
         for key, val in config.items():
             if isinstance(val, dict):
                 validate_section(key, val)
 
         return errors
+
 
 
     

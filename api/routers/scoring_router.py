@@ -13,7 +13,10 @@ from typing import List, Optional
 import logging
 from datetime import datetime
 
+from src.utils.monitoring import format_execution_time
+
 from ..models.requests_model import (
+    BatchScoreFromDBRequest,
     ScoreCalculationRequest,
     BatchScoreRequest,
     UserDataInput
@@ -292,6 +295,210 @@ async def calculate_batch_scores(
             detail=f"Erreur lors du batch scoring: {str(e)}"
         )
 
+
+@router.post("/calculate/batch/from-db", response_model=BatchScoreResponse, 
+             summary="Calculer les scores en batch depuis la base de données")
+async def calculate_batch_scores_from_db(
+    request: BatchScoreFromDBRequest,
+    background_tasks: BackgroundTasks
+):
+    """
+    Calcule les scores pour plusieurs utilisateurs récupérés depuis la base de données.
+    
+    **Avantages:**
+    - Pas besoin de fournir manuellement les données utilisateur
+    - Pagination intégrée (limit/offset)
+    - Filtrage optionnel des utilisateurs
+    - Récupération automatique des posts
+    
+    **Exemple d'utilisation:**
+    ```json
+    {
+        "limit": 500,
+        "offset": 0,
+        "scorer_names": ["influence", "engagement"],
+        "batch_size": 100,
+        "fetch_posts": true,
+        "filter_criteria": {
+            "min_followers": 1000
+        }
+    }
+    ```
+    
+    **Filtres disponibles:**
+    - `min_followers`: Nombre minimum de followers
+    - `max_followers`: Nombre maximum de followers
+    - `verified`: Compte vérifié (true/false)
+    - `has_bio`: A une biographie (true/false)
+    - `min_posts`: Nombre minimum de posts
+    
+    Args:
+        request: Configuration du batch avec limit, offset et filtres
+    
+    Returns:
+        BatchScoreResponse avec résumé et résultats détaillés
+    """
+    try:
+        from src.scoring.core.score_pipeline import scoring_pipeline
+        
+        start_time = datetime.now()
+        
+        
+        # Normaliser scorer_names
+        scorer_names = request.scorer_names
+        if scorer_names is not None and len(scorer_names) == 0:
+            scorer_names = None
+        
+        # ✅ Ajuster automatiquement le batch_size si trop élevé
+        effective_batch_size = min(request.batch_size, 50)  # Max 50 en parallèle
+        if effective_batch_size != request.batch_size:
+            logger.info(
+                f"⚠️ batch_size réduit de {request.batch_size} à {effective_batch_size} "
+                "pour éviter les timeouts"
+            )
+        
+        logger.info(
+            f"📊 Batch depuis DB: limit={request.limit}, "
+            f"scorers={scorer_names if scorer_names else 'TOUS'}, "
+            f"batch_size={effective_batch_size}"
+        )
+        
+        # Récupération des services
+        user_service, post_service = get_services()
+        
+        # Récupération des utilisateurs
+        users_from_db = user_service.list_users(limit=request.limit)
+        
+        if not users_from_db:
+            raise HTTPException(
+                status_code=404,
+                detail="Aucun utilisateur trouvé"
+            )
+        
+        logger.info(f"✅ {len(users_from_db)} utilisateurs récupérés de la DB")
+        
+        # Préparation des données
+        users_list = []
+        posts_by_user = {}
+        
+        for user_dto in users_from_db:
+            try:
+                users_list.append(user_dto)
+                
+                if request.fetch_posts:
+                    posts = post_service.get_user_posts(user_dto.id)
+                    posts_by_user[user_dto.id] = posts
+                else:
+                    posts_by_user[user_dto.id] = []
+                    
+            except Exception as e:
+                logger.warning(f"⚠️ Erreur pour {user_dto.id}: {str(e)}")
+                continue
+        
+        if not users_list:
+            raise HTTPException(
+                status_code=400,
+                detail="Aucun utilisateur valide"
+            )
+        
+        logger.info(f"🔄 Calcul des scores pour {len(users_list)} utilisateurs...")
+        
+        # ✅ CALCUL PAR MINI-BATCHES avec logging progressif
+        all_results = []
+        total_batches = (len(users_list) + effective_batch_size - 1) // effective_batch_size
+        
+        for batch_idx in range(0, len(users_list), effective_batch_size):
+            batch_num = batch_idx // effective_batch_size + 1
+            batch_users = users_list[batch_idx:batch_idx + effective_batch_size]
+            batch_posts = {
+                uid: posts_by_user.get(uid, []) 
+                for user in batch_users 
+                for uid in [user.id]
+            }
+            
+            logger.info(
+                f"📦 Batch {batch_num}/{total_batches}: "
+                f"Traitement de {len(batch_users)} utilisateurs..."
+            )
+            
+            try:
+                batch_results = scoring_pipeline.batch_calculate_scores(
+                    users=batch_users,
+                    posts_by_user=batch_posts,
+                    scorer_names=scorer_names,
+                    batch_size=len(batch_users)  # Traiter tout le mini-batch ensemble
+                )
+                
+                all_results.extend(batch_results)
+                
+                successful_in_batch = sum(1 for r in batch_results if not r.get('error'))
+                logger.info(
+                    f"✅ Batch {batch_num}/{total_batches} terminé: "
+                    f"{successful_in_batch}/{len(batch_results)} succès"
+                )
+                
+            except TimeoutError as e:
+                logger.error(
+                    f"⏱️ Timeout sur batch {batch_num}/{total_batches}: {str(e)}"
+                )
+                # Ajouter des erreurs pour les utilisateurs non traités
+                for user in batch_users:
+                    all_results.append({
+                        'user_id': user.id,
+                        'username': user.name,
+                        'scores': {},
+                        'error': f'Timeout batch {batch_num}',
+                        'timestamp': datetime.now().isoformat()
+                    })
+            
+            except Exception as e:
+                logger.error(
+                    f"❌ Erreur sur batch {batch_num}/{total_batches}: {str(e)}"
+                )
+                # Continuer avec le batch suivant
+                for user in batch_users:
+                    all_results.append({
+                        'user_id': user.id,
+                        'username': user.name,
+                        'scores': {},
+                        'error': str(e),
+                        'timestamp': datetime.now().isoformat()
+                    })
+        
+        # Calcul des statistiques finales
+        successful = sum(1 for r in all_results if not r.get('error'))
+        failed = len(all_results) - successful
+        execution_time = (datetime.now() - start_time).total_seconds()
+        
+        logger.info(
+            f"🎉 Batch DB terminé: {len(all_results)} utilisateurs "
+            f"({successful} réussis, {failed} échecs) "
+            f"en {format_execution_time(execution_time)}"
+        )
+     
+        avg_time_per_user = execution_time / len(all_results) if all_results else 0
+        logger.info(
+            f"📊 Statistiques: "
+            f"Temps moyen/utilisateur: {avg_time_per_user:.2f}s, "
+            f"Taux de réussite: {successful/len(all_results)*100:.1f}%"
+        )
+        
+        return BatchScoreResponse(
+            total_users=len(users_list),
+            successful=successful,
+            failed=failed,
+            results=[ScoreResponse(**r) for r in all_results],
+            total_execution_time_seconds=execution_time
+        )
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"❌ Erreur batch scoring depuis DB: {str(e)}", exc_info=True)
+        raise HTTPException(
+            status_code=500, 
+            detail=f"Erreur lors du batch scoring: {str(e)}"
+        )
 
 @router.post("/calculate/influence", response_model=InfluenceAnalysisResponse,
              summary="Analyse d'influence détaillée")

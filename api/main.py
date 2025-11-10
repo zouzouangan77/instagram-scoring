@@ -92,6 +92,7 @@ async def lifespan(app: FastAPI):
             # Posts d'exemple
             sample_posts = [
                 PostEntityDTO(
+                    id="1", 
                     postId="warmup_post_1",
                     caption="Test post for warmup 🙏",
                     hashtags=["test", "warmup"],
