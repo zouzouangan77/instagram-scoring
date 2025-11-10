@@ -612,7 +612,7 @@ class EvangelizationPotentialScorer(BaseScorer):
             Type de profil avec caractéristiques principales
         """
         # Étudiant rouennais réceptif
-        if student > 0.7 and geographic > 0.6 and gospel_receptivity > 0.6:
+        if student >= 0.7 and geographic > 0.6 and gospel_receptivity > 0.6:
             return {
                 'type': 'student_rouen_receptive',
                 'label': 'Étudiant Rouennais Réceptif',

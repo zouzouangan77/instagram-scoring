@@ -14,6 +14,8 @@ import time
 from collections import defaultdict
 import threading
 
+from src.utils.monitoring import format_execution_time
+
 from .score_registry import scorer_registry
 from .base_scorer import BaseScorer
 from db_data.models.user.user_entity_dto import UserEntityDTO
@@ -55,7 +57,7 @@ class ScoringPipeline:
         self.cache_ttl = self.performance_config.get('cache_ttl_seconds', 3600)
         self.parallel_enabled = self.performance_config.get('parallel_processing', True)
         self.max_workers = self.performance_config.get('max_workers', 4)
-        self.timeout_seconds = self.performance_config.get('timeout_seconds', 30)
+        self.timeout_seconds = self.performance_config.get('timeout_seconds', 300) # 5 minutes ✅ timeout_seconds: 300 = Filet de sécurité
 
         # Métriques de performance
         self.execution_metrics = defaultdict(list)
@@ -81,7 +83,7 @@ class ScoringPipeline:
                 'parallel_processing': True,
                 'max_workers': 4,
                 'batch_size': 100,
-                'timeout_seconds': 30
+                'timeout_seconds': 300 # 5 minutes ✅ timeout_seconds: 300 = Filet de sécurité
             },
             'monitoring': {
                 'enabled': True,
@@ -210,7 +212,7 @@ class ScoringPipeline:
             self._update_metrics('pipeline_execution', time.time() - start_time)
             
             logger.info(
-                f"✓ Scores calculés pour {user_id}: {len(scores)} scores en {result['execution_time_seconds']:.3f}s"
+                f"✓ Scores calculés pour {user_id}: {len(scores)} scores en {format_execution_time(result['execution_time_seconds'])}"
             )
             
             return result
@@ -280,7 +282,7 @@ class ScoringPipeline:
         # Mise à jour des métriques
         self._update_metrics(f'{scorer_name}_execution', execution_time)
         
-        logger.debug(f"✓ {scorer_name} calculé: {score:.4f} ({execution_time:.3f}s)")
+        logger.debug(f"✓ {scorer_name} calculé: {score:.4f} (temps d'execution:{format_execution_time(execution_time)})")
         
         return score
     

@@ -15,7 +15,7 @@ composite_scores:
   # Score de réceptivité à l'évangile
   # Mesure la disposition d'un profil à recevoir un message spirituel
   # ---------------------------------------------------------------------------
-  gospel_receptivity:
+  gospel_receptivity_composite:
     enabled: true
     description: "Score composite principal pour la réceptivité à l'évangile"
     normalization: "minmax"  # Normalisation finale du score composite
@@ -84,7 +84,7 @@ composite_scores:
     
     # Conditions
     required_components:
-      - "gospel_receptivity"
+      - "gospel_receptivity_composite"
       - "influence"
       - "geographic"
     
