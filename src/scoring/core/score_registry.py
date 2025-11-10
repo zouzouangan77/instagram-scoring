@@ -5,6 +5,7 @@ Ce module gère l'enregistrement, la découverte et l'instantiation
 des scorers disponibles dans le système.
 """
 
+import re
 from typing import Dict, Any, Optional, List, Type, Set
 from collections import defaultdict, OrderedDict
 import logging
@@ -42,8 +43,41 @@ class ScorerRegistry:
             'demographie': set(),
             'composite': set()
         }
+        self._synthesizers: Dict[str, str] = {
+            'evangelization': 'src.scoring.synthesis.evangelization_synthesis.EvangelizationSynthesizer'
+        }
         
         logger.info("✓ ScorerRegistry initialisé")
+    
+    
+    def get_available_synthesizers(self) -> List[str]:
+        """
+        Retourne la liste des synthesizers disponibles.
+        
+        Returns:
+            Liste des noms de synthesizers
+        """
+        return list(self._synthesizers.keys())
+    
+    def get_synthesizer_info(self, synthesizer_name: str) -> Optional[Dict[str, Any]]:
+        """
+        Récupère les informations d'un synthesizer.
+        
+        Args:
+            synthesizer_name: Nom du synthesizer
+            
+        Returns:
+            Informations du synthesizer ou None
+        """
+        if synthesizer_name not in self._synthesizers:
+            return None
+        
+        return {
+            'name': synthesizer_name,
+            'module_path': self._synthesizers[synthesizer_name],
+            'type': 'synthesis',
+            'description': 'Génère une synthèse structurée au lieu d\'un score'
+        }
     
     def register_scorer(self, scorer_class: Type[BaseScorer], 
                        category: str = 'profile',
@@ -353,11 +387,13 @@ class ScorerRegistry:
         logger.info(f"✓ Découverte automatique: {discovered_count} scorers trouvés")
     
     def _get_scorer_name(self, scorer_class: Type[BaseScorer]) -> str:
-        """Extrait le nom du scorer depuis la classe."""
+        """Extrait un nom normalisé (snake_case) du scorer."""
         name = scorer_class.__name__
-        if name.endswith('Scorer'):
-            name = name[:-6]  # Enlève "Scorer"
-        return name.lower()
+        if name.endswith("Scorer"):
+            name = name[:-6]
+        # Conversion CamelCase → snake_case
+        name = re.sub(r'(?<!^)(?=[A-Z])', '_', name).lower()
+        return name
     
     def _extract_metadata(self, scorer_class: Type[BaseScorer], 
                          category: str) -> Dict[str, Any]:
@@ -545,7 +581,7 @@ def register_scorer(category: str = 'profile',
                 return score
     
     Args:
-        category: Catégorie du scorer ('profile', 'content', 'demographie')
+        category: Catégorie du scorer ('profile', 'content', 'demographie','composite')
         dependencies: Dépendances du scorer (autres scores requis)
     """
     def decorator(scorer_class: Type[BaseScorer]):

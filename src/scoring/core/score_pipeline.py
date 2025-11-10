@@ -24,7 +24,7 @@ from ...utils.config_manager import config_manager
 from ...utils.cache_manager import cache_manager
 
 logger = logging.getLogger(__name__)
-
+from src.scoring.synthesis.evangelization_synthesis import EvangelizationSynthesizer
 
 class ScoringPipeline:
     """
@@ -52,7 +52,7 @@ class ScoringPipeline:
 
         self.performance_config = self.config.get('performance', {})
 
-        # Configuration performance
+         # Configuration performance (avec override depuis pipeline_config si disponible)
         self.cache_enabled = self.performance_config.get('cache_enabled', True)
         self.cache_ttl = self.performance_config.get('cache_ttl_seconds', 3600)
         self.parallel_enabled = self.performance_config.get('parallel_processing', True)
@@ -65,9 +65,26 @@ class ScoringPipeline:
         
         # Lock pour le cache thread-safe
         self._cache_lock = threading.Lock()
+        self.synthesizer = None
+        self._init_synthesizer()
 
         logger.info(f"✓ ScoringPipeline initialisé (cache={self.cache_enabled}, parallel={self.parallel_enabled})")
 
+    def _init_synthesizer(self):
+        """Initialise le synthesizer d'évangélisation."""
+        try:
+            synthesis_config = self.config.get('evangelization_synthesis', {})
+            
+            if synthesis_config.get('enabled', False):
+                target_city = synthesis_config.get('target_city', 'rouen')
+                self.synthesizer = EvangelizationSynthesizer(target_city=target_city)
+                logger.info(f"✓ EvangelizationSynthesizer initialisé (ville: {target_city})")
+            else:
+                logger.info("⊘ EvangelizationSynthesizer désactivé dans la config")
+        except Exception as e:
+            logger.warning(f"⚠️ Erreur initialisation synthesizer: {e}")
+            self.synthesizer = None
+    
     def _get_default_config(self) -> Dict[str, Any]:
         """Configuration par défaut si le fichier n'existe pas."""
         return {
@@ -96,9 +113,12 @@ class ScoringPipeline:
                         posts: Optional[List[PostEntityDTO]] = None,
                         scorer_names: Optional[List[str]] = None,
                         use_cache: Optional[bool] = None,
-                        include_metadata: bool = False) -> Dict[str, Any]:
+                        include_metadata: bool = False,
+                        generate_synthesis: bool = False) -> Dict[str, Any]:
         """
         Calcule tous les scores pour un utilisateur.
+        
+        ✅ CORRECTIF : Ajouter automatiquement les scorers composites requis
         
         Args:
             user: DTO de l'utilisateur
@@ -106,6 +126,7 @@ class ScoringPipeline:
             scorer_names: Liste des scorers à exécuter (tous si None)
             use_cache: Utiliser le cache (défaut: config)
             include_metadata: Inclure les métadonnées d'exécution
+            generate_synthesis: Générer la synthèse d'évangélisation
             
         Returns:
             Dictionnaire avec tous les scores calculés
@@ -113,8 +134,25 @@ class ScoringPipeline:
         start_time = time.time()
         use_cache = use_cache if use_cache is not None else self.cache_enabled
         
-        # Extraction de l'ID utilisateur pour le cache
         user_id = user.id or user.name
+        
+        # ✅ AJOUT : Si generate_synthesis=True, ajouter les composites requis
+        if generate_synthesis:
+            if scorer_names is None:
+                scorer_names = scorer_registry.get_available_scorers(enabled_only=True)
+            else:
+                scorer_names = list(scorer_names)  # Copie pour ne pas modifier l'original
+            
+            # Ajouter gospel_receptivity s'il n'est pas déjà présent
+            if 'gospel_receptivity' not in scorer_names:
+                scorer_names.append('gospel_receptivity')
+                logger.debug("✓ gospel_receptivity ajouté pour la synthèse")
+            
+            # Ajouter ses dépendances si manquantes
+            for dep in ['religious', 'sentiment']:
+                if dep not in scorer_names:
+                    scorer_names.append(dep)
+                    logger.debug(f"✓ {dep} ajouté (dépendance de gospel_receptivity)")
         
         # Détermination des scorers à exécuter
         if scorer_names is None or len(scorer_names) == 0:
@@ -188,7 +226,19 @@ class ScoringPipeline:
                 'execution_time_seconds': time.time() - start_time,
                 'total_posts_analyzed': len(posts) if posts else 0
             }
-            
+
+            # ✅ AJOUT: Génération de la synthèse si demandée
+            if generate_synthesis and self.synthesizer:
+                try:
+                    synthesis = self._generate_evangelization_synthesis(
+                        user, posts, scores
+                    )
+                    result['evangelization_synthesis'] = synthesis
+                    logger.info(f"✓ Synthèse générée pour {user_id}")
+                except Exception as e:
+                    logger.error(f"✗ Erreur génération synthèse: {str(e)}")
+                    result['synthesis_error'] = str(e)
+
             # Métadonnées optionnelles
             if include_metadata:
                 result['metadata'] = {
@@ -229,6 +279,130 @@ class ScoringPipeline:
                 'timestamp': datetime.now().isoformat(),
                 'execution_time_seconds': time.time() - start_time
             }
+    
+    # ✅ NOUVELLE MÉTHODE
+    def _generate_evangelization_synthesis(self,
+                                          user: UserEntityDTO,
+                                          posts: Optional[List[PostEntityDTO]],
+                                          scores: Dict[str, float]) -> Dict[str, Any]:
+        """
+        Génère la synthèse d'évangélisation pour un utilisateur.
+        
+        Args:
+            user: DTO de l'utilisateur
+            posts: Liste des posts
+            scores: Scores calculés
+            
+        Returns:
+            Synthèse d'évangélisation sous forme de dictionnaire
+        """
+        # Extraction des métriques additionnelles
+        additional_metrics = self._extract_additional_metrics(user, posts, scores)
+        
+        # Génération de la synthèse
+        synthesis = self.synthesizer.synthesize(
+            user=user,
+            scores=scores,
+            additional_metrics=additional_metrics
+        )
+        
+        # Conversion en dict
+        return synthesis.to_dict()
+    
+    # ✅ NOUVELLE MÉTHODE
+    def _extract_additional_metrics(self,
+                                    user: UserEntityDTO,
+                                    posts: Optional[List[PostEntityDTO]],
+                                    scores: Dict[str, float]) -> Dict[str, Any]:
+        """
+        Extrait les métriques additionnelles nécessaires pour la synthèse.
+        
+        Args:
+            user: DTO utilisateur
+            posts: Liste des posts
+            scores: Scores calculés
+            
+        Returns:
+            Dictionnaire des métriques additionnelles
+        """
+        metrics = {}
+        
+        # Métriques de base du profil
+        metrics['followers'] = user.nbFollowers or 0
+        metrics['following'] = user.nbFollowings or 0
+        metrics['has_url'] = bool(user.externalUrl)
+        
+        # Calcul du ratio
+        if metrics['following'] > 0:
+            metrics['ratio'] = metrics['followers'] / metrics['following']
+        else:
+            metrics['ratio'] = float('inf') if metrics['followers'] > 0 else 0
+        
+        # Posts per week (estimation)
+        if posts and len(posts) > 1:
+            # Calcul basé sur les dates des posts
+            dates = [p.posted_at or p.createdAt for p in posts if p.posted_at or p.createdAt]
+            if dates and len(dates) > 1:
+                dates = sorted(dates)
+                days_span = (dates[-1] - dates[0]).days or 1
+                metrics['posts_per_week'] = (len(posts) / days_span) * 7
+            else:
+                metrics['posts_per_week'] = 0
+        else:
+            metrics['posts_per_week'] = 0
+        
+        # Extraction depuis json_data si disponible
+        if user.json_data:
+            try:
+                user_info = user.json_data.get('data', {}).get('user', {})
+                metrics['is_verified'] = user_info.get('is_verified', False)
+                metrics['is_business'] = user_info.get('is_business_account', False) or \
+                                        user_info.get('is_professional_account', False)
+                metrics['is_private'] = user_info.get('is_private', False)
+            except (AttributeError, TypeError, KeyError):
+                metrics['is_verified'] = False
+                metrics['is_business'] = False
+                metrics['is_private'] = False
+        else:
+            metrics['is_verified'] = False
+            metrics['is_business'] = False
+            metrics['is_private'] = False
+        
+        return metrics
+    
+    # ✅ NOUVELLE MÉTHODE
+    def generate_synthesis_only(self,
+                               user: UserEntityDTO,
+                               posts: Optional[List[PostEntityDTO]] = None,
+                               use_cache: bool = True) -> Dict[str, Any]:
+        """
+        Génère uniquement la synthèse d'évangélisation (calcule les scores si nécessaire).
+        
+        Args:
+            user: DTO utilisateur
+            posts: Liste des posts
+            use_cache: Utiliser le cache pour les scores
+            
+        Returns:
+            Synthèse d'évangélisation complète
+        """
+        if not self.synthesizer:
+            raise ValueError("EvangelizationSynthesizer non initialisé")
+        
+        # Calcul de tous les scores nécessaires
+        result = self.calculate_scores(
+            user=user,
+            posts=posts,
+            use_cache=use_cache,
+            generate_synthesis=False  # On génère manuellement après
+        )
+        
+        scores = result.get('scores', {})
+        
+        # Génération de la synthèse
+        synthesis = self._generate_evangelization_synthesis(user, posts, scores)
+        
+        return synthesis
     
     def calculate_single_score(self, 
                               user: UserEntityDTO,
@@ -392,10 +566,10 @@ class ScoringPipeline:
         return errors
     
     def _execute_sequential(self, 
-                           user: UserEntityDTO,
-                           posts: Optional[List[PostEntityDTO]],
-                           scorer_names: List[str]) -> tuple:
-        """Exécute les scorers de façon séquentielle."""
+                       user: UserEntityDTO,
+                       posts: Optional[List[PostEntityDTO]],
+                       scorer_names: List[str]) -> tuple:
+        """Exécute les scorers de façon séquentielle avec injection des dépendances."""
         scores = {}
         metadata = {}
         
@@ -407,6 +581,30 @@ class ScoringPipeline:
                 logger.warning(f"⚠ Scorer indisponible: {scorer_name}")
                 continue
             
+            # ✅ INJECTION des dépendances si nécessaire
+            dependencies = scorer_registry._dependencies.get(scorer_name, set())
+            if dependencies:
+                dependency_scores = {
+                    dep: scores.get(dep, 0.0)
+                    for dep in dependencies
+                }
+                
+                missing_deps = [dep for dep in dependencies if dep not in scores]
+                if missing_deps:
+                    logger.error(
+                        f"❌ {scorer_name}: dépendances manquantes {missing_deps}"
+                    )
+                    metadata[scorer_name] = {
+                        'execution_time': time.time() - start_time,
+                        'success': False,
+                        'error': f'Missing dependencies: {missing_deps}'
+                    }
+                    continue
+                
+                if hasattr(scorer, 'set_dependency_scores'):
+                    scorer.set_dependency_scores(dependency_scores)
+                    logger.debug(f"✓ Dépendances injectées dans {scorer_name}")
+            
             # Calcul du score
             score = scorer.calculate_safe(user, posts)
             execution_time = time.time() - start_time
@@ -417,7 +615,8 @@ class ScoringPipeline:
                     'execution_time': execution_time,
                     'success': True,
                     'requires_posts': scorer.REQUIRES_POSTS,
-                    'posts_provided': len(posts) if posts else 0
+                    'posts_provided': len(posts) if posts else 0,
+                    'dependencies_injected': len(dependencies) > 0
                 }
                 logger.debug(f"✓ {scorer_name}: {score:.4f} ({execution_time:.3f}s)")
             else:
@@ -435,10 +634,50 @@ class ScoringPipeline:
         
         return scores, metadata
     
+
+    def _fallback_composite_calculation(self,
+                                   composite_name: str,
+                                   component_weights: Dict[str, float],
+                                   base_scores: Dict[str, float]) -> Optional[float]:
+        """
+        Calcul fallback d'un score composite si le scorer échoue.
+        
+        Args:
+            composite_name: Nom du composite
+            component_weights: Poids des composants
+            base_scores: Scores disponibles
+            
+        Returns:
+            Score composite calculé ou None
+        """
+        try:
+            weighted_sum = 0.0
+            total_weight = 0.0
+            
+            for component, weight in component_weights.items():
+                if component in base_scores:
+                    weighted_sum += base_scores[component] * weight
+                    total_weight += weight
+            
+            if total_weight > 0:
+                composite_score = weighted_sum / total_weight
+                logger.debug(
+                    f"✓ Score composite {composite_name}: {composite_score:.4f} "
+                    f"(fallback calculation)"
+                )
+                return composite_score
+            
+            return None
+            
+        except Exception as e:
+            logger.error(f"✗ Erreur fallback {composite_name}: {str(e)}")
+            return None
+
+
     def _execute_parallel(self, 
-                         user: UserEntityDTO,
-                         posts: Optional[List[PostEntityDTO]],
-                         scorer_names: List[str]) -> tuple:
+                     user: UserEntityDTO,
+                     posts: Optional[List[PostEntityDTO]],
+                     scorer_names: List[str]) -> tuple:
         """
         Exécute les scorers en parallèle en respectant les dépendances.
         
@@ -471,7 +710,8 @@ class ScoringPipeline:
                         self._execute_single_scorer, 
                         user, 
                         posts, 
-                        name
+                        name,
+                        None  # Pas de dépendances pour ces scorers
                     ): name
                     for name in independent_scorers
                 }
@@ -504,9 +744,50 @@ class ScoringPipeline:
                         }
                         self.error_metrics[f'{scorer_name}_errors'] += 1
         
-        # ✅ FIX: Exécution séquentielle des scorers avec dépendances
-        # Les scores calculés sont maintenant disponibles via l'objet scores
+        # ✅ FIX CRITIQUE: Exécution séquentielle des scorers avec dépendances
+        # MAINTENANT avec injection explicite des scores
         for scorer_name in dependent_scorers:
+            # ✅ Récupérer le scorer
+            scorer = scorer_registry.get_scorer(scorer_name)
+            if not scorer:
+                logger.warning(f"⚠ Scorer {scorer_name} non disponible")
+                continue
+            
+            # ✅ INJECTION EXPLICITE des dépendances
+            dependencies = scorer_registry._dependencies.get(scorer_name, set())
+            dependency_scores = {
+                dep: scores.get(dep, 0.0)  # Valeur par défaut si dépendance manquante
+                for dep in dependencies
+            }
+            
+            logger.debug(
+                f"📥 Injection dépendances pour {scorer_name}: {dependency_scores}"
+            )
+            
+            # ✅ Vérifier que toutes les dépendances sont disponibles
+            missing_deps = [dep for dep in dependencies if dep not in scores]
+            if missing_deps:
+                logger.error(
+                    f"❌ {scorer_name}: dépendances manquantes {missing_deps}. "
+                    f"Scores disponibles: {list(scores.keys())}"
+                )
+                metadata[scorer_name] = {
+                    'execution_time': 0,
+                    'success': False,
+                    'error': f'Missing dependencies: {missing_deps}'
+                }
+                continue
+            
+            # ✅ APPEL de set_dependency_scores() AVANT calculate()
+            if hasattr(scorer, 'set_dependency_scores'):
+                scorer.set_dependency_scores(dependency_scores)
+                logger.debug(f"✓ Dépendances injectées dans {scorer_name}")
+            else:
+                logger.warning(
+                    f"⚠ {scorer_name} n'a pas de méthode set_dependency_scores()"
+                )
+            
+            # Maintenant on peut calculer le score
             score, exec_time, scorer_info = self._execute_single_scorer(
                 user, posts, scorer_name, available_scores=scores
             )
@@ -516,28 +797,33 @@ class ScoringPipeline:
                 metadata[scorer_name] = {
                     'execution_time': exec_time,
                     'success': True,
+                    'dependencies_injected': True,
                     **scorer_info
                 }
-                logger.debug(f"✓ {scorer_name}: {score:.4f} (séquentiel)")
+                logger.debug(f"✓ {scorer_name}: {score:.4f} (séquentiel avec deps)")
             else:
                 metadata[scorer_name] = {
                     'execution_time': exec_time,
                     'success': False,
-                    'error': 'Returned None',
+                    'error': 'Returned None after dependency injection',
                     **scorer_info
                 }
         
         return scores, metadata
     
     def _execute_single_scorer(self, 
-                              user: UserEntityDTO,
-                              posts: Optional[List[PostEntityDTO]],
-                              scorer_name: str,
-                              available_scores: Optional[Dict[str, float]] = None) -> tuple:
+                            user: UserEntityDTO,
+                            posts: Optional[List[PostEntityDTO]],
+                            scorer_name: str,
+                            available_scores: Optional[Dict[str, float]] = None) -> tuple:
         """
         Exécute un scorer individuel avec monitoring.
         
-        ✅ FIX: Accepte available_scores pour les scorers avec dépendances
+        ⚠️ NOTE: Cette méthode NE DOIT PAS appeler set_dependency_scores()
+        car c'est fait AVANT dans _execute_parallel() ou _execute_sequential()
+        
+        Args:
+            available_scores: Scores déjà calculés (pour référence, pas pour injection)
         """
         start_time = time.time()
         
@@ -545,9 +831,9 @@ class ScoringPipeline:
         if not scorer:
             return None, time.time() - start_time, {}
         
-        # ✅ FIX: Si le scorer a une méthode pour recevoir les dépendances
-        if available_scores and hasattr(scorer, 'set_dependency_scores'):
-            scorer.set_dependency_scores(available_scores)
+        # ⚠️ NE PLUS FAIRE L'INJECTION ICI
+        # L'injection est maintenant faite dans _execute_parallel() ou _execute_sequential()
+        # AVANT l'appel à _execute_single_scorer()
         
         score = scorer.calculate_safe(user, posts)
         execution_time = time.time() - start_time
@@ -563,11 +849,13 @@ class ScoringPipeline:
         return score, execution_time, scorer_info
     
     def _calculate_composite_scores(self, 
-                                   base_scores: Dict[str, float],
-                                   user: UserEntityDTO,
-                                   posts: Optional[List[PostEntityDTO]]) -> Dict[str, float]:
+                               base_scores: Dict[str, float],
+                               user: UserEntityDTO,
+                               posts: Optional[List[PostEntityDTO]]) -> Dict[str, float]:
         """
         Calcule les scores composites basés sur les scores de base.
+        
+        ✅ CORRECTIF : Injection EXPLICITE des dépendances avant calculate()
         
         Args:
             base_scores: Scores de base calculés
@@ -586,35 +874,60 @@ class ScoringPipeline:
                 if not isinstance(component_weights, dict):
                     continue
                 
-                # Calcul du score composite pondéré
-                weighted_sum = 0.0
-                total_weight = 0.0
+                # ✅ AJOUT : Récupérer le scorer composite
+                composite_scorer = scorer_registry.get_scorer(composite_name)
+                if not composite_scorer:
+                    logger.warning(f"⚠ Scorer composite {composite_name} non disponible")
+                    continue
+                
+                # Préparation des scores de dépendances
+                dependency_scores = {}
                 missing_components = []
                 
                 for component, weight in component_weights.items():
                     if component in base_scores:
-                        weighted_sum += base_scores[component] * weight
-                        total_weight += weight
+                        dependency_scores[component] = base_scores[component]
                     else:
                         missing_components.append(component)
                 
-                # Score composite normalisé
-                if total_weight > 0:
-                    composite_score = weighted_sum / total_weight
-                    composite_scores[composite_name] = composite_score
-                    
+                # ✅ INJECTION EXPLICITE des dépendances
+                if dependency_scores and hasattr(composite_scorer, 'set_dependency_scores'):
+                    composite_scorer.set_dependency_scores(dependency_scores)
                     logger.debug(
-                        f"✓ Score composite {composite_name}: {composite_score:.4f} "
-                        f"({len(component_weights) - len(missing_components)}/{len(component_weights)} composants)"
+                        f"✓ Dépendances injectées dans {composite_name}: "
+                        f"{list(dependency_scores.keys())}"
                     )
-                    
-                    if missing_components:
+                
+                # Calcul du score composite via la méthode du scorer
+                if dependency_scores:
+                    try:
+                        composite_score = composite_scorer.calculate(user, posts)
+                        composite_scores[composite_name] = composite_score
+                        
                         logger.debug(
-                            f"  Composants manquants pour {composite_name}: {missing_components}"
+                            f"✓ Score composite {composite_name}: {composite_score:.4f} "
+                            f"(via scorer.calculate())"
                         )
+                        
+                        if missing_components:
+                            logger.debug(
+                                f"  Composants manquants : {missing_components}"
+                            )
+                            
+                    except Exception as e:
+                        logger.error(
+                            f"✗ Erreur calcul {composite_name} via scorer: {str(e)}"
+                        )
+                        # Fallback sur calcul manuel
+                        composite_score = self._fallback_composite_calculation(
+                            composite_name, component_weights, base_scores
+                        )
+                        if composite_score is not None:
+                            composite_scores[composite_name] = composite_score
                 else:
                     logger.warning(
-                        f"⚠ Impossible de calculer {composite_name}: aucun composant disponible"
+                        f"⚠ Impossible de calculer {composite_name}: "
+                        f"aucun composant disponible"
                     )
         
         except Exception as e:

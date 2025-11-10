@@ -572,7 +572,7 @@ scores:
 ### `configs/weights_config.yaml`
 ```yaml
 composite_scores:
-  gospel_receptivity:
+  gospelreceptivity:
     religious_score: 0.35
     network_score: 0.25
     behavioral_score: 0.25

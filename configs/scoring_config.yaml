@@ -212,11 +212,10 @@ scorers:
         student_age_range: [18, 30]
 
 
-
 # Configuration des scores composites (définis dans weights_config.yaml)
 composite_scores:
   enabled: true
-  gospel_receptivity_composite:
+  gospel_receptivity:
     description: "Score composite principal pour réceptivité évangile"
     components:
       - "religious"
@@ -226,7 +225,7 @@ composite_scores:
   evangelization_potential:
     description: "Potentiel d'évangélisation (réceptivité + influence)"
     components:
-      - "gospel_receptivity_composite"
+      - "gospel_receptivity"
       - "influence"
       - "student"
       - "activity"
@@ -253,3 +252,238 @@ monitoring:
     error_rate: 0.05             # 5% d'erreurs max
     calculation_time_p95: 2.0    # 2 secondes max pour 95% des calculs
     score_drift_threshold: 0.1   # Alerte si dérive > 10%
+
+
+
+# === SYNTHÈSE FINALE ===
+evangelization_synthesis:
+  enabled: true
+  version: "1.0"
+  description: "Synthèse complète du potentiel d'évangélisation avec recommandations"
+  type: "synthesis"  # Pas un scorer, mais une synthèse
+  
+  # Ville cible par défaut (peut être overridé)
+  target_city: "rouen"
+  
+  # Dépendances requises (scores nécessaires)
+  required_scores:
+    - "gospel_receptivity"
+    - "religious"
+    - "sentiment"
+    - "student"
+    - "influence"
+    - "activity"
+    - "geographic"
+    - "authority"
+  
+  # Métriques additionnelles à extraire
+  additional_metrics:
+    - "followers"
+    - "posts_per_week"
+    - "ratio"
+    - "is_verified"
+    - "is_business"
+    - "has_url"
+    - "is_private"
+  
+  # Seuils de priorité
+  priority_thresholds:
+    critical: 0.75     # Score >= 75% → CRITIQUE
+    high: 0.55         # Score >= 55% → ÉLEVÉE
+    medium: 0.35       # Score >= 35% → MOYENNE
+    low: 0.0           # Score < 35% → FAIBLE
+  
+  # Configuration des évaluations
+  assessments:
+    receptivity:
+      enabled: true
+      thresholds:
+        very_high: 0.7
+        high: 0.5
+        moderate: 0.3
+    
+    student:
+      enabled: true
+      thresholds:
+        confirmed: 0.7
+        probable: 0.5
+        unlikely: 0.3
+    
+    influence:
+      enabled: true
+      thresholds:
+        mega: 0.8
+        macro: 0.6
+        micro: 0.4
+        nano: 0.2
+    
+    activity:
+      enabled: true
+      thresholds:
+        very_active: 0.8
+        active: 0.6
+        moderate: 0.4
+        low: 0.2
+    
+    location:
+      enabled: true
+      thresholds:
+        local_confirmed: 0.7
+        proximity: 0.5
+        regional: 0.3
+    
+    authority:
+      enabled: true
+      thresholds:
+        high: 0.7
+        moderate: 0.5
+        standard: 0.3
+  
+  # Types de profils identifiables
+  profile_types:
+    - type: "student_local_receptive"
+      label: "🎓 Étudiant local hautement réceptif"
+      conditions:
+        student: ">= 0.7"
+        geographic: ">= 0.6"
+        gospel_receptivity: ">= 0.6"
+      priority_boost: 0.2
+    
+    - type: "spiritual_influencer"
+      label: "📢 Influenceur spirituel"
+      conditions:
+        influence: ">= 0.7"
+        gospel_receptivity: ">= 0.6"
+      priority_boost: 0.15
+    
+    - type: "local_engaged"
+      label: "📍 Profil local engagé spirituellement"
+      conditions:
+        geographic: ">= 0.7"
+        gospel_receptivity: ">= 0.5"
+      priority_boost: 0.1
+    
+    - type: "spiritual_seeker"
+      label: "🔍 Chercheur spirituel"
+      conditions:
+        gospel_receptivity: ">= 0.5"
+      priority_boost: 0.05
+    
+    - type: "student_to_develop"
+      label: "🎓 Étudiant - potentiel à développer"
+      conditions:
+        student: ">= 0.7"
+      priority_boost: 0.0
+    
+    - type: "local_to_develop"
+      label: "📍 Local - approche progressive"
+      conditions:
+        geographic: ">= 0.6"
+      priority_boost: 0.0
+    
+    - type: "general"
+      label: "👤 Profil général"
+      conditions: {}
+      priority_boost: 0.0
+  
+  # Approches recommandées selon contexte
+  approaches:
+    campus:
+      label: "Stratégie campus"
+      conditions:
+        student: ">= 0.7"
+        geographic: ">= 0.6"
+      channels:
+        - "DM Instagram"
+        - "Événements campus"
+        - "Groupes de jeunes"
+      message_tone: "Amical, jeune, authentique"
+    
+    partnership:
+      label: "Partenariat/Collaboration"
+      conditions:
+        influence: ">= 0.7"
+        gospel_receptivity: ">= 0.6"
+      channels:
+        - "Email professionnel"
+        - "DM Instagram"
+        - "Rencontre formelle"
+      message_tone: "Professionnel, respectueux, collaboratif"
+    
+    personal:
+      label: "Contact personnel"
+      conditions:
+        overall_score: ">= 0.55"
+      channels:
+        - "DM Instagram"
+        - "Rencontre en personne"
+        - "Invitation personnalisée"
+      message_tone: "Chaleureux, personnel, authentique"
+    
+    group:
+      label: "Événement de groupe"
+      conditions:
+        overall_score: ">= 0.35"
+      channels:
+        - "Invitation événements"
+        - "Interaction sur posts"
+      message_tone: "Amical, invitant, ouvert"
+    
+    mass:
+      label: "Communication de masse"
+      conditions:
+        overall_score: "< 0.35"
+      channels:
+        - "Contenu inspirant général"
+        - "Stories"
+      message_tone: "Bienveillant, non-intrusif, inspirant"
+  
+  # Timelines selon priorité
+  timelines:
+    critical: "Immédiat (24-48h)"
+    high: "Court terme (3-7 jours)"
+    medium: "Moyen terme (2-4 semaines)"
+    low: "Long terme (suivi progressif)"
+  
+  # Suivi recommandé
+  follow_up:
+    critical: "Suivi hebdomadaire pendant 1 mois"
+    high: "Suivi bi-hebdomadaire pendant 1 mois"
+    medium: "Suivi bi-mensuel pendant 2 mois"
+    low: "Suivi mensuel, observation"
+  
+  # Export et formatage
+  export:
+    formats:
+      - "json"
+      - "csv"
+      - "excel"
+    
+    csv_columns:
+      - "user_id"
+      - "username"
+      - "account_private"
+      - "overall_score"
+      - "priority"
+      - "profile_type"
+      - "receptivity_level"
+      - "is_student"
+      - "is_local"
+      - "influence_level"
+      - "approach"
+      - "timeline"
+      - "recommendation_comment"
+    
+    excel_sheets:
+      summary: "Résumé"
+      critical: "Priorité Critique"
+      high: "Priorité Élevée"
+      medium: "Priorité Moyenne"
+      low: "Priorité Faible"
+  
+  # Monitoring
+  monitoring:
+    track_synthesis_time: true
+    log_profile_types: true
+    alert_on_high_priority: true
+    min_data_completeness: 0.7

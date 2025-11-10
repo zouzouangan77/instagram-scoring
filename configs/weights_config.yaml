@@ -1,9 +1,10 @@
 # Configuration des poids pour les scores composites
-# Version: 1.0
+# Version: 2.0
 # Ce fichier définit comment combiner les scores individuels en scores composites
+# et configure la synthèse d'évangélisation
 
-version: "1.0"
-description: "Configuration des poids pour calculer les scores composites à partir des scores individuels"
+version: "2.0"
+description: "Configuration des poids pour calculer les scores composites et générer la synthèse d'évangélisation"
 
 # =============================================================================
 # SCORES COMPOSITES PRINCIPAUX
@@ -15,7 +16,7 @@ composite_scores:
   # Score de réceptivité à l'évangile
   # Mesure la disposition d'un profil à recevoir un message spirituel
   # ---------------------------------------------------------------------------
-  gospel_receptivity_composite:
+  gospel_receptivity:
     enabled: true
     description: "Score composite principal pour la réceptivité à l'évangile"
     normalization: "minmax"  # Normalisation finale du score composite
@@ -45,77 +46,510 @@ composite_scores:
     # Méta-données
     category: "spiritual"
     priority: "high"
+
+
+# =============================================================================
+# SYNTHÈSE D'ÉVANGÉLISATION (remplace evangelization_potential composite)
+# =============================================================================
+
+evangelization_synthesis:
+  enabled: true
+  type: "synthesis"  # Pas un scorer composite, mais une synthèse
+  description: |
+    Synthèse finale remplaçant le score composite evangelization_potential.
+    Génère un rapport structuré et actionnable au lieu d'un simple score numérique.
     
+    Cette synthèse fournit:
+    - Évaluations détaillées par dimension (réceptivité, étudiant, influence, etc.)
+    - Recommandations d'action concrètes
+    - Type de profil identifié
+    - Priorité et timeline d'action
+    - Canaux de communication recommandés
   
   # ---------------------------------------------------------------------------
-  # Potentiel d'évangélisation
-  # Combine réceptivité + capacité d'influence et contexte
+  # Calcul du score global (pour tri/filtrage uniquement)
   # ---------------------------------------------------------------------------
-  evangelization_potential:
-    enabled: true
-    description: "Potentiel global d'évangélisation (réceptivité + influence + contexte)"
-    normalization: "minmax"
-    min_score: 0.0
-    max_score: 1.0
+  overall_score_calculation:
+    method: "weighted_sum"
+    description: "Score global utilisé uniquement pour tri et filtrage des profils"
     
     # Poids des composants
     weights:
-      # Score composite de base (45%)
-      gospel_receptivity: 0.45
-      
-      # Scores de profil (30%)
-      influence: 0.15          # Capacité à toucher d'autres personnes
-      authority: 0.10          # Crédibilité du profil
-      activity: 0.05           # Niveau d'activité
-      
-      # Scores démographiques (25%)
-      geographic: 0.15         # Proximité géographique (Rouen)
-      student: 0.10            # Cible étudiante prioritaire
+      gospel_receptivity: 0.45    # Réceptivité spirituelle (prioritaire)
+      geographic: 0.15            # Proximité géographique
+      influence: 0.15             # Capacité d'influence
+      student: 0.10               # Cible étudiante
+      authority: 0.10             # Crédibilité du profil
+      activity: 0.05              # Niveau d'activité
     
-    calculation_method: "weighted_sum"
+    # Validation
+    normalize_weights: true
+    require_all_components: false
+    missing_value_strategy: "zero"  # Utiliser 0 si composant manquant
     
-    # Seuils d'action
-    thresholds:
-      minimum: 0.0
-      low: 0.35              # Potentiel faible - contact de masse possible
-      medium: 0.55           # Potentiel moyen - contact personnalisé
-      high: 0.75             # Potentiel élevé - priorité absolue
-      exceptional: 0.90      # Potentiel exceptionnel - suivi rapproché
-    
-    # Conditions
+    # Dépendances requises
     required_components:
-      - "gospel_receptivity_composite"
+      - "gospel_receptivity"
       - "influence"
       - "geographic"
     
-    # Composants optionnels (ne bloquent pas le calcul)
+    # Composants optionnels
     optional_components:
       - "student"
       - "activity"
       - "authority"
+  
+  # ---------------------------------------------------------------------------
+  # Règles de boost/malus (appliquées après calcul de base)
+  # ---------------------------------------------------------------------------
+  modifiers:
+    student_local_boost:
+      description: "Boost pour étudiant local réceptif"
+      enabled: true
+      conditions:
+        - "student >= 0.7"
+        - "geographic >= 0.6"
+        - "gospel_receptivity >= 0.6"
+      boost: 0.15
+      max_total_score: 1.0
     
-    # Règles de boost/malus
-    modifiers:
-      # Boost si étudiant à Rouen avec bonne réceptivité
-      student_rouen_boost:
-        condition: "student > 0.6 AND geographic > 0.6"
-        multiplier: 1.2
-        max_boost: 0.15
-      
-      # Boost si influenceur authentique
-      authentic_influencer_boost:
-        condition: "influence > 0.7 AND authenticity > 0.7"
-        multiplier: 1.15
-        max_boost: 0.10
-      
-      # Malus si activité très faible
-      low_activity_penalty:
-        condition: "activity < 0.2"
-        multiplier: 0.85
-        max_penalty: 0.10
+    influencer_authentic_boost:
+      description: "Boost pour influenceur authentique et spirituel"
+      enabled: true
+      conditions:
+        - "influence >= 0.7"
+        - "authenticity >= 0.7"
+      boost: 0.10
+      max_total_score: 1.0
     
-    category: "evangelization"
-    priority: "critical"
+    low_activity_penalty:
+      description: "Malus pour faible activité (risque de compte inactif)"
+      enabled: true
+      conditions:
+        - "activity < 0.2"
+      penalty: 0.10
+      min_total_score: 0.0
+    
+    private_account_adjustment:
+      description: "Ajustement pour compte privé (pas de pénalité, mais note dans recommandation)"
+      enabled: true
+      conditions:
+        - "is_private == true"
+      penalty: 0.0
+      note: "Adapter l'approche - commencer par demande de suivi"
+  
+  # ---------------------------------------------------------------------------
+  # Seuils de priorité
+  # ---------------------------------------------------------------------------
+  priority_thresholds:
+    critical:
+      threshold: 0.75
+      label: "CRITIQUE"
+      description: "Cible prioritaire absolue - action immédiate requise"
+      timeline: "Immédiat (24-48h)"
+      urgency: "IMMÉDIAT"
+    
+    high:
+      threshold: 0.55
+      label: "ÉLEVÉE"
+      description: "Haute priorité - contact personnalisé recommandé"
+      timeline: "Court terme (3-7 jours)"
+      urgency: "HAUTE PRIORITÉ"
+    
+    medium:
+      threshold: 0.35
+      label: "MOYENNE"
+      description: "Priorité normale - approche progressive"
+      timeline: "Moyen terme (2-4 semaines)"
+      urgency: "PRIORITÉ NORMALE"
+    
+    low:
+      threshold: 0.0
+      label: "FAIBLE"
+      description: "Priorité basse - suivi à long terme"
+      timeline: "Long terme (suivi progressif)"
+      urgency: "PRIORITÉ BASSE"
+  
+  # ---------------------------------------------------------------------------
+  # Seuils d'évaluation par dimension
+  # ---------------------------------------------------------------------------
+  assessment_thresholds:
+    receptivity:
+      very_high: 0.7
+      high: 0.5
+      moderate: 0.3
+      low: 0.0
+    
+    student:
+      confirmed: 0.7
+      probable: 0.5
+      unlikely: 0.3
+      non_student: 0.0
+    
+    influence:
+      mega: 0.8
+      macro: 0.6
+      micro: 0.4
+      nano: 0.2
+      standard: 0.0
+    
+    activity:
+      very_active: 0.8
+      active: 0.6
+      moderate: 0.4
+      low: 0.2
+      inactive: 0.0
+    
+    location:
+      local_confirmed: 0.7
+      proximity: 0.5
+      regional: 0.3
+      distant: 0.0
+    
+    authority:
+      high: 0.7
+      moderate: 0.5
+      standard: 0.3
+      low: 0.0
+  
+  # ---------------------------------------------------------------------------
+  # Types de profils identifiables
+  # ---------------------------------------------------------------------------
+  profile_types:
+    - type: "student_local_receptive"
+      label: "🎓 Étudiant local hautement réceptif"
+      priority_multiplier: 1.3
+      conditions:
+        student: ">= 0.7"
+        geographic: ">= 0.6"
+        gospel_receptivity: ">= 0.6"
+      description: "Cible prioritaire absolue pour stratégie campus"
+    
+    - type: "spiritual_influencer"
+      label: "📢 Influenceur spirituel"
+      priority_multiplier: 1.2
+      conditions:
+        influence: ">= 0.7"
+        gospel_receptivity: ">= 0.6"
+      description: "Leader d'opinion avec engagement spirituel fort"
+    
+    - type: "local_engaged"
+      label: "📍 Profil local engagé spirituellement"
+      priority_multiplier: 1.1
+      conditions:
+        geographic: ">= 0.7"
+        gospel_receptivity: ">= 0.5"
+      description: "Local avec intérêt spirituel marqué"
+    
+    - type: "spiritual_seeker"
+      label: "🔍 Chercheur spirituel"
+      priority_multiplier: 1.0
+      conditions:
+        gospel_receptivity: ">= 0.5"
+        gospel_receptivity: "< 0.7"
+      description: "En recherche spirituelle, ouvert aux discussions"
+    
+    - type: "student_to_develop"
+      label: "🎓 Étudiant - potentiel à développer"
+      priority_multiplier: 0.95
+      conditions:
+        student: ">= 0.7"
+      description: "Étudiant avec potentiel spirituel à développer"
+    
+    - type: "local_to_develop"
+      label: "📍 Local - approche progressive"
+      priority_multiplier: 0.9
+      conditions:
+        geographic: ">= 0.6"
+      description: "Profil local nécessitant approche douce"
+    
+    - type: "general"
+      label: "👤 Profil général"
+      priority_multiplier: 0.85
+      conditions: {}
+      description: "Profil standard nécessitant évaluation approfondie"
+  
+  # ---------------------------------------------------------------------------
+  # Approches recommandées selon contexte
+  # ---------------------------------------------------------------------------
+  approach_strategies:
+    campus:
+      label: "Stratégie campus"
+      type: "CAMPUS"
+      conditions:
+        student: ">= 0.7"
+        geographic: ">= 0.6"
+      channels:
+        - "DM Instagram"
+        - "Événements campus"
+        - "Groupes de jeunes"
+        - "Rencontre campus"
+      message_tone: "Amical, jeune, authentique"
+      priority_boost: 0.2
+    
+    partnership:
+      label: "Partenariat/Collaboration"
+      type: "PARTNERSHIP"
+      conditions:
+        influence: ">= 0.7"
+        gospel_receptivity: ">= 0.6"
+      channels:
+        - "Email professionnel"
+        - "DM Instagram"
+        - "Rencontre formelle"
+        - "Proposition collaboration"
+      message_tone: "Professionnel, respectueux, collaboratif"
+      priority_boost: 0.15
+    
+    personal:
+      label: "Contact personnel"
+      type: "PERSONAL"
+      conditions:
+        overall_score: ">= 0.55"
+      channels:
+        - "DM Instagram"
+        - "Rencontre en personne"
+        - "Invitation personnalisée"
+        - "Appel/visio"
+      message_tone: "Chaleureux, personnel, authentique"
+      priority_boost: 0.1
+    
+    group:
+      label: "Événement de groupe"
+      type: "GROUP"
+      conditions:
+        overall_score: ">= 0.35"
+        overall_score: "< 0.55"
+      channels:
+        - "Invitation événements"
+        - "Interaction sur posts"
+        - "Stories"
+      message_tone: "Amical, invitant, ouvert"
+      priority_boost: 0.0
+    
+    mass:
+      label: "Communication de masse"
+      type: "MASS"
+      conditions:
+        overall_score: "< 0.35"
+      channels:
+        - "Contenu inspirant général"
+        - "Stories"
+        - "Posts publics"
+      message_tone: "Bienveillant, non-intrusif, inspirant"
+      priority_boost: 0.0
+  
+  # ---------------------------------------------------------------------------
+  # Actions spécifiques par priorité
+  # ---------------------------------------------------------------------------
+  specific_actions:
+    critical:
+      description: "Actions pour cibles à priorité critique"
+      actions:
+        account_public:
+          - "1. DM personnalisé basé sur contenu récent"
+          - "2. Proposer café/rencontre dans les 7 jours"
+          - "3. Partager témoignage pertinent"
+          - "4. Inviter à événement spécifique (campus/culte)"
+        account_private:
+          - "1. Envoyer demande de suivi avec message personnalisé"
+          - "2. Après acceptation, proposer rencontre"
+          - "3. Partager témoignage pertinent"
+          - "4. Inviter à événement adapté"
+      follow_up: "Suivi hebdomadaire pendant 1 mois"
+    
+    high:
+      description: "Actions pour cibles à haute priorité"
+      actions:
+        account_public:
+          - "1. Interagir avec posts récents (likes, commentaires)"
+          - "2. DM après 2-3 interactions"
+          - "3. Inviter à événement thématique"
+          - "4. Proposer visite église lors d'événement spécial"
+        account_private:
+          - "1. Demande de suivi avec référence commune si possible"
+          - "2. Interagir via commentaires publics si disponibles"
+          - "3. Après acceptation, DM personnalisé"
+          - "4. Invitation événement"
+      follow_up: "Suivi bi-hebdomadaire pendant 1 mois"
+    
+    medium:
+      description: "Actions pour cibles à priorité moyenne"
+      actions:
+        default:
+          - "1. Liker et commenter posts pertinents"
+          - "2. Partager contenu inspirant en story/post"
+          - "3. Inviter aux événements communautaires ouverts"
+          - "4. Observer évolution du profil"
+      follow_up: "Suivi bi-mensuel pendant 2 mois"
+    
+    low:
+      description: "Actions pour cibles à priorité basse"
+      actions:
+        default:
+          - "1. Observation et interactions naturelles"
+          - "2. Partager contenu inspirant général"
+          - "3. Invitations événements grand public"
+          - "4. Patience et respect du cheminement"
+      follow_up: "Suivi mensuel, observation passive"
+  
+  # ---------------------------------------------------------------------------
+  # Stratégies par type de profil
+  # ---------------------------------------------------------------------------
+  profile_strategies:
+    student_local_receptive:
+      priority_weight: 1.3
+      recommended_channels:
+        - "DM Instagram"
+        - "Événements campus PSU/CMCI"
+        - "Groupes Bible study étudiants"
+        - "Café/rencontre campus"
+      recommended_actions:
+        - "Invitation événement étudiant immédiate"
+        - "Proposition café dans les 7 jours"
+        - "Intégration groupe de jeunes"
+      message_example: |
+        Salut [prénom] ! 😊 J'ai vu que tu es étudiant(e) à [ville] et 
+        j'aime beaucoup ton contenu sur [thème spirituel]. On organise un 
+        [événement campus] la semaine prochaine, ça te dirait de venir ? 
+        Ambiance cool et échanges enrichissants garantis !
+      follow_up_frequency: "hebdomadaire"
+    
+    spiritual_influencer:
+      priority_weight: 1.2
+      recommended_channels:
+        - "Email professionnel (si disponible)"
+        - "DM Instagram formel"
+        - "Rencontre formelle"
+      recommended_actions:
+        - "Proposition collaboration ministry"
+        - "Invitation événement leadership"
+        - "Mentorat ou accompagnement"
+      message_example: |
+        Bonjour [prénom], j'apprécie beaucoup votre contenu inspirant 
+        sur [thème]. Nous organisons [événement/projet ministry] et je 
+        pense que votre perspective pourrait être très enrichissante. 
+        Seriez-vous ouvert(e) à en discuter ?
+      follow_up_frequency: "bi-hebdomadaire"
+    
+    local_engaged:
+      priority_weight: 1.1
+      recommended_channels:
+        - "DM Instagram"
+        - "Visite en personne"
+        - "Événements locaux église"
+      recommended_actions:
+        - "Invitation culte avec accueil VIP"
+        - "Événements communautaires locaux"
+        - "Groupe de prière/partage"
+      message_example: |
+        Bonjour [prénom] ! J'ai découvert ton profil et tes posts sur 
+        [thème spirituel] résonnent vraiment avec moi. Je fais partie de 
+        [église/communauté] à [ville] et je me suis dit que ça pourrait 
+        t'intéresser de nous rejoindre pour [événement]. Qu'en penses-tu ?
+      follow_up_frequency: "bi-hebdomadaire"
+    
+    spiritual_seeker:
+      priority_weight: 1.0
+      recommended_channels:
+        - "DM Instagram doux"
+        - "Commentaires bienveillants"
+        - "Événements ouverts"
+      recommended_actions:
+        - "Partage de témoignages authentiques"
+        - "Invitation café-discussion"
+        - "Parcours Alpha ou similaire"
+      message_example: |
+        Salut [prénom] ! Tes réflexions sur [thème] m'ont beaucoup touché. 
+        Si tu as envie d'échanger autour de ces questions de sens et de foi, 
+        je serais ravi(e) de prendre un café avec toi. Sans pression, juste 
+        pour partager nos parcours ! 😊
+      follow_up_frequency: "bi-mensuel"
+    
+    general:
+      priority_weight: 0.85
+      recommended_channels:
+        - "Interactions naturelles"
+        - "Contenu inspirant"
+      recommended_actions:
+        - "Observation bienveillante"
+        - "Partage contenu pertinent"
+        - "Invitations événements grand public"
+      message_example: |
+        Salut [prénom] ! J'ai découvert ton profil et je trouve ton contenu 
+        intéressant. Si jamais tu passes par [ville], on organise régulièrement 
+        des [événements ouverts]. N'hésite pas à venir faire un tour !
+      follow_up_frequency: "mensuel"
+  
+  # ---------------------------------------------------------------------------
+  # Modèles de messages par tonalité
+  # ---------------------------------------------------------------------------
+  message_templates:
+    campus_friendly:
+      tone: "Amical, jeune, authentique"
+      use_cases: ["student_local_receptive", "student_to_develop"]
+      opening_lines:
+        - "Salut [prénom] ! 😊"
+        - "Hey [prénom] !"
+        - "Coucou [prénom] !"
+      body_structure: |
+        [Ouverture amicale]
+        [Référence à contenu spécifique de la personne]
+        [Proposition d'événement/rencontre campus]
+        [Call-to-action léger avec emoji]
+      closing_lines:
+        - "À très vite j'espère ! 🙏"
+        - "Hâte d'échanger avec toi !"
+        - "N'hésite pas à me dire ! 😊"
+    
+    professional_collaborative:
+      tone: "Professionnel, respectueux, collaboratif"
+      use_cases: ["spiritual_influencer"]
+      opening_lines:
+        - "Bonjour [prénom],"
+        - "Bonjour [M./Mme] [nom],"
+      body_structure: |
+        [Salutation formelle]
+        [Reconnaissance de leur travail/impact]
+        [Proposition de collaboration/partenariat]
+        [Détails concrets de l'opportunité]
+        [Call-to-action respectueux]
+      closing_lines:
+        - "Dans l'attente de votre retour,"
+        - "Au plaisir d'échanger avec vous,"
+        - "Cordialement,"
+    
+    warm_spiritual:
+      tone: "Fraternel, spirituel, encourageant"
+      use_cases: ["local_engaged", "spiritual_seeker"]
+      opening_lines:
+        - "Bonjour [prénom] 🙏"
+        - "Bonjour [prénom], que Dieu te bénisse !"
+      body_structure: |
+        [Ouverture chaleureuse]
+        [Lien spirituel/témoignage bref]
+        [Proposition d'échange ou événement]
+        [Encouragement]
+      closing_lines:
+        - "Que Dieu te bénisse ! 🙏"
+        - "À bientôt, fraternellement"
+        - "Sois béni(e) !"
+    
+    gentle_inviting:
+      tone: "Chaleureux, non-intrusif, bienveillant"
+      use_cases: ["general", "local_to_develop"]
+      opening_lines:
+        - "Salut [prénom] !"
+        - "Bonjour [prénom] 😊"
+      body_structure: |
+        [Ouverture douce]
+        [Compliment sincère sur le contenu]
+        [Invitation ouverte sans pression]
+        [Laisser la porte ouverte]
+      closing_lines:
+        - "À bientôt peut-être !"
+        - "Prends soin de toi !"
+        - "Belle journée à toi ! 😊"
 
 
 # =============================================================================
@@ -261,7 +695,7 @@ prioritization_rules:
       conditions:
         - "student > 0.7"
         - "geographic > 0.6"
-        - "gospel_receptivity_composite > 0.6"
+        - "gospel_receptivity > 0.6"
       priority_boost: 0.20
       label: "Étudiant Rouen - Haute réceptivité"
     
@@ -308,34 +742,73 @@ prioritization_rules:
 # =============================================================================
 
 metadata:
-  version: "1.0"
+  version: "2.0"
   last_updated: "2025-11-10"
   author: "Scoring System Team"
   
   documentation:
     purpose: |
-      Ce fichier définit comment combiner les scores individuels en scores composites.
-      Le score principal 'evangelization_potential' guide la stratégie d'évangélisation.
+      Ce fichier définit comment combiner les scores individuels en scores composites
+      et configure la synthèse d'évangélisation qui remplace l'ancien evangelization_potential.
+      
+      La synthèse génère un rapport structuré et actionnable au lieu d'un simple score,
+      avec des évaluations détaillées, recommandations concrètes et actions spécifiques.
     
     usage: |
       Les poids peuvent être ajustés pour affiner la stratégie selon les résultats observés.
       Recommandation : ajuster progressivement et suivre l'impact sur les métriques clés.
+      
+      La synthèse evangelization_synthesis remplace le score composite evangelization_potential.
+      Elle fournit beaucoup plus d'informations exploitables pour l'équipe terrain.
     
-    score_interpretation:
-      "0.0-0.35": "Potentiel faible - Contact de masse, contenu générique"
-      "0.35-0.55": "Potentiel moyen - Contact personnalisé, invitation événements"
-      "0.55-0.75": "Potentiel élevé - Priorité haute, suivi régulier"
-      "0.75-1.0": "Potentiel exceptionnel - Contact immédiat, relation one-to-one"
+    synthesis_interpretation:
+      "CRITIQUE": "Cible prioritaire absolue - Contact dans les 24-48h, suivi rapproché"
+      "ÉLEVÉE": "Haute priorité - Contact dans la semaine, suivi régulier"
+      "MOYENNE": "Priorité normale - Contact dans le mois, approche progressive"
+      "FAIBLE": "Priorité basse - Observation et présence bienveillante"
+    
+    migration_notes: |
+      VERSION 2.0 - Changements majeurs:
+      
+      1. evangelization_potential est maintenant une SYNTHÈSE, plus un score composite
+      2. La synthèse génère un rapport structuré avec:
+         - Évaluations détaillées par dimension (receptivity, student, influence, etc.)
+         - Type de profil identifié
+         - Recommandations d'action concrètes
+         - Canaux de communication suggérés
+         - Timeline et priorité
+      
+      3. Le score global (overall_score) est calculé mais sert uniquement au tri/filtrage
+      4. Les décisions se basent sur les évaluations qualitatives, pas seulement le score
+      
+      Avantages:
+      - Beaucoup plus actionnable pour l'équipe terrain
+      - Commentaires explicatifs pour chaque dimension
+      - Recommandations personnalisées selon le profil
+      - Meilleure traçabilité des décisions
     
     modification_guidelines: |
-      Pour modifier les poids :
-      1. Documenter la raison du changement
-      2. Tester sur un échantillon (10% des profils)
-      3. Comparer les distributions avant/après
-      4. Valider avec l'équipe avant déploiement complet
-      5. Monitorer les métriques pendant 2 semaines
+      Pour modifier la configuration de la synthèse:
+      
+      1. Ajuster les seuils dans assessment_thresholds si besoin
+      2. Modifier les poids dans overall_score_calculation pour changer la prioritisation
+      3. Adapter les messages dans message_templates selon votre style
+      4. Personnaliser les actions dans specific_actions selon vos ressources
+      5. Tester sur 10-20 profils avant déploiement complet
+      6. Monitorer les résultats pendant 2 semaines
+      7. Ajuster progressivement basé sur les retours terrain
   
   changelog:
+    - version: "2.0"
+      date: "2025-11-10"
+      changes:
+        - "Ajout de la synthèse evangelization_synthesis"
+        - "Remplacement de evangelization_potential composite par synthèse structurée"
+        - "Ajout de types de profils identifiables"
+        - "Ajout de stratégies d'approche détaillées"
+        - "Ajout de modèles de messages par tonalité"
+        - "Ajout d'actions spécifiques par priorité et compte (privé/public)"
+    
     - version: "1.0"
       date: "2025-11-10"
       changes:

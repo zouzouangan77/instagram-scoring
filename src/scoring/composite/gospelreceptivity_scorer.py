@@ -1,8 +1,11 @@
 """
-Scorer composite de réceptivité à l'évangile (Gospel Receptivity).
+Scorer composite de réceptivité à l'évangile (Gospel Receptivity) - VERSION AMÉLIORÉE.
 
-Ce scorer composite combine les scores de religiosité et de sentiment
-pour évaluer la disposition d'un profil à recevoir un message spirituel.
+Corrections principales :
+1. Validation des dépendances dans calculate() pour détecter les problèmes plus tôt
+2. Messages d'erreur plus explicites
+3. Protection contre les scores manquants avec valeurs par défaut
+4. Logging amélioré pour le debugging
 """
 
 from typing import Dict, Any, List, Optional
@@ -18,7 +21,7 @@ logger = logging.getLogger(__name__)
 
 
 @register_scorer(category='composite', dependencies=['religious', 'sentiment'])
-class GospelReceptivityCompositeScorer(BaseScorer):
+class GospelReceptivityScorer(BaseScorer):
     """
     Scorer composite de réceptivité à l'évangile.
     
@@ -28,17 +31,11 @@ class GospelReceptivityCompositeScorer(BaseScorer):
     
     Le score final indique la probabilité qu'un utilisateur soit
     réceptif à un message d'évangélisation.
-    
-    Niveaux de réceptivité:
-    - 0.0-0.3 : Faible (peu d'indicateurs spirituels)
-    - 0.3-0.5 : Moyenne (intérêt spirituel présent)
-    - 0.5-0.7 : Élevée (engagement spirituel fort)
-    - 0.7-1.0 : Très élevée (profil clairement spirituel)
     """
     
     # Configuration du scorer
-    REQUIRED_USER_FIELDS = ['biography']  # Hérité des dépendances
-    REQUIRES_POSTS = True                  # Hérité des dépendances
+    REQUIRED_USER_FIELDS = ['biography']
+    REQUIRES_POSTS = True
     OUTPUT_RANGE = (0.0, 1.0)
     
     def __init__(self, config: Dict[str, Any]):
@@ -50,7 +47,7 @@ class GospelReceptivityCompositeScorer(BaseScorer):
         """
         super().__init__(config)
         
-        # Poids des composants (depuis weights_config.yaml)
+        # Poids des composants
         component_weights = config.get('weights', {})
         self.weight_religious = component_weights.get('religious', 0.60)
         self.weight_sentiment = component_weights.get('sentiment', 0.40)
@@ -77,11 +74,15 @@ class GospelReceptivityCompositeScorer(BaseScorer):
         # Composants requis
         self.required_components = config.get('required_components', ['religious', 'sentiment'])
         
-        # Scores des composants (seront injectés par le pipeline)
-        self._component_scores: Dict[str, float] = {}
+        # ✅ AMÉLIORATION : Initialisation explicite avec valeurs par défaut
+        self._component_scores: Dict[str, float] = {
+            'religious': 0.0,
+            'sentiment': 0.0
+        }
+        self._dependencies_injected = False
         
         logger.info(
-            f"✓ GospelReceptivityCompositeScorer initialisé "
+            f"✓ GospelReceptivityScorer initialisé "
             f"(religious={self.weight_religious:.2f}, sentiment={self.weight_sentiment:.2f})"
         )
     
@@ -89,20 +90,26 @@ class GospelReceptivityCompositeScorer(BaseScorer):
         """
         Injecte les scores des dépendances.
         
-        Cette méthode est appelée par le pipeline pour fournir
-        les scores des scorers dont dépend ce composite.
+        ✅ AMÉLIORATION : Marque explicitement que les dépendances ont été injectées
         
         Args:
             scores: Dictionnaire {scorer_name: score}
         """
         self._component_scores = scores
-        logger.debug(f"Scores de dépendances injectés: {list(scores.keys())}")
+        self._dependencies_injected = True
+        
+        logger.debug(
+            f"✓ Dépendances injectées pour GospelReceptivity: "
+            f"{list(scores.keys())} -> {[f'{k}={v:.3f}' for k, v in scores.items()]}"
+        )
     
     def calculate(self, 
                   user: UserEntityDTO, 
                   posts: Optional[List[PostEntityDTO]] = None) -> float:
         """
         Calcule le score composite de réceptivité à l'évangile.
+        
+        ✅ AMÉLIORATION : Validation stricte des dépendances au début
         
         Args:
             user: DTO de l'utilisateur
@@ -115,17 +122,40 @@ class GospelReceptivityCompositeScorer(BaseScorer):
             ScoreCalculationError: Si composants manquants ou erreur de calcul
         """
         try:
+            # ✅ AMÉLIORATION : Vérification explicite de l'injection
+            if not self._dependencies_injected:
+                logger.error(
+                    "❌ ERREUR CRITIQUE : set_dependency_scores() n'a jamais été appelé ! "
+                    "Le pipeline doit injecter les scores avant calculate()."
+                )
+                raise ScoreCalculationError(
+                    self.name,
+                    "Dépendances non injectées. Appelez set_dependency_scores() avant calculate()."
+                )
+            
             # Validation des composants disponibles
             missing_components = self._validate_components()
             if missing_components:
+                logger.warning(
+                    f"⚠️ Composants manquants pour {user.name}: {missing_components}. "
+                    f"Scores disponibles: {list(self._component_scores.keys())}"
+                )
                 raise ScoreCalculationError(
                     self.name,
-                    f"Composants manquants: {', '.join(missing_components)}"
+                    f"Composants manquants: {', '.join(missing_components)}. "
+                    f"Requis: {self.required_components}. "
+                    f"Disponibles: {list(self._component_scores.keys())}"
                 )
             
             # Extraction des scores des composants
             religious_score = self._component_scores.get('religious', 0.0)
             sentiment_score = self._component_scores.get('sentiment', 0.0)
+            
+            # ✅ AMÉLIORATION : Logging détaillé pour debugging
+            logger.debug(
+                f"Calcul GospelReceptivity pour {user.name}: "
+                f"religious={religious_score:.3f}, sentiment={sentiment_score:.3f}"
+            )
             
             # Calcul du score composite selon la méthode configurée
             if self.calculation_method == 'weighted_sum':
@@ -153,9 +183,18 @@ class GospelReceptivityCompositeScorer(BaseScorer):
                     sentiment_score
                 )
             
+            # ✅ AMÉLIORATION : Validation du résultat
+            if not (0.0 <= composite_score <= 1.0):
+                logger.warning(
+                    f"⚠️ Score composite hors limites: {composite_score:.3f}. "
+                    f"Clamping à [0.0, 1.0]"
+                )
+                composite_score = max(0.0, min(1.0, composite_score))
+            
             # Logging détaillé
             logger.debug(
-                f"Gospel Receptivity: religious={religious_score:.3f} ({self.weight_religious:.0%}), "
+                f"Gospel Receptivity pour {user.name}: "
+                f"religious={religious_score:.3f} ({self.weight_religious:.0%}), "
                 f"sentiment={sentiment_score:.3f} ({self.weight_sentiment:.0%}) "
                 f"→ composite={composite_score:.3f}"
             )
@@ -165,6 +204,10 @@ class GospelReceptivityCompositeScorer(BaseScorer):
         except ScoreCalculationError:
             raise
         except Exception as e:
+            logger.error(
+                f"❌ Erreur calcul score composite pour {user.name}: {str(e)}",
+                exc_info=True
+            )
             raise ScoreCalculationError(
                 self.name,
                 f"Erreur calcul score composite: {str(e)}",
@@ -175,6 +218,8 @@ class GospelReceptivityCompositeScorer(BaseScorer):
         """
         Valide que tous les composants requis sont disponibles.
         
+        ✅ AMÉLIORATION : Plus de logging pour debugging
+        
         Returns:
             Liste des composants manquants (vide si tout OK)
         """
@@ -183,7 +228,10 @@ class GospelReceptivityCompositeScorer(BaseScorer):
         for component in self.required_components:
             if component not in self._component_scores:
                 missing.append(component)
-                logger.warning(f"⚠ Composant manquant: {component}")
+                logger.warning(f"⚠️ Composant manquant: {component}")
+            elif self._component_scores[component] is None:
+                missing.append(component)
+                logger.warning(f"⚠️ Composant None: {component}")
         
         return missing
     
@@ -192,13 +240,6 @@ class GospelReceptivityCompositeScorer(BaseScorer):
         Calcul par somme pondérée (méthode par défaut).
         
         Formula: score = w1*religious + w2*sentiment
-        
-        Args:
-            religious: Score de religiosité
-            sentiment: Score de sentiment
-            
-        Returns:
-            Score composite
         """
         return (
             self.weight_religious * religious + 
@@ -210,13 +251,6 @@ class GospelReceptivityCompositeScorer(BaseScorer):
         Calcul par moyenne pondérée.
         
         Formula: score = (w1*religious + w2*sentiment) / (w1 + w2)
-        
-        Args:
-            religious: Score de religiosité
-            sentiment: Score de sentiment
-            
-        Returns:
-            Score composite
         """
         total_weight = self.weight_religious + self.weight_sentiment
         if total_weight == 0:
@@ -234,13 +268,6 @@ class GospelReceptivityCompositeScorer(BaseScorer):
         Formula: score = (religious^w1 * sentiment^w2)^(1/(w1+w2))
         
         Avantage: pénalise fortement si un composant est très faible.
-        
-        Args:
-            religious: Score de religiosité
-            sentiment: Score de sentiment
-            
-        Returns:
-            Score composite
         """
         # Gestion des valeurs nulles avec epsilon
         epsilon = 1e-6
@@ -269,15 +296,33 @@ class GospelReceptivityCompositeScorer(BaseScorer):
         """
         Fournit une analyse détaillée de la réceptivité à l'évangile.
         
-        Args:
-            user: DTO de l'utilisateur
-            posts: Liste des posts
-            
-        Returns:
-            Analyse complète avec composants et évaluation
+        ✅ AMÉLIORATION : Gère le cas où les dépendances ne sont pas injectées
         """
+        # ✅ Vérification préalable
+        if not self._dependencies_injected:
+            return {
+                'error': 'Dépendances non injectées',
+                'message': 'Appelez set_dependency_scores() avant get_receptivity_breakdown()',
+                'user_info': {
+                    'username': user.name,
+                    'bio_length': len(user.biography) if user.biography else 0,
+                    'total_posts': len(posts) if posts else 0
+                }
+            }
+        
         # Calcul du score composite
-        composite_score = self.calculate(user, posts)
+        try:
+            composite_score = self.calculate(user, posts)
+        except ScoreCalculationError as e:
+            return {
+                'error': 'Erreur calcul score',
+                'message': str(e),
+                'user_info': {
+                    'username': user.name,
+                    'bio_length': len(user.biography) if user.biography else 0,
+                    'total_posts': len(posts) if posts else 0
+                }
+            }
         
         # Extraction des scores des composants
         religious_score = self._component_scores.get('religious', 0.0)
@@ -341,15 +386,7 @@ class GospelReceptivityCompositeScorer(BaseScorer):
         }
     
     def _assess_receptivity_level(self, score: float) -> Dict[str, str]:
-        """
-        Évalue le niveau de réceptivité basé sur le score.
-        
-        Args:
-            score: Score composite
-            
-        Returns:
-            Dictionnaire avec niveau, label et description
-        """
+        """Évalue le niveau de réceptivité basé sur le score."""
         if score >= self.threshold_high:
             level = 'very_high'
             label = 'Réceptivité Très Élevée'
@@ -398,16 +435,7 @@ class GospelReceptivityCompositeScorer(BaseScorer):
     def _identify_strengths_weaknesses(self, 
                                       religious: float, 
                                       sentiment: float) -> tuple:
-        """
-        Identifie les forces et faiblesses du profil.
-        
-        Args:
-            religious: Score de religiosité
-            sentiment: Score de sentiment
-            
-        Returns:
-            Tuple (strengths, weaknesses)
-        """
+        """Identifie les forces et faiblesses du profil."""
         strengths = []
         weaknesses = []
         
@@ -461,17 +489,7 @@ class GospelReceptivityCompositeScorer(BaseScorer):
                                  composite: float, 
                                  religious: float, 
                                  sentiment: float) -> List[str]:
-        """
-        Génère des recommandations d'action basées sur les scores.
-        
-        Args:
-            composite: Score composite
-            religious: Score religieux
-            sentiment: Score de sentiment
-            
-        Returns:
-            Liste de recommandations
-        """
+        """Génère des recommandations d'action basées sur les scores."""
         recommendations = []
         
         # Recommandations selon le niveau global
@@ -540,8 +558,9 @@ class GospelReceptivityCompositeScorer(BaseScorer):
     
     def __repr__(self) -> str:
         return (
-            f"GospelReceptivityCompositeScorer("
+            f"GospelReceptivityScorer("
             f"religious={self.weight_religious:.1%}, "
             f"sentiment={self.weight_sentiment:.1%}, "
-            f"method={self.calculation_method})"
+            f"method={self.calculation_method}, "
+            f"dependencies_injected={self._dependencies_injected})"
         )
