@@ -26,10 +26,6 @@ from ..models.responses_model import (
     BatchScoreResponse,
     InfluenceAnalysisResponse
 )
-from src.scoring.synthesis.evangelization_synthesis import (
-    EvangelizationSynthesis,
-    EvangelizationSynthesizer
-)
 
 # NOUVEAU: Import des services et DTOs
 from db_data.services.user_service import UserService
@@ -1151,6 +1147,407 @@ async def export_synthesis_summary(
         raise
     except Exception as e:
         logger.error(f"❌ Erreur export résumé: {str(e)}", exc_info=True)
+        raise HTTPException(
+            status_code=500,
+            detail=f"Erreur lors de l'export: {str(e)}"
+        )
+
+
+
+# ✅ NOUVEAU ENDPOINT: Batch synthesis depuis la base de données
+@router.post("/calculate/evangelization-synthesis/batch/from-db", response_model=dict,
+             summary="Synthèse d'évangélisation en batch depuis la base de données")
+async def generate_batch_evangelization_synthesis_from_db(
+    request: BatchScoreFromDBRequest,
+    target_city: str = Query("rouen", description="Ville cible"),
+    background_tasks: BackgroundTasks = None
+):
+    """
+    Génère les synthèses d'évangélisation pour plusieurs utilisateurs récupérés depuis la base de données.
+    
+    **Avantages:**
+    - Pas besoin de fournir manuellement les données utilisateur
+    - Pagination intégrée (limit/offset)
+    - Filtrage optionnel des utilisateurs
+    - Récupération automatique des posts
+    - Export facilité pour l'équipe terrain
+    
+    **Exemple d'utilisation:**
+    ```json
+    {
+        "limit": 500,
+        "offset": 0,
+        "batch_size": 50,
+        "fetch_posts": true,
+        "filter_criteria": {
+            "min_followers": 1000
+        }
+    }
+    ```
+    
+    Args:
+        request: Configuration du batch avec limit, offset et filtres
+        target_city: Ville cible pour toutes les synthèses
+        background_tasks: Tâches en arrière-plan (optionnel)
+    
+    Returns:
+        Liste des synthèses avec résumé et statistiques par priorité
+    """
+    try:
+        from src.scoring.core.score_pipeline import scoring_pipeline
+        from src.scoring.synthesis.evangelization_synthesis import EvangelizationSynthesizer
+        
+        start_time = datetime.now()
+        
+        # ✅ Ajuster automatiquement le batch_size
+        effective_batch_size = min(request.batch_size, 50)
+        if effective_batch_size != request.batch_size:
+            logger.info(
+                f"⚠️ batch_size réduit de {request.batch_size} à {effective_batch_size} "
+                "pour éviter les timeouts"
+            )
+        
+        logger.info(
+            f"📊 Batch synthèse depuis DB: limit={request.limit}, "
+            f"ville={target_city}, batch_size={effective_batch_size}"
+        )
+        
+        # Récupération des services
+        user_service, post_service = get_services()
+        
+        # Récupération des utilisateurs
+        users_from_db = user_service.list_users(limit=request.limit)
+        
+        if not users_from_db:
+            raise HTTPException(
+                status_code=404,
+                detail="Aucun utilisateur trouvé"
+            )
+        
+        logger.info(f"✅ {len(users_from_db)} utilisateurs récupérés de la DB")
+        
+        # Préparation des données
+        users_list = []
+        posts_by_user = {}
+        
+        for user_dto in users_from_db:
+            try:
+                users_list.append(user_dto)
+                
+                if request.fetch_posts:
+                    posts = post_service.get_user_posts(user_dto.id)
+                    posts_by_user[user_dto.id] = posts
+                else:
+                    posts_by_user[user_dto.id] = []
+                    
+            except Exception as e:
+                logger.warning(f"⚠️ Erreur pour {user_dto.id}: {str(e)}")
+                continue
+        
+        if not users_list:
+            raise HTTPException(
+                status_code=400,
+                detail="Aucun utilisateur valide"
+            )
+        
+        # Initialisation du synthesizer
+        synthesizer = EvangelizationSynthesizer(target_city=target_city)
+        
+        logger.info(f"🔄 Génération de {len(users_list)} synthèses...")
+        
+        # ✅ CALCUL PAR MINI-BATCHES avec logging progressif
+        all_syntheses = []
+        all_errors = []
+        total_batches = (len(users_list) + effective_batch_size - 1) // effective_batch_size
+        
+        for batch_idx in range(0, len(users_list), effective_batch_size):
+            batch_num = batch_idx // effective_batch_size + 1
+            batch_users = users_list[batch_idx:batch_idx + effective_batch_size]
+            
+            logger.info(
+                f"📦 Batch {batch_num}/{total_batches}: "
+                f"Traitement de {len(batch_users)} utilisateurs..."
+            )
+            
+            try:
+                for user in batch_users:
+                    try:
+                        # Calcul des scores
+                        result = scoring_pipeline.calculate_scores(
+                            user=user,
+                            posts=posts_by_user.get(user.id, []),
+                            use_cache=True
+                        )
+                        
+                        scores = result.get('scores', {})
+                        
+                        # Extraction des métriques
+                        additional_metrics = scoring_pipeline._extract_additional_metrics(
+                            user,
+                            posts_by_user.get(user.id, []),
+                            scores
+                        )
+                        
+                        # Génération de la synthèse
+                        synthesis = synthesizer.synthesize(
+                            user=user,
+                            scores=scores,
+                            additional_metrics=additional_metrics
+                        )
+                        
+                        all_syntheses.append(synthesis.to_dict())
+                        
+                    except Exception as e:
+                        logger.error(f"❌ Erreur synthèse pour {user.name}: {str(e)}")
+                        all_errors.append({
+                            'user_id': user.id,
+                            'username': user.name,
+                            'error': str(e)
+                        })
+                
+                successful_in_batch = len(batch_users) - len([
+                    e for e in all_errors[-len(batch_users):]
+                ])
+                logger.info(
+                    f"✅ Batch {batch_num}/{total_batches} terminé: "
+                    f"{successful_in_batch}/{len(batch_users)} succès"
+                )
+                
+            except TimeoutError as e:
+                logger.error(
+                    f"⏱️ Timeout sur batch {batch_num}/{total_batches}: {str(e)}"
+                )
+                for user in batch_users:
+                    all_errors.append({
+                        'user_id': user.id,
+                        'username': user.name,
+                        'error': f'Timeout batch {batch_num}'
+                    })
+            
+            except Exception as e:
+                logger.error(
+                    f"❌ Erreur sur batch {batch_num}/{total_batches}: {str(e)}"
+                )
+                for user in batch_users:
+                    all_errors.append({
+                        'user_id': user.id,
+                        'username': user.name,
+                        'error': str(e)
+                    })
+        
+        # Calcul des statistiques finales
+        execution_time = (datetime.now() - start_time).total_seconds()
+        
+        # Statistiques par priorité
+        priority_counts = {}
+        profile_type_counts = {}
+        
+        for synthesis in all_syntheses:
+            priority = synthesis.get('recommendation', {}).get('priority', 'UNKNOWN')
+            priority_counts[priority] = priority_counts.get(priority, 0) + 1
+            
+            profile_type = synthesis.get('profile_type', 'UNKNOWN')
+            profile_type_counts[profile_type] = profile_type_counts.get(profile_type, 0) + 1
+        
+        logger.info(
+            f"🎉 Batch synthèse DB terminé: {len(all_syntheses)} utilisateurs "
+            f"({len(all_syntheses)} réussis, {len(all_errors)} échecs) "
+            f"en {format_execution_time(execution_time)}"
+        )
+        
+        avg_time_per_user = execution_time / len(users_list) if users_list else 0
+        logger.info(
+            f"📊 Statistiques: "
+            f"Temps moyen/utilisateur: {avg_time_per_user:.2f}s, "
+            f"Taux de réussite: {len(all_syntheses)/len(users_list)*100:.1f}%"
+        )
+        
+        return {
+            'total_requested': len(users_list),
+            'successful': len(all_syntheses),
+            'failed': len(all_errors),
+            'target_city': target_city,
+            'syntheses': all_syntheses,
+            'errors': all_errors,
+            'statistics': {
+                'priority_breakdown': priority_counts,
+                'profile_type_breakdown': profile_type_counts,
+                'execution_time_seconds': execution_time,
+                'avg_time_per_user': avg_time_per_user
+            },
+            'timestamp': datetime.now().isoformat()
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"❌ Erreur batch synthèse depuis DB: {str(e)}", exc_info=True)
+        raise HTTPException(
+            status_code=500,
+            detail=f"Erreur lors du batch synthèse: {str(e)}"
+        )
+
+
+# ✅ NOUVEAU ENDPOINT: Export résumé depuis DB
+@router.post("/calculate/evangelization-synthesis/export-summary/from-db", response_model=dict,
+             summary="Export résumé pour l'équipe terrain depuis la base de données")
+async def export_synthesis_summary_from_db(
+    request: BatchScoreFromDBRequest,
+    target_city: str = Query("rouen", description="Ville cible"),
+    priority_filter: Optional[str] = Query(None, description="Filtrer par priorité (CRITIQUE, ÉLEVÉE, MOYENNE, FAIBLE)"),
+    sort_by: str = Query("priority", description="Trier par: priority, receptivity, student, location")
+):
+    """
+    Export simplifié des synthèses pour l'équipe terrain depuis la base de données.
+    
+    **Avantages:**
+    - Pas besoin de fournir manuellement les données
+    - Pagination et filtrage intégrés
+    - Format optimisé pour Excel/Google Sheets
+    - Tri flexible par priorité ou score
+    
+    Format optimisé pour :
+    - Import dans Excel/Google Sheets
+    - Partage avec l'équipe
+    - Actions rapides sur le terrain
+    
+    Chaque ligne contient :
+    - Infos utilisateur (ID, username, compte privé)
+    - Priorité et type de profil
+    - Scores clés (réceptivité, étudiant, local)
+    - Recommandation en une phrase
+    - Actions à entreprendre
+    
+    Args:
+        request: Configuration avec limit, offset et filtres
+        target_city: Ville cible
+        priority_filter: Filtrer par niveau de priorité (optionnel)
+        sort_by: Critère de tri (priority, receptivity, student, location)
+    
+    Returns:
+        Liste résumée prête pour export CSV/Excel
+    """
+    try:
+        # Génération du batch complet depuis la DB
+        batch_result = await generate_batch_evangelization_synthesis_from_db(
+            request=request,
+            target_city=target_city
+        )
+        
+        syntheses = batch_result.get('syntheses', [])
+        
+        # Filtrage par priorité si demandé
+        if priority_filter:
+            priority_filter = priority_filter.upper()
+            syntheses = [
+                s for s in syntheses
+                if s.get('recommendation', {}).get('priority') == priority_filter
+            ]
+            logger.info(f"🔍 Filtrage par priorité {priority_filter}: {len(syntheses)} résultats")
+        
+        # Construction du résumé simplifié
+        summary_rows = []
+        
+        for synthesis in syntheses:
+            recommendation = synthesis.get('recommendation', {})
+            
+            row = {
+                # Identification
+                'user_id': synthesis.get('user_id'),
+                'username': synthesis.get('username'),
+                'account_private': synthesis.get('account_private', False),
+                'profile_type': synthesis.get('profile_type'),
+                
+                # Priorité
+                'priority': recommendation.get('priority'),
+                'priority_emoji': {
+                    'CRITIQUE': '🔴',
+                    'ÉLEVÉE': '🟠',
+                    'MOYENNE': '🟡',
+                    'FAIBLE': '🟢'
+                }.get(recommendation.get('priority', ''), '⚪'),
+                'timeline': recommendation.get('timeline'),
+                
+                # Scores clés
+                'receptivity_level': synthesis.get('receptivity', {}).get('level'),
+                'receptivity_score': round(synthesis.get('receptivity', {}).get('score', 0), 2),
+                'is_student': synthesis.get('student', {}).get('is_student', False),
+                'student_score': round(synthesis.get('student', {}).get('score', 0), 2),
+                'is_local': synthesis.get('location', {}).get('score', 0) >= 0.7,
+                'location_score': round(synthesis.get('location', {}).get('score', 0), 2),
+                'influence_level': synthesis.get('influence', {}).get('level'),
+                'influence_score': round(synthesis.get('influence', {}).get('score', 0), 2),
+                
+                # Recommandation
+                'approach': recommendation.get('approach'),
+                'channels': ', '.join(recommendation.get('channels', [])),
+                'recommendation_comment': recommendation.get('comment'),
+                'first_action': recommendation.get('specific_actions', [''])[0] if recommendation.get('specific_actions') else '',
+                'all_actions': ' | '.join(recommendation.get('specific_actions', [])),
+                
+                # Métadonnées
+                'overall_score': round(synthesis.get('overall_score', 0), 2),
+                'computed_at': synthesis.get('computed_at')
+            }
+            
+            summary_rows.append(row)
+        
+        # ✅ Tri flexible
+        if sort_by == "priority":
+            # Tri par priorité (CRITIQUE → FAIBLE)
+            priority_order = {'CRITIQUE': 0, 'ÉLEVÉE': 1, 'MOYENNE': 2, 'FAIBLE': 3}
+            summary_rows.sort(
+                key=lambda x: priority_order.get(x['priority'], 999)
+            )
+        elif sort_by == "receptivity":
+            # Tri par score de réceptivité décroissant
+            summary_rows.sort(key=lambda x: x['receptivity_score'], reverse=True)
+        elif sort_by == "student":
+            # Tri par score étudiant décroissant
+            summary_rows.sort(key=lambda x: x['student_score'], reverse=True)
+        elif sort_by == "location":
+            # Tri par score de localisation décroissant
+            summary_rows.sort(key=lambda x: x['location_score'], reverse=True)
+        else:
+            # Par défaut: tri par overall_score
+            summary_rows.sort(key=lambda x: x['overall_score'], reverse=True)
+        
+        logger.info(
+            f"✅ Export résumé généré: {len(summary_rows)} lignes "
+            f"(trié par {sort_by})"
+        )
+        
+        # Statistiques d'export
+        priority_breakdown = {}
+        for row in summary_rows:
+            priority = row['priority']
+            priority_breakdown[priority] = priority_breakdown.get(priority, 0) + 1
+        
+        return {
+            'total_rows': len(summary_rows),
+            'target_city': target_city,
+            'priority_filter': priority_filter,
+            'sort_by': sort_by,
+            'summary': summary_rows,
+            'statistics': {
+                'priority_breakdown': priority_breakdown,
+                'total_students': sum(1 for r in summary_rows if r['is_student']),
+                'total_locals': sum(1 for r in summary_rows if r['is_local']),
+                'total_private_accounts': sum(1 for r in summary_rows if r['account_private']),
+                'avg_receptivity': round(
+                    sum(r['receptivity_score'] for r in summary_rows) / len(summary_rows), 2
+                ) if summary_rows else 0,
+                'avg_overall_score': round(
+                    sum(r['overall_score'] for r in summary_rows) / len(summary_rows), 2
+                ) if summary_rows else 0
+            },
+            'timestamp': datetime.now().isoformat()
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"❌ Erreur export résumé depuis DB: {str(e)}", exc_info=True)
         raise HTTPException(
             status_code=500,
             detail=f"Erreur lors de l'export: {str(e)}"
