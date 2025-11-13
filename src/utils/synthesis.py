@@ -11,6 +11,14 @@ from typing import Dict, Any, Optional, List
 from dataclasses import dataclass, asdict
 from enum import Enum
 import logging
+import numpy as np
+
+import pandas as pd
+from io import BytesIO, StringIO
+from fastapi.responses import StreamingResponse
+import numpy as np
+from typing import List, Dict, Any
+from datetime import datetime
 
 from db_data.models.user.user_entity_dto import UserEntityDTO
 
@@ -77,6 +85,7 @@ class ReceptivityAssessment:
             )
         
         return ReceptivityAssessment(score=score, level=level, comment=comment)
+    
 
 
 @dataclass
@@ -424,3 +433,174 @@ class EvangelizationSynthesis:
         }
 
 
+def convert_numpy_types(obj):
+    """Convertit récursivement les types NumPy en types Python natifs."""
+    if isinstance(obj, dict):
+        return {k: convert_numpy_types(v) for k, v in obj.items()}
+    elif isinstance(obj, list):
+        return [convert_numpy_types(item) for item in obj]
+    elif isinstance(obj, np.bool_):
+        return bool(obj)
+    elif isinstance(obj, np.integer):
+        return int(obj)
+    elif isinstance(obj, np.floating):
+        return float(obj)
+    elif isinstance(obj, np.ndarray):
+        return obj.tolist()
+    return obj
+
+
+
+
+
+def sanitize_for_dataframe(data: Any) -> Any:
+    """Convertit les types NumPy en types Python natifs pour DataFrame."""
+    if isinstance(data, dict):
+        return {k: sanitize_for_dataframe(v) for k, v in data.items()}
+    elif isinstance(data, (list, tuple)):
+        return [sanitize_for_dataframe(item) for item in data]
+    elif isinstance(data, (np.bool_, np.bool)):
+        return bool(data)
+    elif isinstance(data, np.integer):
+        return int(data)
+    elif isinstance(data, np.floating):
+        return float(data)
+    elif isinstance(data, np.ndarray):
+        return data.tolist()
+    elif pd.isna(data):
+        return None
+    return data
+
+
+def create_csv_response(data: List[Dict], filename: str = "export.csv") -> StreamingResponse:
+    """
+    Crée une réponse FastAPI avec un fichier CSV.
+    
+    Args:
+        data: Liste de dictionnaires à exporter
+        filename: Nom du fichier CSV
+    
+    Returns:
+        StreamingResponse avec le CSV
+    """
+    # Sanitize data
+    sanitized_data = [sanitize_for_dataframe(row) for row in data]
+    
+    # Créer DataFrame
+    df = pd.DataFrame(sanitized_data)
+    
+    # Convertir en CSV
+    output = StringIO()
+    df.to_csv(output, index=False, encoding='utf-8-sig')  # utf-8-sig pour Excel
+    output.seek(0)
+    
+    return StreamingResponse(
+        iter([output.getvalue()]),
+        media_type="text/csv",
+        headers={
+            "Content-Disposition": f"attachment; filename={filename}",
+            "Content-Type": "text/csv; charset=utf-8"
+        }
+    )
+
+
+def create_excel_response(
+    data: List[Dict], 
+    filename: str = "export.xlsx",
+    sheet_name: str = "Données"
+) -> StreamingResponse:
+    """
+    Crée une réponse FastAPI avec un fichier Excel.
+    
+    Args:
+        data: Liste de dictionnaires à exporter
+        filename: Nom du fichier Excel
+        sheet_name: Nom de la feuille Excel
+    
+    Returns:
+        StreamingResponse avec le fichier Excel
+    """
+    # Sanitize data
+    sanitized_data = [sanitize_for_dataframe(row) for row in data]
+    
+    # Créer DataFrame
+    df = pd.DataFrame(sanitized_data)
+    
+    # Créer buffer Excel
+    output = BytesIO()
+    
+    with pd.ExcelWriter(output, engine='openpyxl') as writer:
+        df.to_excel(writer, sheet_name=sheet_name, index=False)
+        
+        # Optionnel: Auto-ajuster les colonnes
+        worksheet = writer.sheets[sheet_name]
+        for column in worksheet.columns:
+            max_length = 0
+            column_letter = column[0].column_letter
+            for cell in column:
+                try:
+                    if len(str(cell.value)) > max_length:
+                        max_length = len(str(cell.value))
+                except:
+                    pass
+            adjusted_width = min(max_length + 2, 50)
+            worksheet.column_dimensions[column_letter].width = adjusted_width
+    
+    output.seek(0)
+    
+    return StreamingResponse(
+        output,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={
+            "Content-Disposition": f"attachment; filename={filename}",
+        }
+    )
+
+
+def create_multi_sheet_excel(
+    sheets_data: Dict[str, List[Dict]], 
+    filename: str = "export_multi.xlsx"
+) -> StreamingResponse:
+    """
+    Crée un fichier Excel avec plusieurs feuilles.
+    
+    Args:
+        sheets_data: Dictionnaire {nom_feuille: liste_de_données}
+        filename: Nom du fichier Excel
+    
+    Returns:
+        StreamingResponse avec le fichier Excel multi-feuilles
+    """
+    output = BytesIO()
+    
+    with pd.ExcelWriter(output, engine='openpyxl') as writer:
+        for sheet_name, data in sheets_data.items():
+            # Sanitize data
+            sanitized_data = [sanitize_for_dataframe(row) for row in data]
+            df = pd.DataFrame(sanitized_data)
+            
+            df.to_excel(writer, sheet_name=sheet_name, index=False)
+            
+            # Auto-ajuster colonnes
+            worksheet = writer.sheets[sheet_name]
+            for column in worksheet.columns:
+                max_length = 0
+                column_letter = column[0].column_letter
+                for cell in column:
+                    try:
+                        if len(str(cell.value)) > max_length:
+                            max_length = len(str(cell.value))
+                    except:
+                        pass
+                adjusted_width = min(max_length + 2, 50)
+                worksheet.column_dimensions[column_letter].width = adjusted_width
+    
+    output.seek(0)
+    
+    return StreamingResponse(
+        output,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={
+            "Content-Disposition": f"attachment; filename={filename}",
+        }
+    )

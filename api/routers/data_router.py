@@ -6,7 +6,9 @@ Utilise les services UserService et PostService pour une architecture propre.
 from fastapi import APIRouter, HTTPException, Query
 from typing import Optional
 import logging
-import os
+
+# ✅ IMPORT DE LA CONFIG CENTRALISÉE
+from db_data.database import get_database_config
 
 from db_data.loader.data_loader import InstagramDataLoader, LoaderConfig, DatabaseConfig
 from db_data.services.user_service import UserService
@@ -29,14 +31,26 @@ router = APIRouter(
 # ===============================
 
 def init_services():
-    """Initialise les services avec la configuration de la DB."""
+    """
+    Initialise les services avec la configuration centralisée.
+    Utilise database.py pour une configuration unique.
+    """
+    # ✅ UTILISER LA CONFIG CENTRALISÉE
+    db_config_dict = get_database_config()
+    
     db_config = DatabaseConfig(
-        type=os.getenv('DB_TYPE', 'postgresql'),
-        host=os.getenv('DB_HOST', 'localhost'),
-        port=int(os.getenv('DB_PORT', '5432')),
-        database=os.getenv('DB_NAME', 'instagram_analyzer'),
-        username=os.getenv('DB_USER', 'postgres'),
-        password=os.getenv('DB_PASSWORD', 'Sam7Zou2')
+        type=db_config_dict['type'],
+        host=db_config_dict['host'],
+        port=db_config_dict['port'],
+        database=db_config_dict['database'],
+        username=db_config_dict['username'],
+        password=db_config_dict['password']
+    )
+    
+    logger.info(
+        f"🔌 Connexion DB configurée: "
+        f"{db_config.database}@{db_config.host}:{db_config.port} "
+        f"(user: {db_config.username})"
     )
     
     loader_config = LoaderConfig(
@@ -54,16 +68,15 @@ def init_services():
         repository=PostRepository(data_loader=data_loader)
     )
     
-    # Initialiser aussi le loader pour les hobbies
     return user_service, post_service, data_loader
 
 
 # Initialisation au démarrage
 try:
     _user_service, _post_service, _loader = init_services()
-    logger.info("✅ Services de données initialisés")
+    logger.info("✅ Services de données initialisés avec succès")
 except Exception as e:
-    logger.error(f"❌ Erreur initialisation services: {e}")
+    logger.error(f"❌ Erreur initialisation services: {e}", exc_info=True)
     _user_service = None
     _post_service = None
     _loader = None
@@ -89,7 +102,7 @@ def get_all_users(
             "data": [user.dict() for user in users]
         }
     except Exception as e:
-        logger.error(f"❌ Erreur: {e}")
+        logger.error(f"❌ Erreur: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
 
 
@@ -109,7 +122,7 @@ def get_user_by_id(user_id: str):
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"❌ Erreur: {e}")
+        logger.error(f"❌ Erreur: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
 
 
@@ -140,7 +153,7 @@ def get_user_followers(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"❌ Erreur: {e}")
+        logger.error(f"❌ Erreur: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
 
 
@@ -171,7 +184,7 @@ def get_user_followings(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"❌ Erreur: {e}")
+        logger.error(f"❌ Erreur: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
 
 
@@ -206,10 +219,8 @@ def get_user_posts(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"❌ Erreur: {e}")
+        logger.error(f"❌ Erreur: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
-
-
 
 
 # ===============================
@@ -232,7 +243,47 @@ def get_top_users(
             "data": [user.dict() for user in top_users]
         }
     except Exception as e:
-        logger.error(f"❌ Erreur: {e}")
+        logger.error(f"❌ Erreur: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
 
 
+# ===============================
+# 🔍 ROUTE DE DIAGNOSTIC
+# ===============================
+
+@router.get("/health", summary="Vérification de l'état des services")
+def health_check():
+    """Vérifie l'état des services et de la connexion DB."""
+    try:
+        db_config_dict = get_database_config()
+        
+        status = {
+            "services": {
+                "user_service": _user_service is not None,
+                "post_service": _post_service is not None,
+                "data_loader": _loader is not None
+            },
+            "database": {
+                "type": db_config_dict['type'],
+                "host": db_config_dict['host'],
+                "port": db_config_dict['port'],
+                "database": db_config_dict['database'],
+                "username": db_config_dict['username']
+                # ⚠️ Ne jamais exposer le password dans une API!
+            }
+        }
+        
+        # Test de connexion simple
+        if _user_service:
+            try:
+                test_users = _user_service.list_users(limit=1)
+                status["database"]["connection"] = "OK"
+                status["database"]["test_query"] = "SUCCESS"
+            except Exception as e:
+                status["database"]["connection"] = "ERROR"
+                status["database"]["error"] = str(e)
+        
+        return status
+    except Exception as e:
+        logger.error(f"❌ Health check error: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))

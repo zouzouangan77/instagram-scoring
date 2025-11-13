@@ -13,20 +13,57 @@ import logging
 import psycopg2
 from psycopg2.extras import RealDictCursor
 import sqlite3
-
 from dataclasses import dataclass
+import os
+
+# Import de la configuration centralisée
+try:
+    from database import get_database_config
+    HAS_CENTRALIZED_CONFIG = True
+except ImportError:
+    HAS_CENTRALIZED_CONFIG = False
+    logging.warning("Configuration centralisée non disponible, utilisation des variables d'environnement")
 
 
 @dataclass
 class DatabaseConfig:
     """Configuration pour la connexion à la base de données."""
-    type: str = 'postgresql'  # postgresql, sqlite
+    type: str = 'postgresql'
     host: str = 'localhost'
-    port: int = 5432
-    database: str = 'instagram_analyzer'
+    port: int = 5434
+    database: str = 'instagram_scoring'
     username: str = 'postgres'
-    password: str = 'Sam7Zou2'
+    password: str = 'postgres'
     sqlite_path: str = 'instagram.db'
+    
+    @classmethod
+    def from_env(cls):
+        """
+        Crée une configuration depuis les variables d'environnement.
+        Utilise la config centralisée si disponible.
+        """
+        if HAS_CENTRALIZED_CONFIG:
+            config_dict = get_database_config()
+            # ✅ CORRECTION: S'assurer que tous les champs requis sont présents
+            return cls(
+                type=config_dict.get('type', 'postgresql'),
+                host=config_dict.get('host', 'localhost'),
+                port=config_dict.get('port', 5434),
+                database=config_dict.get('database', 'instagram_scoring'),
+                username=config_dict.get('username', 'postgres'),
+                password=config_dict.get('password', 'postgres'),
+                sqlite_path=config_dict.get('sqlite_path', 'instagram.db')
+            )
+        else:
+            return cls(
+                type=os.environ.get('DB_TYPE', 'postgresql'),
+                host=os.environ.get('DB_HOST', 'localhost'),
+                port=int(os.environ.get('DB_PORT', 5434)),
+                database=os.environ.get('DB_NAME', 'instagram_scoring'),
+                username=os.environ.get('DB_USER', 'postgres'),
+                password=os.environ.get('DB_PASSWORD', 'postgres'),
+                sqlite_path=os.environ.get('SQLITE_PATH', 'instagram.db')
+            )
 
 
 @dataclass
@@ -42,7 +79,7 @@ class LoaderConfig:
 
     def __post_init__(self):
         if self.database is None:
-            self.database = DatabaseConfig()
+            self.database = DatabaseConfig.from_env()
 
 
 class InstagramDataLoader:
@@ -86,7 +123,12 @@ class InstagramDataLoader:
         self._last_query_time = None
         self._connection_pool = {}
 
-        self.log_info("InstagramDataLoader initialisé")
+        # ✅ LOG DIAGNOSTIQUE: Afficher la config utilisée
+        self.log_info(
+            f"InstagramDataLoader initialisé - "
+            f"DB: {self.config.database.database}@{self.config.database.host}:{self.config.database.port} "
+            f"User: {self.config.database.username}"
+        )
 
     def _setup_logger(self) -> logging.Logger:
         """Configure le logger pour le loader."""
@@ -118,25 +160,37 @@ class InstagramDataLoader:
     def _load_from_postgresql(self, query: str, db_config: Dict, params: Optional[Tuple] = None) -> List[Dict[str, Any]]:
         """Charge depuis PostgreSQL"""
         try:
+            # ✅ LOG DIAGNOSTIQUE: Afficher la connexion tentée (sans le mot de passe!)
+            self.log_info(
+                f"Connexion PostgreSQL - "
+                f"Host: {db_config['host']}:{db_config['port']} "
+                f"DB: {db_config['database']} "
+                f"User: {db_config['username']}"
+            )
+            
             conn = psycopg2.connect(
                 host=db_config['host'],
                 port=db_config['port'],
                 database=db_config['database'],
                 user=db_config['username'],
                 password=db_config['password'],
-                connect_timeout=self.config.timeout_seconds
+                connect_timeout=self.config.timeout_seconds,
+                #options='-c client_encoding=LATIN1'  # ✅ Support encodage non-UTF8
             )
 
             with conn.cursor(cursor_factory=RealDictCursor) as cursor:
-
                 cursor.execute(query, params or ())
                 results = cursor.fetchall()
                 datas = [dict(row) for row in results]
 
             conn.close()
-
+            
+            self.log_info(f"Requête réussie - {len(datas)} résultats")
             return datas
 
+        except psycopg2.OperationalError as e:
+            self.log_error(f"Erreur de connexion PostgreSQL: {e}")
+            raise
         except Exception as e:
             self.log_error(f"Erreur PostgreSQL: {e}")
             raise
@@ -167,15 +221,24 @@ class InstagramDataLoader:
 
         Args:
             query: Requête SQL
-            db_config: Configuration de la base de données
+            db_config: Configuration de la base de données (si None, utilise self.config.database)
             params: Paramètres pour la requête préparée
 
         Returns:
             Liste des utilisateurs Instagram
         """
         try:
-
-            db_config = db_config or self.config.database.__dict__
+            # ✅ CORRECTION: Utiliser la config correctement
+            if db_config is None:
+                db_config = {
+                    'type': self.config.database.type,
+                    'host': self.config.database.host,
+                    'port': self.config.database.port,
+                    'database': self.config.database.database,
+                    'username': self.config.database.username,
+                    'password': self.config.database.password,
+                    'sqlite_path': self.config.database.sqlite_path
+                }
 
             if db_config.get('type') == 'postgresql':
                 return self._load_from_postgresql(query, db_config, params)

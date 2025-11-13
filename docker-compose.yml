@@ -1,0 +1,55 @@
+version: '3.9'
+
+services:
+  # PostgreSQL avec volume restauré
+  postgres:
+    image: postgres:17-alpine
+    container_name: instagram_scoring_db
+    environment:
+      # ⚠️ Utilise les MÊMES identifiants que dans ton backup
+      POSTGRES_DB: instagram_scraping_db
+      POSTGRES_USER: user-app-insta
+      POSTGRES_PASSWORD: AedrtPOKD14
+    volumes:
+      # Volume restauré depuis le backup
+      - instagram-scraping-postgres-data:/var/lib/postgresql/data
+    ports:
+      - "5434:5432"  # Port local (différent du 15434 existant)
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U user-app-insta -d instagram_scraping_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - instagram_network
+    restart: unless-stopped
+
+  # Redis
+  redis:
+    image: redis:7-alpine
+    container_name: instagram_scoring_redis
+    command: redis-server --appendonly yes --maxmemory 2gb --maxmemory-policy allkeys-lru
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    networks:
+      - instagram_network
+    restart: unless-stopped
+
+volumes:
+  # Volume restauré depuis le backup
+  instagram-scraping-postgres-data:
+    external: true  # Créé manuellement par le script de restauration
+  
+  # Nouveau volume pour Redis
+  redis_data:
+
+networks:
+  instagram_network:
+    driver: bridge

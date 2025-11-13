@@ -13,7 +13,10 @@ from typing import List, Optional
 import logging
 from datetime import datetime
 
+
+from db_data.database import get_database_config
 from src.utils.monitoring import format_execution_time
+from src.utils.synthesis import convert_numpy_types, create_csv_response, create_excel_response, create_multi_sheet_excel
 
 from ..models.requests_model import (
     BatchScoreFromDBRequest,
@@ -46,13 +49,21 @@ def get_services():
     """Factory pour créer les services (à adapter selon votre setup)."""
     import os
     
+    db_config_dict = get_database_config()
+    
     db_config = DatabaseConfig(
-        type=os.getenv('DB_TYPE', 'postgresql'),
-        host=os.getenv('DB_HOST', 'localhost'),
-        port=int(os.getenv('DB_PORT', '5432')),
-        database=os.getenv('DB_NAME', 'instagram_analyzer'),
-        username=os.getenv('DB_USER', 'postgres'),
-        password=os.getenv('DB_PASSWORD', 'Sam7Zou2')
+        type=db_config_dict['type'],
+        host=db_config_dict['host'],
+        port=db_config_dict['port'],
+        database=db_config_dict['database'],
+        username=db_config_dict['username'],
+        password=db_config_dict['password']
+    )
+    
+    logger.info(
+        f"🔌 Connexion DB configurée: "
+        f"{db_config.database}@{db_config.host}:{db_config.port} "
+        f"(user: {db_config.username})"
     )
     
     loader_config = LoaderConfig(
@@ -70,7 +81,7 @@ def get_services():
         repository=PostRepository(data_loader=data_loader)
     )
     
-    return user_service, post_service
+    return user_service, post_service,
 
 
 def resolve_user_and_posts(user_input: UserDataInput) -> tuple:
@@ -1135,13 +1146,14 @@ async def export_synthesis_summary(
         
         logger.info(f"✅ Export résumé généré: {len(summary_rows)} lignes")
         
-        return {
+        result = {
             'total_rows': len(summary_rows),
             'target_city': target_city,
             'priority_filter': priority_filter,
             'summary': summary_rows,
             'timestamp': datetime.now().isoformat()
         }
+        return convert_numpy_types(result)
         
     except HTTPException:
         raise
@@ -1551,4 +1563,215 @@ async def export_synthesis_summary_from_db(
         raise HTTPException(
             status_code=500,
             detail=f"Erreur lors de l'export: {str(e)}"
+        )
+
+
+@router.get("/calculate/evangelization-synthesis/export-csv",
+            summary="Export CSV des synthèses")
+async def export_synthesis_csv(
+    target_city: str = Query("rouen", description="Ville cible"),
+    priority_filter: Optional[str] = Query(None, description="Filtrer par priorité"),
+    limit: int = Query(500, description="Nombre max d'utilisateurs")
+):
+    """
+    **Télécharge un fichier CSV** avec les synthèses d'évangélisation.
+    
+    Format optimisé pour Excel/Google Sheets avec :
+    - Encodage UTF-8 avec BOM (compatible Excel)
+    - Toutes les colonnes pertinentes
+    - Emojis de priorité
+    
+    **Usage :**
+```
+    GET /api/scoring/calculate/evangelization-synthesis/export-csv?target_city=toulouse&priority_filter=CRITIQUE
+```
+    
+    Returns:
+        Fichier CSV téléchargeable
+    """
+    try:
+        # Récupérer les données
+        request = BatchScoreFromDBRequest(
+            limit=limit, 
+            fetch_posts=True,
+            batch_size=50
+        )
+        
+        result = await export_synthesis_summary_from_db(
+            request=request,
+            target_city=target_city,
+            priority_filter=priority_filter
+        )
+        
+        summary_rows = result['summary']
+        
+        if not summary_rows:
+            raise HTTPException(
+                status_code=404,
+                detail="Aucune donnée à exporter"
+            )
+        
+        # Générer le nom de fichier
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        priority_suffix = f"_{priority_filter.lower()}" if priority_filter else ""
+        filename = f"evangelisation_{target_city}{priority_suffix}_{timestamp}.csv"
+        
+        logger.info(f"📥 Export CSV: {len(summary_rows)} lignes → {filename}")
+        
+        return create_csv_response(summary_rows, filename)
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"❌ Erreur export CSV: {str(e)}", exc_info=True)
+        raise HTTPException(
+            status_code=500,
+            detail=f"Erreur lors de l'export CSV: {str(e)}"
+        )
+
+
+@router.get("/calculate/evangelization-synthesis/export-excel",
+            summary="Export Excel des synthèses")
+async def export_synthesis_excel(
+    target_city: str = Query("rouen", description="Ville cible"),
+    priority_filter: Optional[str] = Query(None, description="Filtrer par priorité"),
+    limit: int = Query(500, description="Nombre max d'utilisateurs")
+):
+    """
+    **Télécharge un fichier Excel** avec les synthèses d'évangélisation.
+    
+    Avantages par rapport au CSV :
+    - Colonnes auto-ajustées
+    - Format .xlsx natif
+    - Meilleure compatibilité
+    
+    **Usage :**
+```
+    GET /api/scoring/calculate/evangelization-synthesis/export-excel?target_city=rouen&priority_filter=ÉLEVÉE
+```
+    
+    Returns:
+        Fichier Excel (.xlsx) téléchargeable
+    """
+    try:
+        # Récupérer les données
+        request = BatchScoreFromDBRequest(
+            limit=limit, 
+            fetch_posts=True,
+            batch_size=50
+        )
+        
+        result = await export_synthesis_summary_from_db(
+            request=request,
+            target_city=target_city,
+            priority_filter=priority_filter
+        )
+        
+        summary_rows = result['summary']
+        
+        if not summary_rows:
+            raise HTTPException(
+                status_code=404,
+                detail="Aucune donnée à exporter"
+            )
+        
+        # Générer le nom de fichier
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        priority_suffix = f"_{priority_filter.lower()}" if priority_filter else ""
+        filename = f"evangelisation_{target_city}{priority_suffix}_{timestamp}.xlsx"
+        
+        logger.info(f"📥 Export Excel: {len(summary_rows)} lignes → {filename}")
+        
+        return create_excel_response(
+            summary_rows, 
+            filename, 
+            sheet_name="Synthèses"
+        )
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"❌ Erreur export Excel: {str(e)}", exc_info=True)
+        raise HTTPException(
+            status_code=500,
+            detail=f"Erreur lors de l'export Excel: {str(e)}"
+        )
+
+
+@router.get("/calculate/evangelization-synthesis/export-excel-complet",
+            summary="Export Excel multi-feuilles complet")
+async def export_synthesis_excel_complet(
+    target_city: str = Query("rouen", description="Ville cible"),
+    limit: int = Query(500, description="Nombre max d'utilisateurs")
+):
+    """
+    **Télécharge un fichier Excel multi-feuilles** avec séparation par priorité.
+    
+    **Feuilles créées :**
+    - 🔴 CRITIQUE : Contacts urgents (24-48h)
+    - 🟠 ÉLEVÉE : Contacts rapides (1 semaine)
+    - 🟡 MOYENNE : Contacts planifiés (1 mois)
+    - 🟢 FAIBLE : Suivi progressif
+    - 📊 Tous : Vue d'ensemble
+    
+    **Usage :**
+```
+    GET /api/scoring/calculate/evangelization-synthesis/export-excel-complet?target_city=toulouse
+```
+    
+    Returns:
+        Fichier Excel (.xlsx) multi-feuilles téléchargeable
+    """
+    try:
+        # Récupérer toutes les données
+        request = BatchScoreFromDBRequest(
+            limit=limit, 
+            fetch_posts=True,
+            batch_size=50
+        )
+        
+        result = await export_synthesis_summary_from_db(
+            request=request,
+            target_city=target_city,
+            priority_filter=None  # Toutes les priorités
+        )
+        
+        summary_rows = result['summary']
+        
+        if not summary_rows:
+            raise HTTPException(
+                status_code=404,
+                detail="Aucune donnée à exporter"
+            )
+        
+        # Séparer par priorité
+        sheets_data = {
+            "🔴 CRITIQUE": [r for r in summary_rows if r.get('priority') == 'CRITIQUE'],
+            "🟠 ÉLEVÉE": [r for r in summary_rows if r.get('priority') == 'ÉLEVÉE'],
+            "🟡 MOYENNE": [r for r in summary_rows if r.get('priority') == 'MOYENNE'],
+            "🟢 FAIBLE": [r for r in summary_rows if r.get('priority') == 'FAIBLE'],
+            "📊 Tous": summary_rows
+        }
+        
+        # Filtrer les feuilles vides
+        sheets_data = {k: v for k, v in sheets_data.items() if v}
+        
+        # Générer le nom de fichier
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        filename = f"evangelisation_{target_city}_complet_{timestamp}.xlsx"
+        
+        logger.info(
+            f"📥 Export Excel complet: {len(summary_rows)} lignes, "
+            f"{len(sheets_data)} feuilles → {filename}"
+        )
+        
+        return create_multi_sheet_excel(sheets_data, filename)
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"❌ Erreur export Excel complet: {str(e)}", exc_info=True)
+        raise HTTPException(
+            status_code=500,
+            detail=f"Erreur lors de l'export Excel: {str(e)}"
         )
