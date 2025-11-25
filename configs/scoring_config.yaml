@@ -79,10 +79,7 @@ scorers:
       bio_keywords: 0.1       # Mots-clés religieux dans bio
       content_analysis: 0.6   # Analyse NLP du contenu
       hashtags: 0.3       # Hashtags religieux
-      semantic_similarity: 0.0  # Similarité sémantique BERT
     parameters:
-      bert_model: "distilbert-base-multilingual-cased"
-      confidence_threshold: 0.7
       max_posts_analyze: 100
     keywords:
       french:

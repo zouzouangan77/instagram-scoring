@@ -1236,19 +1236,223 @@ class CityIndicators:
        
     }
     
+    _initialized: bool = False
+    _compiled_patterns: Dict[str, Dict[str, Any]] = {}
+    @classmethod
+    def initialize(cls):
+        """Compile tous les patterns regex par ville."""
+        if cls._initialized:
+            return
+
+        for city_name, city_data in cls.CITIES_CONFIG.items():
+            compiled = {}
+            # Compile aliases, landmarks et hashtags en patterns
+            for key in ['aliases', 'landmarks', 'hashtags']:
+                values = city_data.get(key, [])
+                patterns = []
+                for val in values:
+                    try:
+                        # Suppression du # pour hashtags, pattern insensitive
+                        pat_val = val.lstrip('#') if key == 'hashtags' else val
+                        patterns.append(re.compile(r'\b' + re.escape(pat_val.lower()) + r'\b', re.IGNORECASE))
+                    except re.error:
+                        continue
+                compiled[key] = patterns
+
+            # Stockage des hashtags en set pour lookup rapide
+            compiled['hashtags_set'] = set([h.lstrip('#').lower() for h in city_data.get('hashtags', [])])
+            cls._compiled_patterns[city_name] = compiled
+
+        cls._initialized = True
 
     @classmethod
-    def get_city_config(cls, city_name: str) -> Optional[Dict[str, Any]]:
-        """Retourne la configuration d'une ville"""
-        return cls.CITIES_CONFIG.get(city_name.lower())
-    
+    def get_city_pattern(cls, city_name: str) -> Optional[Dict[str, List[Pattern]]]:
+        """Retourne le dictionnaire de patterns pré-compilés d'une ville."""
+        return cls._compiled_patterns.get(city_name.lower())
+
+    @classmethod
+    def get_city_hashtags(cls, city_name: str) -> Set[str]:
+        """Retourne le set de hashtags pour une ville."""
+        city = cls._compiled_patterns.get(city_name.lower())
+        return city.get('hashtags_set', set()) if city else set()
+
     @classmethod
     def get_all_cities(cls) -> List[str]:
-        """Retourne la liste de toutes les villes configurées"""
+        """Retourne la liste de toutes les villes configurées."""
         return list(cls.CITIES_CONFIG.keys())
 
 
 
+class EmotionLexicon:
+    """Lexique des émotions, sentiments, tonalités et patterns expressifs."""
+
+    # === EMOTIONS DE BASE ===
+    EMOTION_WORDS: Dict[str, Set[str]] = {
+        'joy': {
+                'heureux', 'joie', 'content', 'ravi', 'joyeux', 'bonheur',
+                'félicité', 'euphorie', 'extase', 'sourire', 'rire', 'amusé',
+                'gai', 'enthousiaste', 'radieux', 'réjoui', 'enchanté',
+                'happy', 'joy', 'joyful', 'glad', 'content', 'delighted',
+                'cheerful', 'blissful', 'ecstatic', 'elated', 'smile',
+                'laugh', 'amused', 'merry', 'enthusiastic', 'radiant'
+            },
+        'sadness': {
+            'triste', 'tristesse', 'malheureux', 'chagrin', 'peine',
+            'mélancolie', 'déprimé', 'abattu', 'morose', 'sombre',
+            'pleurer', 'larmes', 'désespoir', 'nostalgie', 'douleur',
+            'affligé', 'désolé', 'navré', 'découragé',
+            'sad', 'sadness', 'unhappy', 'sorrow', 'grief', 'melancholy',
+            'depressed', 'down', 'gloomy', 'blue', 'cry', 'tears',
+            'despair', 'heartbroken', 'miserable', 'dejected'
+        },
+        'anger': {
+            'colère', 'furieux', 'énervé', 'agacé', 'irrité', 'fâché',
+            'rage', 'courroux', 'indigné', 'exaspéré', 'révolté',
+            'mécontent', 'frustré', 'outré', 'bouillir', 'rager',
+            'angry', 'anger', 'furious', 'mad', 'irritated', 'annoyed',
+            'rage', 'wrath', 'indignant', 'exasperated', 'outraged',
+            'upset', 'frustrated', 'livid', 'boiling', 'infuriated'
+        },
+        'fear': {
+            'peur', 'crainte', 'frayeur', 'terreur', 'angoisse',
+            'anxiété', 'inquiétude', 'effroi', 'épouvante', 'panique',
+            'nerveux', 'stressé', 'tendu', 'préoccupé', 'tourmenté',
+            'apeuré', 'effrayé', 'terrorisé',
+            'fear', 'afraid', 'scared', 'frightened', 'terror', 'anxiety',
+            'worry', 'concern', 'dread', 'panic', 'nervous', 'stressed',
+            'tense', 'worried', 'apprehensive', 'alarmed'
+        },
+        'surprise': {
+            'surpris', 'surprise', 'étonné', 'stupéfait', 'ébahi',
+            'sidéré', 'abasourdi', 'médusé', 'bouche bée', 'choqué',
+            'impressionné', 'émerveillé', 'wow', 'incroyable', 'stupéfiant',
+            'surprised', 'surprise', 'amazed', 'astonished', 'stunned',
+            'shocked', 'astounded', 'bewildered', 'speechless', 'wow',
+            'incredible', 'unbelievable', 'impressive', 'remarkable'
+        },
+        'love': {
+            'amour', 'amoureux', 'adorer', 'chérir', 'affection',
+            'tendresse', 'passion', 'dévotion', 'attachement', 'cœur',
+            'romantique', 'câlin', 'bisou', 'embrasser', 'aimer',
+            'love', 'loving', 'adore', 'cherish', 'affection',
+            'tender', 'passion', 'devotion', 'attachment', 'heart',
+            'romantic', 'hug', 'kiss', 'embrace', 'fond'
+        }
+    }
+
+    # === TONALITÉ SPIRITUELLE ===
+    SPIRITUAL_WORDS: Set[str] = {
+       'béni', 'bénédiction', 'grâce', 'paix', 'sérénité',
+        'reconnaissance', 'gratitude', 'foi', 'espoir', 'lumière',
+        'harmonie', 'transcendance', 'élévation', 'purification',
+        'contemplation', 'méditation', 'prière', 'recueillement',
+        'blessed', 'blessing', 'grace', 'peace', 'serenity',
+        'gratitude', 'thankful', 'faith', 'hope', 'light',
+        'harmony', 'transcendence', 'elevation', 'purification'
+    }
+
+    # === TONALITÉ MATÉRIELLE ===
+    MATERIAL_WORDS: Set[str] = {
+        'luxe', 'succès', 'argent', 'richesse', 'profit',
+        'acheter', 'posséder', 'collection', 'marque', 'cher',
+        'investissement', 'business', 'carrière', 'ambition',
+        'luxury', 'success', 'money', 'wealth', 'profit',
+        'buy', 'own', 'collection', 'brand', 'expensive',
+        'investment', 'business', 'career', 'ambition'
+    }
+
+    # === INTENSIFICATEURS ===
+    INTENSIFIERS: Set[str] = {
+       'très', 'vraiment', 'extrêmement', 'tellement', 'si',
+        'incroyablement', 'énormément', 'profondément', 'complètement',
+        'totalement', 'absolument',
+        'very', 'really', 'extremely', 'so', 'incredibly',
+        'tremendously', 'deeply', 'completely', 'absolutely',
+        'totally', 'utterly'
+    }
+    # === PATTERNS EXPRESSIFS ===
+    AUTHENTIC_EMOTION_PATTERNS_RAW = [
+        r'\b(un\s+peu|somewhat|rather|assez|quite)\s+\w+',
+        r'\b(mais|but|cependant|however|pourtant|yet)\b',
+        r'\b(d\'abord|first|puis|then|maintenant|now|finally)\b',
+        r'\bpourquoi\s+(je|i)\b|\bcomment\s+(je|i)\b'
+    ]
+
+    EXCLAMATION = r'!'
+    QUESTION = r'\?'
+    CAPS = r'\b[A-Z]{2,}\b'
+    REPEATED_CHARS = r'(.)\1{2,}'
+
+    # === STOCKAGE DES PATTERNS COMPILÉS ===
+    AUTHENTIC_PATTERNS: List[Pattern] = []
+    EXCLAMATION_PATTERN: Pattern | None = None
+    QUESTION_PATTERN: Pattern | None = None
+    CAPS_PATTERN: Pattern | None = None
+    REPEATED_CHARS_PATTERN: Pattern | None = None
+
+    # === AGGREGATED WORD GROUPS ===
+    POSITIVE_WORDS: Set[str] = set()
+    NEGATIVE_WORDS: Set[str] = set()
+
+    @classmethod
+    def initialize(cls):
+        """Compile patterns & regroupe les lexiques positifs et négatifs."""
+
+        # Compile all emotion authenticity patterns
+        cls.AUTHENTIC_PATTERNS = [
+            re.compile(p, re.IGNORECASE)
+            for p in cls.AUTHENTIC_EMOTION_PATTERNS_RAW
+        ]
+
+        # Compile expressive punctuation patterns
+        cls.EXCLAMATION_PATTERN = re.compile(cls.EXCLAMATION)
+        cls.QUESTION_PATTERN = re.compile(cls.QUESTION)
+        cls.CAPS_PATTERN = re.compile(cls.CAPS)
+        cls.REPEATED_CHARS_PATTERN = re.compile(cls.REPEATED_CHARS)
+
+        # Aggregate positive / negative emotion words
+        for emotion, words in cls.EMOTION_WORDS.items():
+            if emotion in ['joy', 'love', 'surprise']:
+                cls.POSITIVE_WORDS.update(words)
+            elif emotion in ['sadness', 'anger', 'fear']:
+                cls.NEGATIVE_WORDS.update(words)
+
+    @classmethod
+    def get_emotion_words(cls) -> Dict[str, Set[str]]:
+        return cls.EMOTION_WORDS
+
+    @classmethod
+    def get_positive_words(cls) -> Set[str]:
+        return cls.POSITIVE_WORDS
+
+    @classmethod
+    def get_negative_words(cls) -> Set[str]:
+        return cls.NEGATIVE_WORDS
+
+    @classmethod
+    def get_spiritual_words(cls) -> Set[str]:
+        return cls.SPIRITUAL_WORDS
+
+    @classmethod
+    def get_material_words(cls) -> Set[str]:
+        return cls.MATERIAL_WORDS
+
+    @classmethod
+    def get_intensifiers(cls) -> Set[str]:
+        return cls.INTENSIFIERS
+
+    @classmethod
+    def get_patterns(cls) -> List[Pattern]:
+        """Retourne *tous* les patterns utiles."""
+        return (
+            cls.AUTHENTIC_PATTERNS +
+            [
+                cls.EXCLAMATION_PATTERN,
+                cls.QUESTION_PATTERN,
+                cls.CAPS_PATTERN,
+                cls.REPEATED_CHARS_PATTERN
+            ]
+        )
 
 
 class KeywordManager:

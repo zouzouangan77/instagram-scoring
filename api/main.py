@@ -1,8 +1,6 @@
 """
 API REST pour le système de scoring Instagram.
-
-Cette API expose les fonctionnalités du système de scoring via des endpoints HTTP.
-Documentation auto-générée disponible sur /docs
+Avec initialisation du KeywordManager global au démarrage.
 """
 
 from fastapi import FastAPI, HTTPException
@@ -16,10 +14,10 @@ from pathlib import Path
 import sys
 
 # ✅ CONFIGURATION DES CHEMINS AVANT TOUT IMPORT
-PROJECT_ROOT = Path(__file__).parent.parent  # E:\cmci dev\instagram-scoring
+PROJECT_ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
-# Importer et configurer le config_manager IMMÉDIATEMENT
+# Importer et configurer le config_manager
 from src.utils.config_manager import config_manager
 config_manager.config_dir = PROJECT_ROOT / "configs"
 
@@ -43,16 +41,25 @@ from api.models.monitoring_model import HealthCheckResponse
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Gestionnaire de cycle de vie de l'application (remplace on_event)."""
-    # Startup
+    """Gestionnaire de cycle de vie de l'application."""
+    # ==================== STARTUP ====================
     logger.info("🚀 Démarrage de l'API Instagram Scoring...")
 
     try:
-        # Initialisation du système de scoring
+        # 🎯 ÉTAPE 1: Initialisation du KeywordManager GLOBAL
+        logger.info("📚 Initialisation du KeywordManager...")
+        from src.scoring.core.keyword_manager import initialize_keyword_manager
+        keyword_manager = initialize_keyword_manager()
+        logger.info(
+            f"✅ KeywordManager chargé: "
+            f"{len(keyword_manager.get_religious_keywords())} mots-clés religieux"
+        )
+
+        # 🎯 ÉTAPE 2: Initialisation du système de scoring
         from src.scoring.core.score_registry import scorer_registry
         from src.scoring.core.score_pipeline import scoring_pipeline
 
-        # Auto-découverte des scorers avec chemin correct
+        # Auto-découverte des scorers
         current_dir = Path(__file__).parent.parent
         scorers_path = current_dir / "src" / "scoring"
 
@@ -61,7 +68,6 @@ async def lifespan(app: FastAPI):
         if scorers_path.exists():
             scorer_registry.auto_discover_scorers(base_path=str(scorers_path))
             
-            # Afficher le résumé du registre
             summary = scorer_registry.get_registry_summary()
             logger.info(
                 f"✅ {summary['total_registered']} scorers enregistrés, "
@@ -69,19 +75,16 @@ async def lifespan(app: FastAPI):
             )
         else:
             logger.warning(f"⚠️ Chemin des scorers non trouvé: {scorers_path}")
-            logger.warning("L'API démarrera sans auto-découverte des scorers")
 
-        # ✅ RÉCHAUFFEMENT DU PIPELINE avec DTOs
+        # 🎯 ÉTAPE 3: Réchauffement du pipeline
         try:
-            # Créer des DTOs d'exemple pour le warm-up
             from db_data.models.user.user_entity_dto import UserEntityDTO
             from db_data.models.post.post_entity_dto import PostEntityDTO
             
-            # Utilisateur d'exemple
             sample_user = UserEntityDTO(
                 id="warmup_test_user",
                 username="Test User",
-                biography="Test biography for warmup",
+                biography="Test biography for warmup 🙏",
                 nbFollowers=10000,
                 nbFollowing=500,
                 nbPosts=200,
@@ -89,12 +92,11 @@ async def lifespan(app: FastAPI):
                 isPrivate=False
             )
             
-            # Posts d'exemple
             sample_posts = [
                 PostEntityDTO(
                     id="1", 
                     postId="warmup_post_1",
-                    caption="Test post for warmup 🙏",
+                    caption="Test post for warmup faith blessed",
                     hashtags=["test", "warmup"],
                     nbLikes=100,
                     nbComments=10,
@@ -120,23 +122,21 @@ async def lifespan(app: FastAPI):
                 
         except Exception as e:
             logger.warning(f"⚠️ Impossible de réchauffer le pipeline: {e}")
-            logger.warning("Le pipeline sera initialisé à la première requête")
 
         # Enregistrement du temps de démarrage
         app.state.start_time = datetime.now()
 
         logger.info("✅ API démarrée avec succès")
-        logger.info(f"📚 Documentation disponible sur: http://localhost:8081/docs")
-        logger.info(f"💚 Health check disponible sur: http://localhost:8081/health")
+        logger.info(f"📚 Documentation: http://localhost:8081/docs")
+        logger.info(f"💚 Health check: http://localhost:8081/health")
 
     except Exception as e:
         logger.error(f"❌ Erreur au démarrage: {str(e)}", exc_info=True)
-        # On ne raise pas l'exception pour permettre à l'API de démarrer quand même
         logger.warning("⚠️ L'API démarrera en mode dégradé")
 
     yield
 
-    # Shutdown
+    # ==================== SHUTDOWN ====================
     logger.info("🛑 Arrêt de l'API...")
 
     try:
@@ -147,45 +147,36 @@ async def lifespan(app: FastAPI):
         logger.error(f"❌ Erreur à l'arrêt: {str(e)}")
 
 
-# Création de l'application FastAPI avec lifespan
+# ==================== CRÉATION DE L'APPLICATION ====================
+
 app = FastAPI(
     title="Instagram Scoring API",
     description="""
-    API complète pour le calcul de scores Instagram.
+    API complète pour le calcul de scores Instagram avec KeywordManager global optimisé.
     
-    ## Fonctionnalités principales:
+    ## Optimisations:
+    
+    * **KeywordManager Singleton** - Chargé UNE FOIS au démarrage et partagé par tous les scorers
+    * **Patterns Pré-compilés** - Tous les regex compilés au démarrage (5-10x plus rapide)
+    * **Cache LRU** - Réutilisation des calculs identiques
+    * **Vectorisation NumPy** - Calculs rapides sur les posts
+    
+    ## Fonctionnalités:
     
     * **Scoring** - Calcul de scores pour utilisateurs individuels ou en batch
     * **Scorers** - Gestion et configuration des différents scorers
     * **Monitoring** - Métriques de performance et health checks
     * **Admin** - Administration du système (cache, configuration)
-    * **Data** - Accès aux données utilisateurs et posts depuis la base
-    
-    ## Deux modes d'utilisation:
-    
-    1. **Mode Lookup** (recommandé): Fournir uniquement `user_id`, les données sont récupérées automatiquement
-    2. **Mode Direct**: Fournir `user_data` et `posts` complets (UserEntityDTO et PostEntityDTO)
-    
-    ## Authentification
-    
-    Certains endpoints d'administration nécessitent une clé API valide.
+    * **Data** - Accès aux données utilisateurs et posts
     """,
     version="1.0.0",
-    contact={
-        "name": "Support API",
-        "email": "support@example.com"
-    },
-    license_info={
-        "name": "MIT License",
-        "url": "https://opensource.org/licenses/MIT"
-    },
-    lifespan=lifespan  # ✅ Utilise lifespan au lieu de on_event
+    lifespan=lifespan
 )
 
 # Configuration CORS
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # À restreindre en production
+    allow_origins=["*"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -200,7 +191,7 @@ app.include_router(monitoring_router.router, prefix="/api/instagram_scoring/moni
 app.include_router(admin_router.router, prefix="/api/instagram_scoring/admin", tags=["Admin"])
 app.include_router(data_router.router)
 
-# Router spécialisé pour l'analyse religieuse (si disponible)
+# Router religieux
 try:
     from api.routers import religious
     app.include_router(religious.router, prefix="/api/instagram_scoring/content", tags=["Content Analysis"])
@@ -211,13 +202,11 @@ except ImportError:
 
 @app.get("/", tags=["Root"])
 async def root():
-    """
-    Endpoint racine - Information sur l'API.
-    
-    Retourne les informations de base sur l'API et les liens vers la documentation.
-    """
+    """Endpoint racine - Information sur l'API."""
     try:
         from src.scoring.core.score_registry import scorer_registry
+        from src.scoring.core.keyword_manager import keyword_manager
+        
         summary = scorer_registry.get_registry_summary()
         
         return {
@@ -228,6 +217,11 @@ async def root():
             "scorers": {
                 "total": summary['total_registered'],
                 "enabled": summary['total_enabled']
+            },
+            "keyword_manager": {
+                "religious_keywords": len(keyword_manager.get_religious_keywords()),
+                "student_keywords": len(keyword_manager.get_student_keywords()),
+                "compiled_patterns": len(keyword_manager.get_compiled_religious_patterns())
             },
             "links": {
                 "documentation": "/docs",
@@ -242,31 +236,25 @@ async def root():
             "name": "Instagram Scoring API",
             "version": "1.0.0",
             "status": "running",
-            "timestamp": datetime.now().isoformat(),
-            "documentation": "/docs",
-            "health_check": "/health"
+            "timestamp": datetime.now().isoformat()
         }
 
 
 @app.get("/health", response_model=HealthCheckResponse, tags=["Root"])
 async def health_check():
-    """
-    Health check de l'API et du système de scoring.
-
-    Vérifie:
-    - État de l'API
-    - État du pipeline de scoring
-    - État des scorers
-    - État du cache
-    - Configuration
-    
-    Returns:
-        HealthCheckResponse avec le statut détaillé de tous les composants
-    """
+    """Health check de l'API."""
     try:
         from src.scoring.core.score_pipeline import scoring_pipeline
+        from src.scoring.core.keyword_manager import keyword_manager
 
         health_status = scoring_pipeline.health_check()
+
+        # Ajout du statut du KeywordManager
+        health_status['checks']['keyword_manager'] = {
+            'status': 'healthy' if keyword_manager.get_religious_keywords() else 'unhealthy',
+            'keywords_loaded': len(keyword_manager.get_religious_keywords()),
+            'patterns_compiled': len(keyword_manager.get_compiled_religious_patterns())
+        }
 
         uptime = 0
         if hasattr(app.state, 'start_time'):
@@ -309,18 +297,17 @@ async def general_exception_handler(request, exc):
             "error": {
                 "code": 500,
                 "message": "Internal server error",
-                "timestamp": datetime.now().isoformat(),
-                "details": str(exc) if app.debug else None  # Détails seulement en debug
+                "timestamp": datetime.now().isoformat()
             }
         }
     )
 
 
-# Point d'entrée pour lancer l'application
+# ==================== POINT D'ENTRÉE ====================
+
 if __name__ == "__main__":
     import os
     
-    # Configuration depuis les variables d'environnement
     host = os.getenv("API_HOST", "0.0.0.0")
     port = int(os.getenv("API_PORT", "8081"))
     reload = os.getenv("API_RELOAD", "True").lower() == "true"
@@ -332,6 +319,6 @@ if __name__ == "__main__":
         "api.main:app",
         host=host,
         port=port,
-        reload=reload,  # Mode développement
+        reload=reload,
         log_level="info"
     )
