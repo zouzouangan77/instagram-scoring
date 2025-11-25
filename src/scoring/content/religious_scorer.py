@@ -6,10 +6,8 @@ Version refactorisée utilisant les DTOs UserEntityDTO et PostEntityDTO.
 from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 import re
-from typing import Dict, Any, List, Optional, Set
-from collections import Counter
+from typing import Dict, Any, List, Optional, Tuple
 import logging
-from click import Tuple
 import numpy as np
 
 from ..core.base_scorer import BaseScorer, ScoreCalculationError

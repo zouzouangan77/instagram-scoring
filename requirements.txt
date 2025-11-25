@@ -1,93 +1,15 @@
-# Web Framework & API
 fastapi==0.121.1
 uvicorn==0.38.0
-
-# Data Validation
 pydantic==2.12.4
-pydantic_core==2.41.5
-
-# Database
-psycopg2==2.9.11
-
-# Cache (Redis)
+PyYAML==6.0.3
+markdown-it-py==4.0.0
+psycopg2-binary==2.9.11
 redis==7.0.1
-
-# Data Processing
 numpy==2.3.4
 pandas==2.2.3
-
-# Configuration & Environment
 python-dotenv==1.2.1
-PyYAML==6.0.3
-
-# HTTP Client
 requests==2.32.5
-urllib3==2.5.0
-certifi==2025.10.5
-charset-normalizer==3.4.4
-idna==3.11
-
-# NLP & Text Analysis (optional but used)
 spacy==3.8.8
-spacy-legacy==3.0.12
-spacy-loggers==1.0.5
-textstat==0.7.11
-nltk==3.9.2
-textblob==0.19.0
-vaderSentiment==3.3.2
-
-# ML/AI (for transformers & torch - used by spacy)
-torch==2.9.0
 transformers==4.57.1
-tokenizers==0.22.1
-safetensors==0.6.2
-huggingface-hub==0.36.0
-
-# Spacy Dependencies
-thinc==8.3.8
-wasabi==1.1.3
-srsly==2.5.1
-catalogue==2.0.10
-cymem==2.0.11
-murmurhash==1.0.13
-preshed==3.0.10
-blis==1.3.0
-
-# Utilities
-click==8.3.0
-tqdm==4.67.1
-regex==2025.11.3
-joblib==1.5.2
-filelock==3.20.0
-packaging==25.0
-typing_extensions==4.15.0
-annotated-types==0.7.0
-
-# Math & Scientific Computing
-sympy==1.14.0
-networkx==3.5
-mpmath==1.3.0
-
-# Web/API Utilities
-starlette==0.49.3
-anyio==4.11.0
-sniffio==1.3.1
-h11==0.16.0
-
-# Markdown & Markup
-markdown-it-py==4.0.0
-mdurl==0.1.2
-Jinja2==3.1.6
-MarkupSafe==3.0.3
-
-# Other utilities
-colorama==0.4.6
-pyphen==0.17.2
-cloudpathlib==0.23.0
-fsspec==2025.10.0
-smart_open==7.5.0
-confection==0.1.5
-weasel==0.4.2
-typer-slim==0.20.0
-wrapt==2.0.1
-typing-inspection==0.4.2
+vaderSentiment==3.3.2
+textstat==0.7.11
