@@ -17,15 +17,92 @@ class UserService:
         self.logger = logger or logging.getLogger(__name__)
 
 
-    def list_users(self, limit: Optional[int] = 10) -> List[UserEntityDTO]:
+    def list_users(self, limit: Optional[int] = 10, offset: Optional[int] = 0,) -> List[UserEntityDTO]:
         """
         Retourne une liste d'utilisateurs paginée.
         """
         try:
-            return self.repository.get_all_users(limit=limit)
+            return self.repository.get_all_users(limit=limit, offset=offset)
         except Exception as e:
             self.logger.error(f"Erreur lors de la récupération des utilisateurs : {e}")
             return []
+    
+      # ✅ AJOUT: Méthode de comptage
+    def get_user_count(self) -> int:
+        """
+        Retourne le nombre total d'utilisateurs.
+        
+        Returns:
+            Nombre d'utilisateurs
+        """
+        try:
+            return self.repository.count_users()
+        except Exception as e:
+            self.logger.error(f"Erreur comptage : {e}")
+            return 0
+
+    # ✅ AJOUT: Pagination avancée
+    def get_paginated_users(
+        self, 
+        page: int = 1, 
+        page_size: int = 100,
+        order_by: str = '"nbFollowers" DESC'
+    ) -> dict:
+        """
+        Retourne les utilisateurs avec métadonnées de pagination.
+        
+        Args:
+            page: Numéro de page (commence à 1)
+            page_size: Taille de la page
+            order_by: Critère de tri
+        
+        Returns:
+            dict avec 'users', 'page', 'page_size', 'total', 'total_pages', 
+            'has_next', 'has_previous'
+        
+        Example:
+            result = user_service.get_paginated_users(page=2, page_size=50)
+            print(f"Page {result['page']}/{result['total_pages']}")
+            for user in result['users']:
+                print(user.name)
+        """
+        try:
+            # Calculer l'offset
+            offset = (page - 1) * page_size
+            
+            # Récupérer les utilisateurs
+            users = self.repository.get_all_users(
+                limit=page_size,
+                offset=offset,
+                order_by=order_by
+            )
+            
+            # Compter le total
+            total = self.repository.count_users()
+            total_pages = (total + page_size - 1) // page_size  # Arrondi supérieur
+            
+            return {
+                'users': users,
+                'page': page,
+                'page_size': page_size,
+                'total': total,
+                'total_pages': total_pages,
+                'has_next': page < total_pages,
+                'has_previous': page > 1
+            }
+            
+        except Exception as e:
+            self.logger.error(f"Erreur pagination : {e}")
+            return {
+                'users': [],
+                'page': page,
+                'page_size': page_size,
+                'total': 0,
+                'total_pages': 0,
+                'has_next': False,
+                'has_previous': False
+            }
+
 
     def get_user(self, user_id: str) -> Optional[UserEntityDTO]:
         """

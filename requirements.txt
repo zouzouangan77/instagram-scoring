@@ -13,3 +13,5 @@ spacy==3.8.8
 transformers==4.57.1
 vaderSentiment==3.3.2
 textstat==0.7.11
+celery==5.4.0
+flower==2.0.1

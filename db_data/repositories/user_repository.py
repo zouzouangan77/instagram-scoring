@@ -20,7 +20,7 @@ class UserRepository:
         self.logger = logger or logging.getLogger(__name__)
 
 
-    def get_all_users(self, limit: Optional[int] = 10, order_by: str = '"nbFollowers" DESC') -> List[UserEntityDTO]:
+    def get_all_users(self, limit: Optional[int] = 10, order_by: str = '"nbFollowers" DESC', offset: Optional[int] = 0) -> List[UserEntityDTO]:
         """
         Récupère une liste d'utilisateurs sous forme de DTO.
         """
@@ -29,15 +29,44 @@ class UserRepository:
                 FROM public."user"
                 WHERE "hasInfo" = %s AND enable = %s
                 ORDER BY {order_by}
+                OFFSET %s
                 LIMIT %s
                 """
         try:
-            rows = self.data_loader.load_from_database(query, params=(True,True, limit))
+            rows = self.data_loader.load_from_database(query, params=(True,True, offset, limit))
             entities = [UserEntity(**row) for row in rows]
             return UserEntityDtoMapper.to_dto_list(entities)
         except Exception as e:
             self.logger.error(f"Erreur lors du chargement des utilisateurs : {e}")
             return []
+        
+    def count_users(self, has_info: bool = True, enabled: bool = True) -> int:
+        """
+        Compte le nombre total d'utilisateurs correspondant aux critères.
+        
+        Args:
+            has_info: Filtre sur hasInfo
+            enabled: Filtre sur enable
+        
+        Returns:
+            Nombre total d'utilisateurs
+        """
+        query = """
+            SELECT COUNT(*) as total
+            FROM public."user"
+            WHERE "hasInfo" = %s AND enable = %s
+        """
+        
+        try:
+            result = self.data_loader.load_from_database(
+                query, 
+                params=(has_info, enabled)
+            )
+            return result[0]['total'] if result else 0
+            
+        except Exception as e:
+            self.logger.error(f"Erreur comptage utilisateurs : {e}")
+            return 0
 
     def get_user_by_id(self, user_id: Optional[str]) -> Optional[UserEntityDTO]:
         """

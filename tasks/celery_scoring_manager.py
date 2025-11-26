@@ -1,0 +1,80 @@
+"""
+Configuration principale de Celery pour le système de scoring Instagram.
+"""
+from celery import Celery
+from celery.schedules import crontab
+import os
+import logging
+
+logger = logging.getLogger(__name__)
+
+# Initialiser Celery
+celery_scoring_manager = Celery(
+    'instagram_scoring',
+    broker=os.getenv('CELERY_BROKER_URL', 'redis://redis:6379/1'),
+    backend=os.getenv('CELERY_RESULT_BACKEND', 'redis://redis:6379/2')
+)
+
+# Configuration Celery
+celery_scoring_manager.conf.update(
+    # Sérialisation
+    task_serializer='json',
+    accept_content=['json'],
+    result_serializer='json',
+    
+    # Timezone
+    timezone='Europe/Paris',
+    enable_utc=True,
+    
+    # Performance
+    task_track_started=True,
+    task_time_limit=3600,  # 1 heure max
+    task_soft_time_limit=3300,  # 55 minutes
+    worker_prefetch_multiplier=1,
+    worker_max_tasks_per_child=100,
+    task_acks_late=True,
+    task_reject_on_worker_lost=True,
+    
+    # Résultats
+    result_expires=86400,  # 24h
+    result_backend_transport_options={
+        'master_name': 'mymaster',
+        'visibility_timeout': 3600,
+    },
+)
+
+# Routes des tâches vers les queues
+celery_scoring_manager.conf.task_routes = {
+    'tasks.scoring.*': {'queue': 'scoring'},
+    'tasks.batch.*': {'queue': 'scoring'},
+    'tasks.synthesis.*': {'queue': 'fast'},
+    'tasks.cache.*': {'queue': 'fast'},
+    'tasks.maintenance.*': {'queue': 'fast'},
+}
+
+# Planification des tâches périodiques
+celery_scoring_manager.conf.beat_schedule = {
+    # Nettoyage du cache toutes les 6 heures
+    'cleanup-cache': {
+        'task': 'tasks.maintenance.cleanup_old_cache',
+        'schedule': crontab(minute=0, hour='*/6'),
+    },
+    
+    # Monitoring système toutes les 5 minutes
+    'system-health': {
+        'task': 'tasks.maintenance.check_system_health',
+        'schedule': 300.0,
+    },
+    
+    # Statistiques quotidiennes à 9h
+    'daily-stats': {
+        'task': 'tasks.maintenance.generate_daily_stats',
+        'schedule': crontab(hour=9, minute=0),
+    },
+}
+
+# Auto-découverte des tâches
+celery_scoring_manager.autodiscover_tasks(['tasks'])
+
+logger.info("✅ Celery configuré")
+
