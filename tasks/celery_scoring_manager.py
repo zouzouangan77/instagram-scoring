@@ -8,19 +8,32 @@ import logging
 
 logger = logging.getLogger(__name__)
 
-# Initialiser Celery
+# Construire les URLs Redis avec authentification
+def get_redis_url(db: int) -> str:
+    """Construit l'URL Redis avec mot de passe depuis les variables d'environnement."""
+    redis_password = os.getenv('REDIS_PASSWORD', '')
+    redis_host = os.getenv('REDIS_HOST', 'redis')
+    redis_port = os.getenv('REDIS_PORT', '6379')
+
+    if redis_password:
+        return f'redis://:{redis_password}@{redis_host}:{redis_port}/{db}'
+    else:
+        return f'redis://{redis_host}:{redis_port}/{db}'
+
+# Initialiser Celery avec authentification Redis
 celery_scoring_manager = Celery(
     'instagram_scoring',
-    broker=os.getenv('CELERY_BROKER_URL', 'redis://redis:6379/1'),
-    backend=os.getenv('CELERY_RESULT_BACKEND', 'redis://redis:6379/2')
+    broker=get_redis_url(1),
+    backend=get_redis_url(2)
 )
 
 # Configuration Celery
 celery_scoring_manager.conf.update(
-    # Sérialisation
-    task_serializer='json',
-    accept_content=['json'],
-    result_serializer='json',
+    # Sérialisation - utiliser pickle pour préserver les types de données complexes
+    # JSON peut perdre des informations (numpy types, dates, etc.)
+    task_serializer='pickle',
+    accept_content=['pickle', 'json'],  # Accepter aussi JSON pour compatibilité
+    result_serializer='pickle',
     
     # Timezone
     timezone='Europe/Paris',
