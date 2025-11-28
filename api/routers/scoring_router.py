@@ -1262,27 +1262,76 @@ async def export_synthesis_excel(
         )
 
 
-@router.get("/task/{task_id}", response_model=dict,
-            summary="Vérifier l'état d'une tâche Celery")
-async def get_task_status(task_id: str):
-    """Récupère l'état d'une tâche Celery."""
-    from celery.result import AsyncResult
-    
-    task = AsyncResult(task_id, app=celery_scoring_manager)
-    
-    response = {
-        'task_id': task_id,
-        'status': task.state,
-        'ready': task.ready()
-    }
-    
-    if task.ready():
-        if task.successful():
-            response['result'] = task.result
+@router.get("/task/{task_id}")
+def get_task_status(task_id: str):
+    """
+    Récupère le statut et le résultat d'une tâche asynchrone.
+    """
+    try:
+        from celery.result import AsyncResult
+        from tasks.celery_scoring_manager import celery_scoring_manager
+        import json
+        
+        result = AsyncResult(task_id, app=celery_scoring_manager)
+        
+        logger.info(f"🔍 [API] Task {task_id} - Status: {result.status}, Ready: {result.ready()}")
+        
+        response = {
+            "task_id": task_id,
+            "status": result.status,
+            "ready": result.ready()
+        }
+        
+        if result.ready():
+            if result.successful():
+                task_result = result.result
+                
+                # ✅✅✅ LOGS ULTRA DÉTAILLÉS
+                logger.info(f"=" * 80)
+                logger.info(f"🔥 [API] RÉSULTAT BRUT RÉCUPÉRÉ:")
+                logger.info(f"   - Type: {type(task_result)}")
+                logger.info(f"   - Is dict? {isinstance(task_result, dict)}")
+                
+                if isinstance(task_result, dict):
+                    logger.info(f"   - Keys présentes: {list(task_result.keys())}")
+                    logger.info(f"   - 'scores' in keys? {'scores' in task_result}")
+                    
+                    if 'scores' in task_result:
+                        scores_obj = task_result['scores']
+                        logger.info(f"   - Type de scores: {type(scores_obj)}")
+                        logger.info(f"   - Is dict? {isinstance(scores_obj, dict)}")
+                        logger.info(f"   - Len: {len(scores_obj) if isinstance(scores_obj, dict) else 'N/A'}")
+                        
+                        if isinstance(scores_obj, dict):
+                            logger.info(f"   - Keys dans scores: {list(scores_obj.keys())}")
+                            
+                            # Log chaque score
+                            for k, v in scores_obj.items():
+                                logger.info(f"     * {k}: {v} (type: {type(v)})")
+                        else:
+                            logger.error(f"❌ [API] 'scores' n'est PAS un dict! C'est: {scores_obj}")
+                    else:
+                        logger.error(f"❌ [API] Clé 'scores' absente du résultat!")
+                        logger.info(f"   - Contenu complet: {json.dumps(task_result, default=str, indent=2)}")
+                else:
+                    logger.error(f"❌ [API] Le résultat n'est PAS un dict!")
+                    logger.info(f"   - Contenu: {task_result}")
+                
+                logger.info(f"=" * 80)
+                
+                response["result"] = task_result
+                
+            elif result.failed():
+                response["error"] = str(result.result)
+                logger.error(f"❌ [API] Tâche échouée: {result.result}")
         else:
-            response['error'] = str(task.info)
-    
-    return response
+            response["result"] = None
+        
+        return response
+        
+    except Exception as e:
+        logger.error(f"❌ [API] Erreur récupération résultat {task_id}: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
 
 @router.post("/task/calculate/batch/from-db", response_model=dict,
              summary="Calculer les scores pour un batch d'utilisateurs depuis la DB")

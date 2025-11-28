@@ -559,6 +559,15 @@ class ScorerRegistry:
             f"instantiated={len(self._instances)}, "
             f"categories={len(self._categories)})"
         )
+    
+    def list_scorers(self) -> List[str]:
+        """
+        Retourne la liste simple de tous les scorers enregistrés.
+        
+        Returns:
+            Liste des noms de scorers
+        """
+        return list(self._scorers.keys())
 
 
 # Instance globale du registre
