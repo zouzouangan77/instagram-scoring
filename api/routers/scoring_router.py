@@ -1,36 +1,37 @@
 """
-Router pour les endpoints de calcul de scores - ADAPTÉ AUX DTOs.
+Router pour les endpoints de calcul de scores - VERSION CELERY UNIQUEMENT.
 
 Endpoints:
-- POST /calculate - Calcul de score pour un utilisateur
-- POST /calculate/batch - Calcul de scores en batch
-- POST /calculate/influence - Analyse d'influence détaillée
-- GET /calculate/single/{scorer_name} - Calcul d'un score spécifique
+- POST /calculate - Calcul async pour un utilisateur
+- POST /calculate/batch - Calcul async en batch
+- POST /calculate/batch/from-db - Calcul async batch depuis DB
+- GET /task/{task_id} - Statut d'une tâche Celery
+- GET /task/{task_id}/download - Télécharger résultat Excel
+- POST /calculate/receptivity - Analyse détaillée réceptivité (SYNC - rapide)
+- POST /calculate/evangelization-synthesis - Synthèse évangélisation (ASYNC)
+- POST /calculate/evangelization-synthesis/batch/from-db - Synthèse batch DB (ASYNC)
+- GET /calculate/evangelization-synthesis/export-excel - Export Excel (ASYNC)
 """
 
 from fastapi import APIRouter, HTTPException, BackgroundTasks, Query
-from typing import List, Optional
+from typing import Optional
 import logging
 from datetime import datetime
 from tasks.celery_scoring_manager import celery_scoring_manager
 
 from db_data.database import get_database_config
 from src.utils.monitoring import format_execution_time
-from src.utils.synthesis import convert_numpy_types, create_csv_response, create_excel_response, create_multi_sheet_excel
+from src.utils.synthesis import create_excel_response
 
 from ..models.requests_model import (
     BatchScoreFromDBRequest,
+    BatchSynthesisRequest,
     ScoreCalculationRequest,
     BatchScoreRequest,
     UserDataInput
 )
-from ..models.responses_model import (
-    ScoreResponse,
-    BatchScoreResponse,
-    InfluenceAnalysisResponse
-)
 
-# NOUVEAU: Import des services et DTOs
+# Services et DTOs
 from db_data.services.user_service import UserService
 from db_data.services.post_service import PostService
 from db_data.repositories.user_repository import UserRepository
@@ -41,14 +42,15 @@ from db_data.models.post.post_entity_dto import PostEntityDTO
 from src.utils.cache_manager import cache_manager
 
 logger = logging.getLogger(__name__)
-
 router = APIRouter()
 
+
+# ============================================================================
 # INITIALISATION DES SERVICES
+# ============================================================================
+
 def get_services():
-    """Factory pour créer les services (à adapter selon votre setup)."""
-    import os
-    
+    """Factory pour créer les services."""
     db_config_dict = get_database_config()
     
     db_config = DatabaseConfig(
@@ -61,9 +63,7 @@ def get_services():
     )
     
     logger.info(
-        f"🔌 Connexion DB configurée: "
-        f"{db_config.database}@{db_config.host}:{db_config.port} "
-        f"(user: {db_config.username})"
+        f"🔌 Connexion DB: {db_config.database}@{db_config.host}:{db_config.port}"
     )
     
     loader_config = LoaderConfig(
@@ -81,7 +81,7 @@ def get_services():
         repository=PostRepository(data_loader=data_loader)
     )
     
-    return user_service, post_service,
+    return user_service, post_service
 
 
 def resolve_user_and_posts(user_input: UserDataInput) -> tuple:
@@ -106,7 +106,6 @@ def resolve_user_and_posts(user_input: UserDataInput) -> tuple:
                 detail=f"Utilisateur '{user_input.user_id}' non trouvé en base"
             )
         
-        # Récupérer les posts si demandé
         posts = []
         if user_input.fetch_posts:
             posts = post_service.get_user_posts(user.id)
@@ -124,7 +123,6 @@ def resolve_user_and_posts(user_input: UserDataInput) -> tuple:
                 detail=f"Données user_data invalides: {str(e)}"
             )
         
-        # Construire les posts si fournis
         posts = []
         if user_input.posts:
             try:
@@ -144,250 +142,51 @@ def resolve_user_and_posts(user_input: UserDataInput) -> tuple:
         )
 
 
-@router.post("/calculate", response_model=ScoreResponse, summary="Calculer les scores d'un utilisateur")
-async def calculate_scores(request: ScoreCalculationRequest):
+# ============================================================================
+# ENDPOINTS CELERY (ASYNC)
+# ============================================================================
+
+@router.post("/calculate", response_model=dict,
+             summary="Calculer les scores d'un utilisateur (ASYNC)")
+async def calculate_scores_async(request: ScoreCalculationRequest):
     """
-    Calcule tous les scores (ou une sélection) pour un utilisateur Instagram.
+    Lance le calcul de scores en mode **asynchrone via Celery**.
+    
+    **Retourne immédiatement** un `task_id` pour suivre la progression.
     
     **DEUX OPTIONS D'UTILISATION:**
     
     1. **Lookup en base** (recommandé):
-       - Fournir `user_id` uniquement
-       - Les données et posts sont automatiquement récupérés
+```json
+       {
+         "user_input": {
+           "user_id": "john_doe",
+           "fetch_posts": true
+         },
+         "scorer_names": ["influence", "engagement"]
+       }
+```
     
     2. **Données complètes**:
-       - Fournir `user_data` (UserEntityDTO) et optionnellement `posts` (PostEntityDTO[])
-       - Utile pour tester sans base de données
+```json
+       {
+         "user_input": {
+           "user_data": {...},
+           "posts": [...]
+         }
+       }
+```
     
-    **scorer_names:**
-    - `None` ou `[]` = tous les scorers activés seront exécutés
-    - `["scorer1", "scorer2"]` = uniquement ces scorers seront exécutés
+    **Vérifier le résultat :**
+```
+    GET /api/scoring/task/{task_id}
+```
     
     Args:
         request: Requête avec user_input, scorer_names, etc.
     
     Returns:
-        ScoreResponse avec tous les scores calculés
-    """
-    try:
-        from src.scoring.core.score_pipeline import scoring_pipeline
-        
-        # ✅ RÉSOLUTION: Récupérer UserEntityDTO et PostEntityDTO
-        user, posts = resolve_user_and_posts(request.user_input)
-        
-        # ✅ FIX: Normaliser scorer_names ([] -> None pour "tous les scorers")
-        scorer_names = request.scorer_names
-        if scorer_names is not None and len(scorer_names) == 0:
-            logger.info("scorer_names est une liste vide, calcul de tous les scorers")
-            scorer_names = None
-        
-        logger.info(
-            f"🔍 Calcul pour user_id={user.id}, "
-            f"username={user.name}, "
-            f"{len(posts)} posts, "
-            f"scorers={scorer_names if scorer_names else 'TOUS'}"
-        )
-        
-        # ✅ APPEL DU PIPELINE avec les DTOs
-        result = scoring_pipeline.calculate_scores(
-            user=user,
-            posts=posts,
-            scorer_names=scorer_names,
-            use_cache=request.use_cache,
-            include_metadata=request.include_metadata
-        )
-        
-        logger.info(
-            f"✅ Scores calculés pour {user.id}: "
-            f"{len(result.get('scores', {}))} scores"
-        )
-        
-        return ScoreResponse(**result)
-        
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"❌ Erreur calcul scores: {str(e)}", exc_info=True)
-        raise HTTPException(
-            status_code=500, 
-            detail=f"Erreur lors du calcul des scores: {str(e)}"
-        )
-
-
-@router.get("/calculate/single/{scorer_name}", response_model=dict,
-            summary="Calculer un score spécifique")
-async def calculate_single_score(
-    scorer_name: str,
-    user_id: str = Query(..., description="ID de l'utilisateur"),
-    fetch_posts: bool = Query(True, description="Récupérer les posts"),
-    use_cache: bool = Query(True, description="Utiliser le cache")
-):
-    """
-    Calcule uniquement le score d'un scorer spécifique pour un utilisateur.
-    
-    Endpoint optimisé pour calculer un seul score rapidement via lookup en base.
-    
-    Args:
-        scorer_name: Nom du scorer à exécuter
-        user_id: ID de l'utilisateur en base
-        fetch_posts: Récupérer les posts (requis pour certains scorers)
-        use_cache: Utiliser le cache
-    
-    Returns:
-        Dictionnaire avec le score calculé et les métadonnées
-    """
-    try:
-        from src.scoring.core.score_pipeline import scoring_pipeline
-        
-        # ✅ RÉSOLUTION
-        user_input = UserDataInput(user_id=user_id, fetch_posts=fetch_posts)
-        user, posts = resolve_user_and_posts(user_input)
-        
-        # Calcul du score
-        start_time = datetime.now()
-        score = scoring_pipeline.calculate_single_score(
-            user=user,
-            posts=posts,
-            scorer_name=scorer_name,
-            use_cache=use_cache
-        )
-        
-        execution_time = (datetime.now() - start_time).total_seconds()
-        
-        if score is None:
-            raise HTTPException(
-                status_code=404,
-                detail=f"Impossible de calculer le score '{scorer_name}'"
-            )
-        
-        logger.info(
-            f"✅ Score {scorer_name} calculé: {score:.4f} "
-            f"en {execution_time:.3f}s"
-        )
-        
-        return {
-            'scorer_name': scorer_name,
-            'score': score,
-            'user_id': user.id,
-            'username': user.name,
-            'execution_time_seconds': execution_time,
-            'timestamp': datetime.now().isoformat(),
-            'cache_used': use_cache
-        }
-        
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(
-            f"❌ Erreur calcul score {scorer_name}: {str(e)}", 
-            exc_info=True
-        )
-        raise HTTPException(
-            status_code=500, 
-            detail=f"Erreur lors du calcul: {str(e)}"
-        )
-
-
-@router.post("/calculate/batch", response_model=BatchScoreResponse, summary="Calculer les scores en batch")
-async def calculate_batch_scores(
-    request: BatchScoreRequest,
-    background_tasks: BackgroundTasks
-):
-    """
-    Calcule les scores pour plusieurs utilisateurs en une seule requête.
-    
-    Optimisé pour le traitement de grandes quantités avec:
-    - Traitement parallèle
-    - Gestion automatique des erreurs
-    - Lookup automatique en base si user_id fourni
-    
-    Args:
-        request: Liste d'utilisateurs (IDs ou données complètes)
-    
-    Returns:
-        BatchScoreResponse avec résumé et résultats détaillés
-    """
-    try:
-        from src.scoring.core.score_pipeline import scoring_pipeline
-        
-        start_time = datetime.now()
-
-        # ✅ FIX: Normaliser scorer_names
-        scorer_names = request.scorer_names
-        if scorer_names is not None and len(scorer_names) == 0:
-            scorer_names = None
-        
-        logger.info(
-            f"📊 Batch de {len(request.users_input)} utilisateurs, "
-            f"scorers={scorer_names if scorer_names else 'TOUS'}"
-        )
-        
-        # ✅ RÉSOLUTION: Convertir tous les inputs en DTOs
-        users_list = []
-        posts_by_user = {}
-        
-        for user_input in request.users_input:
-            try:
-                user, posts = resolve_user_and_posts(user_input)
-                users_list.append(user)
-                posts_by_user[user.id] = posts
-            except HTTPException as e:
-                logger.warning(f"⚠️ Utilisateur ignoré: {e.detail}")
-                continue
-        
-        if not users_list:
-            raise HTTPException(
-                status_code=400,
-                detail="Aucun utilisateur valide dans le batch"
-            )
-        
-        logger.info(f"📊 Batch de {len(users_list)} utilisateurs à scorer")
-        
-        # ✅ APPEL DU PIPELINE avec les DTOs
-        results = scoring_pipeline.batch_calculate_scores(
-            users=users_list,
-            posts_by_user=posts_by_user,
-            scorer_names=request.scorer_names,
-            batch_size=request.batch_size
-        )
-        
-        # Calcul des statistiques
-        successful = sum(1 for r in results if not r.get('error'))
-        failed = len(results) - successful
-        
-        execution_time = (datetime.now() - start_time).total_seconds()
-        
-        logger.info(
-            f"✅ Batch calculé: {len(results)} utilisateurs "
-            f"({successful} réussis, {failed} échecs) en {execution_time:.2f}s"
-        )
-        
-        return BatchScoreResponse(
-            total_users=len(request.users_input),
-            successful=successful,
-            failed=failed,
-            results=[ScoreResponse(**r) for r in results],
-            total_execution_time_seconds=execution_time
-        )
-        
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"❌ Erreur batch scoring: {str(e)}", exc_info=True)
-        raise HTTPException(
-            status_code=500, 
-            detail=f"Erreur lors du batch scoring: {str(e)}"
-        )
-
-
-# ✅ ENDPOINT ASYNC: Calcul asynchrone avec Celery
-@router.post("/calculate/async", response_model=dict,
-             summary="Calculer les scores en mode asynchrone")
-async def calculate_scores_async(request: ScoreCalculationRequest):
-    """
-    Lance le calcul de scores en mode asynchrone via Celery.
-    
-    Retourne immédiatement un task_id pour suivre la progression.
+        task_id et URL de vérification
     """
     try:
         from tasks.scoring import calculate_user_score
@@ -395,10 +194,15 @@ async def calculate_scores_async(request: ScoreCalculationRequest):
         # Résolution pour obtenir l'user_id
         user, posts = resolve_user_and_posts(request.user_input)
         
+        # Normaliser scorer_names
+        scorer_names = request.scorer_names
+        if scorer_names is not None and len(scorer_names) == 0:
+            scorer_names = None
+        
         # Lancer la tâche Celery
         task = calculate_user_score.delay(
             user_id=user.id,
-            scorer_names=request.scorer_names
+            scorer_names=scorer_names
         )
         
         logger.info(f"🚀 Tâche Celery lancée: {task.id} pour {user.id}")
@@ -406,958 +210,142 @@ async def calculate_scores_async(request: ScoreCalculationRequest):
         return {
             'task_id': task.id,
             'user_id': user.id,
+            'username': user.name,
+            'scorer_names': scorer_names,
             'status': 'processing',
             'check_url': f'/api/instagram_scoring/scoring/task/{task.id}'
         }
         
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"❌ Erreur lancement async: {str(e)}")
         raise HTTPException(status_code=500, detail=str(e))
 
 
-@router.post("/calculate/batch/from-db", response_model=BatchScoreResponse, 
-             summary="Calculer les scores en batch depuis la base de données")
-async def calculate_batch_scores_from_db(
-    request: BatchScoreFromDBRequest,
-    background_tasks: BackgroundTasks
-):
+@router.post("/calculate/batch", response_model=dict,
+             summary="Calculer les scores en batch (ASYNC)")
+async def calculate_batch_scores_async(request: BatchScoreRequest):
     """
-    Calcule les scores pour plusieurs utilisateurs récupérés depuis la base de données.
+    Lance le calcul de scores pour **plusieurs utilisateurs** en mode asynchrone.
     
-    **Avantages:**
-    - Pas besoin de fournir manuellement les données utilisateur
-    - Pagination intégrée (limit/offset)
-    - Filtrage optionnel des utilisateurs
-    - Récupération automatique des posts
+    **Optimisé pour le traitement de grandes quantités** avec Celery.
     
-    **Exemple d'utilisation:**
-    ```json
+    **Exemple :**
+```json
     {
-        "limit": 500,
-        "offset": 0,
-        "scorer_names": ["influence", "engagement"],
-        "batch_size": 100,
-        "fetch_posts": true,
-        "filter_criteria": {
-            "min_followers": 1000
-        }
+      "users_input": [
+        {"user_id": "user1", "fetch_posts": true},
+        {"user_id": "user2", "fetch_posts": true}
+      ],
+      "scorer_names": ["influence", "engagement"]
     }
-    ```
-    
-    **Filtres disponibles:**
-    - `min_followers`: Nombre minimum de followers
-    - `max_followers`: Nombre maximum de followers
-    - `verified`: Compte vérifié (true/false)
-    - `has_bio`: A une biographie (true/false)
-    - `min_posts`: Nombre minimum de posts
+```
     
     Args:
-        request: Configuration du batch avec limit, offset et filtres
+        request: Liste d'utilisateurs (IDs ou données complètes)
     
     Returns:
-        BatchScoreResponse avec résumé et résultats détaillés
+        task_id et configuration du batch
     """
     try:
-        from src.scoring.core.score_pipeline import scoring_pipeline
+        from tasks.batch import calculate_batch_scores
         
-        start_time = datetime.now()
+        # Résolution des user_ids
+        user_ids = []
+        for user_input in request.users_input:
+            try:
+                user, posts = resolve_user_and_posts(user_input)
+                user_ids.append(user.id)
+            except HTTPException as e:
+                logger.warning(f"⚠️ Utilisateur ignoré: {e.detail}")
+                continue
         
+        if not user_ids:
+            raise HTTPException(
+                status_code=400,
+                detail="Aucun utilisateur valide dans le batch"
+            )
         
         # Normaliser scorer_names
         scorer_names = request.scorer_names
         if scorer_names is not None and len(scorer_names) == 0:
             scorer_names = None
         
-        # ✅ Ajuster automatiquement le batch_size si trop élevé
-        effective_batch_size = min(request.batch_size, 50)  # Max 50 en parallèle
-        if effective_batch_size != request.batch_size:
-            logger.info(
-                f"⚠️ batch_size réduit de {request.batch_size} à {effective_batch_size} "
-                "pour éviter les timeouts"
-            )
+        # Lancer la tâche Celery
+        task = calculate_batch_scores.delay(
+            user_ids=user_ids,
+            scorer_names=scorer_names
+        )
         
         logger.info(
-            f"📊 Batch depuis DB: limit={request.limit}, "
-            f"scorers={scorer_names if scorer_names else 'TOUS'}, "
-            f"batch_size={effective_batch_size}"
-        )
-        
-        # Récupération des services
-        user_service, post_service = get_services()
-        
-        # Récupération des utilisateurs
-        users_from_db = user_service.list_users(limit=request.limit)
-        
-        if not users_from_db:
-            raise HTTPException(
-                status_code=404,
-                detail="Aucun utilisateur trouvé"
-            )
-        
-        logger.info(f"✅ {len(users_from_db)} utilisateurs récupérés de la DB")
-        
-        # Préparation des données
-        users_list = []
-        posts_by_user = {}
-        
-        for user_dto in users_from_db:
-            try:
-                users_list.append(user_dto)
-                
-                if request.fetch_posts:
-                    posts = post_service.get_user_posts(user_dto.id)
-                    posts_by_user[user_dto.id] = posts
-                else:
-                    posts_by_user[user_dto.id] = []
-                    
-            except Exception as e:
-                logger.warning(f"⚠️ Erreur pour {user_dto.id}: {str(e)}")
-                continue
-        
-        if not users_list:
-            raise HTTPException(
-                status_code=400,
-                detail="Aucun utilisateur valide"
-            )
-        
-        logger.info(f"🔄 Calcul des scores pour {len(users_list)} utilisateurs...")
-        
-        # ✅ CALCUL PAR MINI-BATCHES avec logging progressif
-        all_results = []
-        total_batches = (len(users_list) + effective_batch_size - 1) // effective_batch_size
-        
-        for batch_idx in range(0, len(users_list), effective_batch_size):
-            batch_num = batch_idx // effective_batch_size + 1
-            batch_users = users_list[batch_idx:batch_idx + effective_batch_size]
-            batch_posts = {
-                uid: posts_by_user.get(uid, []) 
-                for user in batch_users 
-                for uid in [user.id]
-            }
-            
-            logger.info(
-                f"📦 Batch {batch_num}/{total_batches}: "
-                f"Traitement de {len(batch_users)} utilisateurs..."
-            )
-            
-            try:
-                batch_results = scoring_pipeline.batch_calculate_scores(
-                    users=batch_users,
-                    posts_by_user=batch_posts,
-                    scorer_names=scorer_names,
-                    batch_size=len(batch_users)  # Traiter tout le mini-batch ensemble
-                )
-                
-                all_results.extend(batch_results)
-                
-                successful_in_batch = sum(1 for r in batch_results if not r.get('error'))
-                logger.info(
-                    f"✅ Batch {batch_num}/{total_batches} terminé: "
-                    f"{successful_in_batch}/{len(batch_results)} succès"
-                )
-                
-            except TimeoutError as e:
-                logger.error(
-                    f"⏱️ Timeout sur batch {batch_num}/{total_batches}: {str(e)}"
-                )
-                # Ajouter des erreurs pour les utilisateurs non traités
-                for user in batch_users:
-                    all_results.append({
-                        'user_id': user.id,
-                        'username': user.name,
-                        'scores': {},
-                        'error': f'Timeout batch {batch_num}',
-                        'timestamp': datetime.now().isoformat()
-                    })
-            
-            except Exception as e:
-                logger.error(
-                    f"❌ Erreur sur batch {batch_num}/{total_batches}: {str(e)}"
-                )
-                # Continuer avec le batch suivant
-                for user in batch_users:
-                    all_results.append({
-                        'user_id': user.id,
-                        'username': user.name,
-                        'scores': {},
-                        'error': str(e),
-                        'timestamp': datetime.now().isoformat()
-                    })
-        
-        # Calcul des statistiques finales
-        successful = sum(1 for r in all_results if not r.get('error'))
-        failed = len(all_results) - successful
-        execution_time = (datetime.now() - start_time).total_seconds()
-        
-        logger.info(
-            f"🎉 Batch DB terminé: {len(all_results)} utilisateurs "
-            f"({successful} réussis, {failed} échecs) "
-            f"en {format_execution_time(execution_time)}"
-        )
-     
-        avg_time_per_user = execution_time / len(all_results) if all_results else 0
-        logger.info(
-            f"📊 Statistiques: "
-            f"Temps moyen/utilisateur: {avg_time_per_user:.2f}s, "
-            f"Taux de réussite: {successful/len(all_results)*100:.1f}%"
-        )
-        
-        return BatchScoreResponse(
-            total_users=len(users_list),
-            successful=successful,
-            failed=failed,
-            results=[ScoreResponse(**r) for r in all_results],
-            total_execution_time_seconds=execution_time
-        )
-        
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"❌ Erreur batch scoring depuis DB: {str(e)}", exc_info=True)
-        raise HTTPException(
-            status_code=500, 
-            detail=f"Erreur lors du batch scoring: {str(e)}"
-        )
-
-
-# ✅ NOUVEAU ENDPOINT: Analyse de réceptivité détaillée
-@router.post("/calculate/receptivity", response_model=dict,
-             summary="Analyse de réceptivité spirituelle détaillée")
-async def analyze_receptivity(user_input: UserDataInput):
-    """
-    Analyse détaillée de la réceptivité spirituelle d'un compte Instagram.
-    
-    Fournit:
-    - Score de réceptivité à l'évangile (gospel_receptivity)
-    - Décomposition (religious + sentiment)
-    - Niveau de réceptivité (très élevée / élevée / modérée / faible)
-    - Forces et faiblesses du profil
-    - Recommandations d'approche
-    
-    Args:
-        user_input: ID ou données complètes de l'utilisateur
-    
-    Returns:
-        Analyse complète de réceptivité avec recommandations
-    """
-    try:
-        from src.scoring.core.score_registry import scorer_registry
-        
-        # Résolution
-        user, posts = resolve_user_and_posts(user_input)
-        
-        # Récupération du GospelReceptivityScorer
-        receptivity_scorer = scorer_registry.get_scorer('gospel_receptivity')
-        
-        if not receptivity_scorer:
-            raise HTTPException(
-                status_code=404,
-                detail="GospelReceptivityScorer non disponible"
-            )
-        
-        # Calcul des scores dépendants (religious et sentiment)
-        from src.scoring.core.score_pipeline import scoring_pipeline
-        
-        base_result = scoring_pipeline.calculate_scores(
-            user=user,
-            posts=posts,
-            scorer_names=['religious', 'sentiment'],
-            use_cache=True,
-            include_metadata=False
-        )
-        
-        base_scores = base_result.get('scores', {})
-        
-        # Injection des dépendances
-        receptivity_scorer.set_dependency_scores(base_scores)
-        
-        # Analyse détaillée
-        if hasattr(receptivity_scorer, 'get_receptivity_breakdown'):
-            analysis = receptivity_scorer.get_receptivity_breakdown(user, posts)
-        else:
-            # Fallback : calcul simple
-            score = receptivity_scorer.calculate(user, posts)
-            analysis = {
-                'composite_score': score,
-                'component_scores': base_scores,
-                'receptivity_level': {
-                    'level': 'high' if score >= 0.7 else 'moderate' if score >= 0.5 else 'low',
-                    'score': score
-                }
-            }
-        
-        logger.info(
-            f"✅ Analyse réceptivité: {analysis.get('receptivity_level', {}).get('level')} "
-            f"(score={analysis.get('composite_score', 0):.3f})"
-        )
-        
-        return analysis
-        
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"❌ Erreur analyse réceptivité: {str(e)}", exc_info=True)
-        raise HTTPException(
-            status_code=500,
-            detail=f"Erreur lors de l'analyse: {str(e)}"
-        )
-
-
-# ✅ NOUVEAU ENDPOINT: Synthèse d'évangélisation
-@router.post("/calculate/evangelization-synthesis", response_model=dict,
-             summary="Synthèse complète du potentiel d'évangélisation")
-async def generate_evangelization_synthesis(
-    user_input: UserDataInput,
-    target_city: str = Query("rouen", description="Ville cible pour la géolocalisation")
-):
-    """
-    Génère une synthèse complète et structurée du potentiel d'évangélisation.
-    
-    **Cette synthèse remplace le score composite evangelization_potential.**
-    
-    Au lieu d'un simple score numérique, vous obtenez :
-    - **Évaluations détaillées** par dimension (réceptivité, étudiant, influence, etc.)
-    - **Type de profil identifié** (étudiant local réceptif, influenceur spirituel, etc.)
-    - **Recommandations d'action concrètes** (timeline, canaux, message type)
-    - **Actions spécifiques** selon la priorité et le statut du compte
-    - **Commentaires explicatifs** pour chaque dimension
-    
-    **Dimensions analysées :**
-    - 📊 Réceptivité spirituelle (gospelreceptivity)
-    - 🎓 Profil étudiant (student)
-    - 📢 Influence (influence)
-    - 🏃 Activité (activity)
-    - 📍 Localisation (geographic)
-    - ✅ Autorité (authority)
-    - 🔒 Statut du compte (privé/public)
-    
-    **Niveaux de priorité :**
-    - 🔴 CRITIQUE (>75%) : Contact dans les 24-48h
-    - 🟠 ÉLEVÉE (>55%) : Contact dans la semaine
-    - 🟡 MOYENNE (>35%) : Contact dans le mois
-    - 🟢 FAIBLE (<35%) : Suivi progressif
-    
-    Args:
-        user_input: ID ou données complètes de l'utilisateur
-        target_city: Ville cible pour évaluation géographique (défaut: rouen)
-    
-    Returns:
-        Synthèse complète avec évaluations, recommandations et actions
-    """
-    try:
-        from src.scoring.core.score_pipeline import scoring_pipeline
-        
-        # Résolution
-        user, posts = resolve_user_and_posts(user_input)
-        
-        # Vérification que le synthesizer est disponible
-        if not scoring_pipeline.synthesizer:
-            # Initialisation on-demand avec la ville spécifiée
-            from src.scoring.synthesis.evangelization_synthesis import EvangelizationSynthesizer
-            scoring_pipeline.synthesizer = EvangelizationSynthesizer(target_city=target_city)
-            logger.info(f"✓ Synthesizer initialisé on-demand (ville: {target_city})")
-        
-        if scoring_pipeline.synthesizer.target_city != target_city:
-            scoring_pipeline.synthesizer.target_city = target_city
-            if hasattr(scoring_pipeline.synthesizer, "geographic_scorer"):
-                scoring_pipeline.synthesizer.geographic_scorer.target_city = target_city
-            logger.info(f"✓ Mise à jour forcée du scorer géographique pour {target_city}")
-        
-        # Génération de la synthèse
-        logger.info(f"🔍 Génération synthèse pour {user.name} (ville: {target_city})")
-        
-        synthesis_dict = scoring_pipeline.generate_synthesis_only(
-            user=user,
-            posts=posts,
-            use_cache=True
-        )
-        
-        # Mise à jour du nom de la ville dans le résultat si nécessaire
-        if 'location' in synthesis_dict:
-            synthesis_dict['location']['target_city'] = target_city.replace('_', ' ').title()
-        
-        logger.info(
-            f"✅ Synthèse générée: "
-            f"priorité={synthesis_dict.get('recommendation', {}).get('priority')}, "
-            f"type={synthesis_dict.get('profile_type')}"
-        )
-        
-        return synthesis_dict
-        
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"❌ Erreur génération synthèse: {str(e)}", exc_info=True)
-        raise HTTPException(
-            status_code=500,
-            detail=f"Erreur lors de la génération de la synthèse: {str(e)}"
-        )
-
-
-# ✅ NOUVEAU ENDPOINT: Batch synthesis depuis la base de données
-@router.post("/calculate/evangelization-synthesis/batch/from-db", response_model=dict,
-             summary="Synthèse d'évangélisation en batch depuis la base de données")
-async def generate_batch_evangelization_synthesis_from_db(
-    request: BatchScoreFromDBRequest,
-    target_city: str = Query("rouen", description="Ville cible"),
-    background_tasks: BackgroundTasks = None
-):
-    """
-    Génère les synthèses d'évangélisation pour plusieurs utilisateurs récupérés depuis la base de données.
-    
-    **Avantages:**
-    - Pas besoin de fournir manuellement les données utilisateur
-    - Pagination intégrée (limit/offset)
-    - Filtrage optionnel des utilisateurs
-    - Récupération automatique des posts
-    - Export facilité pour l'équipe terrain
-    
-    **Exemple d'utilisation:**
-    ```json
-    {
-        "limit": 500,
-        "offset": 0,
-        "batch_size": 50,
-        "fetch_posts": true,
-        "filter_criteria": {
-            "min_followers": 1000
-        }
-    }
-    ```
-    
-    Args:
-        request: Configuration du batch avec limit, offset et filtres
-        target_city: Ville cible pour toutes les synthèses
-        background_tasks: Tâches en arrière-plan (optionnel)
-    
-    Returns:
-        Liste des synthèses avec résumé et statistiques par priorité
-    """
-    try:
-        from src.scoring.core.score_pipeline import scoring_pipeline
-        from src.scoring.synthesis.evangelization_synthesis import EvangelizationSynthesizer
-        
-        start_time = datetime.now()
-        
-        # ✅ Ajuster automatiquement le batch_size
-        effective_batch_size = min(request.batch_size, 50)
-        if effective_batch_size != request.batch_size:
-            logger.info(
-                f"⚠️ batch_size réduit de {request.batch_size} à {effective_batch_size} "
-                "pour éviter les timeouts"
-            )
-        
-        logger.info(
-            f"📊 Batch synthèse depuis DB: limit={request.limit}, "
-            f"ville={target_city}, batch_size={effective_batch_size}"
-        )
-        
-        # Récupération des services
-        user_service, post_service = get_services()
-        
-        # Récupération des utilisateurs
-        users_from_db = user_service.list_users(limit=request.limit)
-        
-        if not users_from_db:
-            raise HTTPException(
-                status_code=404,
-                detail="Aucun utilisateur trouvé"
-            )
-        
-        logger.info(f"✅ {len(users_from_db)} utilisateurs récupérés de la DB")
-        
-        # Préparation des données
-        users_list = []
-        posts_by_user = {}
-        
-        for user_dto in users_from_db:
-            try:
-                users_list.append(user_dto)
-                
-                if request.fetch_posts:
-                    posts = post_service.get_user_posts(user_dto.id)
-                    posts_by_user[user_dto.id] = posts
-                else:
-                    posts_by_user[user_dto.id] = []
-                    
-            except Exception as e:
-                logger.warning(f"⚠️ Erreur pour {user_dto.id}: {str(e)}")
-                continue
-        
-        if not users_list:
-            raise HTTPException(
-                status_code=400,
-                detail="Aucun utilisateur valide"
-            )
-        
-        # Initialisation du synthesizer
-        synthesizer = EvangelizationSynthesizer(target_city=target_city)
-        
-        logger.info(f"🔄 Génération de {len(users_list)} synthèses...")
-        
-        # ✅ CALCUL PAR MINI-BATCHES avec logging progressif
-        all_syntheses = []
-        all_errors = []
-        total_batches = (len(users_list) + effective_batch_size - 1) // effective_batch_size
-        
-        for batch_idx in range(0, len(users_list), effective_batch_size):
-            batch_num = batch_idx // effective_batch_size + 1
-            batch_users = users_list[batch_idx:batch_idx + effective_batch_size]
-            
-            logger.info(
-                f"📦 Batch {batch_num}/{total_batches}: "
-                f"Traitement de {len(batch_users)} utilisateurs..."
-            )
-            
-            try:
-                for user in batch_users:
-                    try:
-                        # Calcul des scores
-                        result = scoring_pipeline.calculate_scores(
-                            user=user,
-                            posts=posts_by_user.get(user.id, []),
-                            use_cache=True
-                        )
-                        
-                        scores = result.get('scores', {})
-                        
-                        # Extraction des métriques
-                        additional_metrics = scoring_pipeline._extract_additional_metrics(
-                            user,
-                            posts_by_user.get(user.id, []),
-                            scores
-                        )
-                        
-                        # Génération de la synthèse
-                        synthesis = synthesizer.synthesize(
-                            user=user,
-                            scores=scores,
-                            additional_metrics=additional_metrics
-                        )
-                        
-                        all_syntheses.append(synthesis.to_dict())
-                        
-                    except Exception as e:
-                        logger.error(f"❌ Erreur synthèse pour {user.name}: {str(e)}")
-                        all_errors.append({
-                            'user_id': user.id,
-                            'username': user.name,
-                            'error': str(e)
-                        })
-                
-                successful_in_batch = len(batch_users) - len([
-                    e for e in all_errors[-len(batch_users):]
-                ])
-                logger.info(
-                    f"✅ Batch {batch_num}/{total_batches} terminé: "
-                    f"{successful_in_batch}/{len(batch_users)} succès"
-                )
-                
-            except TimeoutError as e:
-                logger.error(
-                    f"⏱️ Timeout sur batch {batch_num}/{total_batches}: {str(e)}"
-                )
-                for user in batch_users:
-                    all_errors.append({
-                        'user_id': user.id,
-                        'username': user.name,
-                        'error': f'Timeout batch {batch_num}'
-                    })
-            
-            except Exception as e:
-                logger.error(
-                    f"❌ Erreur sur batch {batch_num}/{total_batches}: {str(e)}"
-                )
-                for user in batch_users:
-                    all_errors.append({
-                        'user_id': user.id,
-                        'username': user.name,
-                        'error': str(e)
-                    })
-        
-        # Calcul des statistiques finales
-        execution_time = (datetime.now() - start_time).total_seconds()
-        
-        # Statistiques par priorité
-        priority_counts = {}
-        profile_type_counts = {}
-        
-        for synthesis in all_syntheses:
-            priority = synthesis.get('recommendation', {}).get('priority', 'UNKNOWN')
-            priority_counts[priority] = priority_counts.get(priority, 0) + 1
-            
-            profile_type = synthesis.get('profile_type', 'UNKNOWN')
-            profile_type_counts[profile_type] = profile_type_counts.get(profile_type, 0) + 1
-        
-        logger.info(
-            f"🎉 Batch synthèse DB terminé: {len(all_syntheses)} utilisateurs "
-            f"({len(all_syntheses)} réussis, {len(all_errors)} échecs) "
-            f"en {format_execution_time(execution_time)}"
-        )
-        
-        avg_time_per_user = execution_time / len(users_list) if users_list else 0
-        logger.info(
-            f"📊 Statistiques: "
-            f"Temps moyen/utilisateur: {avg_time_per_user:.2f}s, "
-            f"Taux de réussite: {len(all_syntheses)/len(users_list)*100:.1f}%"
+            f"🚀 Batch Celery lancé: {task.id} "
+            f"({len(user_ids)} utilisateurs)"
         )
         
         return {
-            'total_requested': len(users_list),
-            'successful': len(all_syntheses),
-            'failed': len(all_errors),
-            'target_city': target_city,
-            'syntheses': all_syntheses,
-            'errors': all_errors,
-            'statistics': {
-                'priority_breakdown': priority_counts,
-                'profile_type_breakdown': profile_type_counts,
-                'execution_time_seconds': execution_time,
-                'avg_time_per_user': avg_time_per_user
+            'task_id': task.id,
+            'batch_config': {
+                'total_users': len(user_ids),
+                'user_ids': user_ids,
+                'scorer_names': scorer_names
             },
-            'timestamp': datetime.now().isoformat()
+            'status': 'processing',
+            'check_url': f'/api/instagram_scoring/scoring/task/{task.id}'
         }
         
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"❌ Erreur batch synthèse depuis DB: {str(e)}", exc_info=True)
-        raise HTTPException(
-            status_code=500,
-            detail=f"Erreur lors du batch synthèse: {str(e)}"
-        )
-
-
-# ✅ NOUVEAU ENDPOINT: Export résumé depuis DB
-@router.post("/calculate/evangelization-synthesis/export-summary/from-db", response_model=dict,
-             summary="Export résumé pour l'équipe terrain depuis la base de données")
-async def export_synthesis_summary_from_db(
-    request: BatchScoreFromDBRequest,
-    target_city: str = Query("rouen", description="Ville cible"),
-    priority_filter: Optional[str] = Query(None, description="Filtrer par priorité (CRITIQUE, ÉLEVÉE, MOYENNE, FAIBLE)"),
-    sort_by: str = Query("priority", description="Trier par: priority, receptivity, student, location")
-):
-    """
-    Export simplifié des synthèses pour l'équipe terrain depuis la base de données.
-    
-    **Avantages:**
-    - Pas besoin de fournir manuellement les données
-    - Pagination et filtrage intégrés
-    - Format optimisé pour Excel/Google Sheets
-    - Tri flexible par priorité ou score
-    
-    Format optimisé pour :
-    - Import dans Excel/Google Sheets
-    - Partage avec l'équipe
-    - Actions rapides sur le terrain
-    
-    Chaque ligne contient :
-    - Infos utilisateur (ID, username, compte privé)
-    - Priorité et type de profil
-    - Scores clés (réceptivité, étudiant, local)
-    - Recommandation en une phrase
-    - Actions à entreprendre
-    
-    Args:
-        request: Configuration avec limit, offset et filtres
-        target_city: Ville cible
-        priority_filter: Filtrer par niveau de priorité (optionnel)
-        sort_by: Critère de tri (priority, receptivity, student, location)
-    
-    Returns:
-        Liste résumée prête pour export CSV/Excel
-    """
-    try:
-        # Génération du batch complet depuis la DB
-        batch_result = await generate_batch_evangelization_synthesis_from_db(
-            request=request,
-            target_city=target_city
-        )
-        
-        syntheses = batch_result.get('syntheses', [])
-        
-        # Filtrage par priorité si demandé
-        if priority_filter:
-            priority_filter = priority_filter.upper()
-            syntheses = [
-                s for s in syntheses
-                if s.get('recommendation', {}).get('priority') == priority_filter
-            ]
-            logger.info(f"🔍 Filtrage par priorité {priority_filter}: {len(syntheses)} résultats")
-        
-        # Construction du résumé simplifié
-        summary_rows = []
-        
-        for synthesis in syntheses:
-            recommendation = synthesis.get('recommendation', {})
-            
-            row = {
-                # Identification
-                'user_id': synthesis.get('user_id'),
-                'username': synthesis.get('username'),
-                'account_private': synthesis.get('account_private', False),
-                'profile_type': synthesis.get('profile_type'),
-                
-                # Priorité
-                'priority': recommendation.get('priority'),
-                'priority_emoji': {
-                    'CRITIQUE': '🔴',
-                    'ÉLEVÉE': '🟠',
-                    'MOYENNE': '🟡',
-                    'FAIBLE': '🟢'
-                }.get(recommendation.get('priority', ''), '⚪'),
-                'timeline': recommendation.get('timeline'),
-                
-                # Scores clés
-                'receptivity_level': synthesis.get('receptivity', {}).get('level'),
-                'receptivity_score': round(synthesis.get('receptivity', {}).get('score', 0), 2),
-                'is_student': synthesis.get('student', {}).get('is_student', False),
-                'student_score': round(synthesis.get('student', {}).get('score', 0), 2),
-                'is_local': synthesis.get('location', {}).get('score', 0) >= 0.7,
-                'location_score': round(synthesis.get('location', {}).get('score', 0), 2),
-                'influence_level': synthesis.get('influence', {}).get('level'),
-                'influence_score': round(synthesis.get('influence', {}).get('score', 0), 2),
-                
-                # Recommandation
-                'approach': recommendation.get('approach'),
-                'channels': ', '.join(recommendation.get('channels', [])),
-                'recommendation_comment': recommendation.get('comment'),
-                'first_action': recommendation.get('specific_actions', [''])[0] if recommendation.get('specific_actions') else '',
-                'all_actions': ' | '.join(recommendation.get('specific_actions', [])),
-                
-                # Métadonnées
-                'overall_score': round(synthesis.get('overall_score', 0), 2),
-                'computed_at': synthesis.get('computed_at')
-            }
-            
-            summary_rows.append(row)
-        
-        # ✅ Tri flexible
-        if sort_by == "priority":
-            # Tri par priorité (CRITIQUE → FAIBLE)
-            priority_order = {'CRITIQUE': 0, 'ÉLEVÉE': 1, 'MOYENNE': 2, 'FAIBLE': 3}
-            summary_rows.sort(
-                key=lambda x: priority_order.get(x['priority'], 999)
-            )
-        elif sort_by == "receptivity":
-            # Tri par score de réceptivité décroissant
-            summary_rows.sort(key=lambda x: x['receptivity_score'], reverse=True)
-        elif sort_by == "student":
-            # Tri par score étudiant décroissant
-            summary_rows.sort(key=lambda x: x['student_score'], reverse=True)
-        elif sort_by == "location":
-            # Tri par score de localisation décroissant
-            summary_rows.sort(key=lambda x: x['location_score'], reverse=True)
-        else:
-            # Par défaut: tri par overall_score
-            summary_rows.sort(key=lambda x: x['overall_score'], reverse=True)
-        
-        logger.info(
-            f"✅ Export résumé généré: {len(summary_rows)} lignes "
-            f"(trié par {sort_by})"
-        )
-        
-        # Statistiques d'export
-        priority_breakdown = {}
-        for row in summary_rows:
-            priority = row['priority']
-            priority_breakdown[priority] = priority_breakdown.get(priority, 0) + 1
-        
-        return {
-            'total_rows': len(summary_rows),
-            'target_city': target_city,
-            'priority_filter': priority_filter,
-            'sort_by': sort_by,
-            'summary': summary_rows,
-            'statistics': {
-                'priority_breakdown': priority_breakdown,
-                'total_students': sum(1 for r in summary_rows if r['is_student']),
-                'total_locals': sum(1 for r in summary_rows if r['is_local']),
-                'total_private_accounts': sum(1 for r in summary_rows if r['account_private']),
-                'avg_receptivity': round(
-                    sum(r['receptivity_score'] for r in summary_rows) / len(summary_rows), 2
-                ) if summary_rows else 0,
-                'avg_overall_score': round(
-                    sum(r['overall_score'] for r in summary_rows) / len(summary_rows), 2
-                ) if summary_rows else 0
-            },
-            'timestamp': datetime.now().isoformat()
-        }
-        
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"❌ Erreur export résumé depuis DB: {str(e)}", exc_info=True)
-        raise HTTPException(
-            status_code=500,
-            detail=f"Erreur lors de l'export: {str(e)}"
-        )
-
-
-@router.get("/calculate/evangelization-synthesis/export-excel",
-            summary="Export Excel des synthèses")
-async def export_synthesis_excel(
-    target_city: str = Query("rouen", description="Ville cible"),
-    priority_filter: Optional[str] = Query(None, description="Filtrer par priorité"),
-    limit: int = Query(500, description="Nombre max d'utilisateurs")
-):
-    """
-    **Télécharge un fichier Excel** avec les synthèses d'évangélisation.
-    
-    Avantages par rapport au CSV :
-    - Colonnes auto-ajustées
-    - Format .xlsx natif
-    - Meilleure compatibilité
-    
-    **Usage :**
-```
-    GET /api/scoring/calculate/evangelization-synthesis/export-excel?target_city=rouen&priority_filter=ÉLEVÉE
-```
-    
-    Returns:
-        Fichier Excel (.xlsx) téléchargeable
-    """
-    try:
-        # Récupérer les données
-        request = BatchScoreFromDBRequest(
-            limit=limit, 
-            fetch_posts=True,
-            batch_size=50
-        )
-        
-        result = await export_synthesis_summary_from_db(
-            request=request,
-            target_city=target_city,
-            priority_filter=priority_filter
-        )
-        
-        summary_rows = result['summary']
-        
-        if not summary_rows:
-            raise HTTPException(
-                status_code=404,
-                detail="Aucune donnée à exporter"
-            )
-        
-        # Générer le nom de fichier
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        priority_suffix = f"_{priority_filter.lower()}" if priority_filter else ""
-        filename = f"evangelisation_{target_city}{priority_suffix}_{timestamp}.xlsx"
-        
-        logger.info(f"📥 Export Excel: {len(summary_rows)} lignes → {filename}")
-        
-        return create_excel_response(
-            summary_rows, 
-            filename, 
-            sheet_name="Synthèses"
-        )
-        
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"❌ Erreur export Excel: {str(e)}", exc_info=True)
-        raise HTTPException(
-            status_code=500,
-            detail=f"Erreur lors de l'export Excel: {str(e)}"
-        )
-
-
-@router.get("/task/{task_id}")
-def get_task_status(task_id: str):
-    """
-    Récupère le statut et le résultat d'une tâche asynchrone.
-    """
-    try:
-        from celery.result import AsyncResult
-        from tasks.celery_scoring_manager import celery_scoring_manager
-        import json
-        
-        result = AsyncResult(task_id, app=celery_scoring_manager)
-        
-        logger.info(f"🔍 [API] Task {task_id} - Status: {result.status}, Ready: {result.ready()}")
-        
-        response = {
-            "task_id": task_id,
-            "status": result.status,
-            "ready": result.ready()
-        }
-        
-        if result.ready():
-            if result.successful():
-                task_result = result.result
-                
-                # ✅✅✅ LOGS ULTRA DÉTAILLÉS
-                logger.info(f"=" * 80)
-                logger.info(f"🔥 [API] RÉSULTAT BRUT RÉCUPÉRÉ:")
-                logger.info(f"   - Type: {type(task_result)}")
-                logger.info(f"   - Is dict? {isinstance(task_result, dict)}")
-                
-                if isinstance(task_result, dict):
-                    logger.info(f"   - Keys présentes: {list(task_result.keys())}")
-                    logger.info(f"   - 'scores' in keys? {'scores' in task_result}")
-                    
-                    if 'scores' in task_result:
-                        scores_obj = task_result['scores']
-                        logger.info(f"   - Type de scores: {type(scores_obj)}")
-                        logger.info(f"   - Is dict? {isinstance(scores_obj, dict)}")
-                        logger.info(f"   - Len: {len(scores_obj) if isinstance(scores_obj, dict) else 'N/A'}")
-                        
-                        if isinstance(scores_obj, dict):
-                            logger.info(f"   - Keys dans scores: {list(scores_obj.keys())}")
-                            
-                            # Log chaque score
-                            for k, v in scores_obj.items():
-                                logger.info(f"     * {k}: {v} (type: {type(v)})")
-                        else:
-                            logger.error(f"❌ [API] 'scores' n'est PAS un dict! C'est: {scores_obj}")
-                    else:
-                        logger.error(f"❌ [API] Clé 'scores' absente du résultat!")
-                        logger.info(f"   - Contenu complet: {json.dumps(task_result, default=str, indent=2)}")
-                else:
-                    logger.error(f"❌ [API] Le résultat n'est PAS un dict!")
-                    logger.info(f"   - Contenu: {task_result}")
-                
-                logger.info(f"=" * 80)
-                
-                response["result"] = task_result
-                
-            elif result.failed():
-                response["error"] = str(result.result)
-                logger.error(f"❌ [API] Tâche échouée: {result.result}")
-        else:
-            response["result"] = None
-        
-        return response
-        
-    except Exception as e:
-        logger.error(f"❌ [API] Erreur récupération résultat {task_id}: {e}", exc_info=True)
+        logger.error(f"❌ Erreur lancement batch async: {str(e)}")
         raise HTTPException(status_code=500, detail=str(e))
 
-@router.post("/task/calculate/batch/from-db", response_model=dict,
-             summary="Calculer les scores pour un batch d'utilisateurs depuis la DB")
-async def calculate_batch_scores_from_db(request: BatchScoreFromDBRequest):
+
+@router.post("/calculate/batch/from-db", response_model=dict,
+             summary="Calculer les scores en batch depuis la DB (ASYNC)")
+async def calculate_batch_scores_from_db_async(request: BatchScoreFromDBRequest):
     """
-    Lance le calcul de scores pour plusieurs utilisateurs depuis la base de données.
+    Lance le calcul de scores pour plusieurs utilisateurs **récupérés depuis la DB**.
+    
+    **Avantages :**
+    - Pas besoin de fournir manuellement les user_ids
+    - Pagination intégrée (limit/offset)
+    - Traitement asynchrone avec Celery
+    
+    **Exemple :**
+```json
+    {
+      "limit": 500,
+      "offset": 0,
+      "batch_size": 100,
+      "scorer_names": ["influence", "engagement"]
+    }
+```
     
     Args:
         request: Configuration du batch (limit, batch_size, scorer_names)
     
     Returns:
-        Informations sur le batch lancé avec task_id
+        task_id et configuration du batch
     """
     try:
         from tasks.batch import process_batch_from_db
+        
+        # Normaliser scorer_names
+        scorer_names = request.scorer_names
+        if scorer_names is not None and len(scorer_names) == 0:
+            scorer_names = None
         
         # Lancer la tâche Celery batch
         task = process_batch_from_db.delay(
             limit=request.limit,
             offset=request.offset,
-            scorer_names=request.scorer_names,
+            scorer_names=scorer_names,
             batch_size=request.batch_size
         )
         
         logger.info(
-            f"🚀 Batch Celery lancé: {task.id} "
+            f"🚀 Batch DB Celery lancé: {task.id} "
             f"(limit={request.limit}, batch_size={request.batch_size})"
         )
         
@@ -1367,12 +355,435 @@ async def calculate_batch_scores_from_db(request: BatchScoreFromDBRequest):
                 'limit': request.limit,
                 'offset': request.offset,
                 'batch_size': request.batch_size,
-                'scorer_names': request.scorer_names
+                'scorer_names': scorer_names
             },
             'status': 'processing',
             'check_url': f'/api/instagram_scoring/scoring/task/{task.id}'
         }
         
     except Exception as e:
-        logger.error(f"❌ Erreur lancement batch: {str(e)}")
+        logger.error(f"❌ Erreur lancement batch DB: {str(e)}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/task/{task_id}", response_model=dict,
+            summary="Récupérer le statut d'une tâche Celery")
+def get_task_status(task_id: str):
+    """
+    Récupère le **statut et le résultat** d'une tâche Celery.
+    
+    **États possibles :**
+    - `PENDING` : En attente
+    - `STARTED` : En cours d'exécution
+    - `SUCCESS` : Terminé avec succès
+    - `FAILURE` : Échec
+    
+    **Usage :**
+```
+    GET /api/scoring/task/{task_id}
+```
+    
+    Args:
+        task_id: ID de la tâche Celery
+    
+    Returns:
+        Statut et résultat (si disponible)
+    """
+    from celery.result import AsyncResult
+    
+    result = AsyncResult(task_id, app=celery_scoring_manager)
+    
+    response = {
+        "task_id": task_id,
+        "status": result.status,
+        "ready": result.ready()
+    }
+    
+    if result.ready():
+        if result.successful():
+            task_result = result.result
+            
+            # Si c'est un batch, il contient un chord_id
+            if isinstance(task_result, dict) and 'chord_id' in task_result:
+                chord_id = task_result['chord_id']
+                chord_result = AsyncResult(chord_id, app=celery_scoring_manager)
+                
+                response['batch_info'] = task_result
+                response['chord_status'] = chord_result.status
+                response['chord_ready'] = chord_result.ready()
+                
+                if chord_result.ready() and chord_result.successful():
+                    response['result'] = chord_result.result
+                else:
+                    response['result'] = None
+            else:
+                response['result'] = task_result
+                
+        elif result.failed():
+            response['error'] = str(result.result)
+    
+    return response
+
+
+# ============================================================================
+# ENDPOINTS SPÉCIALISÉS - VERSION CELERY
+# ============================================================================
+
+@router.post("/calculate/evangelization-synthesis", response_model=dict,
+             summary="Synthèse d'évangélisation (ASYNC)")
+async def generate_evangelization_synthesis_async(
+    user_input: UserDataInput,
+    target_city: str = Query("rouen", description="Ville cible")
+):
+    """
+    Lance la génération de synthèse d'évangélisation en mode **asynchrone**.
+    
+    **Exemple :**
+```json
+    {
+      "user_id": "john_doe",
+      "fetch_posts": true
+    }
+```
+    
+    Args:
+        user_input: ID utilisateur
+        target_city: Ville cible
+    
+    Returns:
+        task_id pour suivre la progression
+    """
+    try:
+        from tasks.synthesis import generate_evangelization_synthesis
+        
+        # Résolution user_id
+        user, posts = resolve_user_and_posts(user_input)
+        
+        # Lancer tâche Celery
+        task = generate_evangelization_synthesis.delay(
+            user_id=user.id,
+            target_city=target_city
+        )
+        
+        logger.info(f"🚀 Synthèse Celery lancée: {task.id} pour {user.id}")
+        
+        return {
+            'task_id': task.id,
+            'user_id': user.id,
+            'username': user.name,
+            'target_city': target_city,
+            'status': 'processing',
+            'check_url': f'/api/instagram_scoring/scoring/task/{task.id}'
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"❌ Erreur lancement synthèse: {str(e)}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/calculate/evangelization-synthesis/batch", response_model=dict,
+             summary="Batch synthèse avec user_ids fournis (ASYNC)")
+async def generate_batch_synthesis_async(request: BatchSynthesisRequest):
+    """
+    Lance la génération de synthèses pour **plusieurs utilisateurs** en mode asynchrone.
+    
+    **Différence avec /batch/from-db :**
+    - `/batch` : Vous fournissez la liste d'user_ids manuellement
+    - `/batch/from-db` : Récupère automatiquement les users depuis la DB
+    
+    **Exemple :**
+```json
+    {
+      "users_input": [
+        {"user_id": "john_doe", "fetch_posts": true},
+        {"user_id": "jane_smith", "fetch_posts": true},
+        {"user_id": "bob_martin", "fetch_posts": true}
+      ],
+      "target_city": "rouen"
+    }
+```
+    
+    **Workflow :**
+    1. POST `/batch` → Récupérer `task_id`
+    2. GET `/task/{task_id}` → Vérifier `chord_id` dans la réponse
+    3. GET `/task/{chord_id}` → Récupérer les synthèses complètes
+    
+    Args:
+        request: Liste d'utilisateurs + ville cible
+    
+    Returns:
+        task_id pour suivre la progression
+    """
+    try:
+        from tasks.synthesis import generate_batch_synthesis
+        
+        # Résolution des user_ids
+        user_ids = []
+        for user_input in request.users_input:
+            try:
+                user, posts = resolve_user_and_posts(user_input)
+                user_ids.append(user.id)
+            except HTTPException as e:
+                logger.warning(f"⚠️ Utilisateur ignoré: {e.detail}")
+                continue
+        
+        if not user_ids:
+            raise HTTPException(
+                status_code=400,
+                detail="Aucun utilisateur valide dans le batch"
+            )
+        
+        # Lancer tâche Celery
+        task = generate_batch_synthesis.delay(
+            user_ids=user_ids,
+            target_city=request.target_city
+        )
+        
+        logger.info(
+            f"🚀 Batch synthèse Celery: {task.id} "
+            f"({len(user_ids)} utilisateurs)"
+        )
+        
+        return {
+            'task_id': task.id,
+            'batch_config': {
+                'total_users': len(user_ids),
+                'user_ids': user_ids,
+                'target_city': request.target_city
+            },
+            'status': 'processing',
+            'check_url': f'/api/instagram_scoring/scoring/task/{task.id}',
+            'message': 'La tâche retournera un chord_id. Utilisez-le pour récupérer tous les résultats.'
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"❌ Erreur lancement batch synthèse: {str(e)}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/calculate/evangelization-synthesis/batch/from-db", response_model=dict,
+             summary="Batch synthèse depuis DB (ASYNC)")
+async def generate_batch_synthesis_from_db_async(
+    request: BatchScoreFromDBRequest,
+    target_city: str = Query("rouen", description="Ville cible")
+):
+    """
+    Lance le batch de synthèses depuis la DB en mode **asynchrone**.
+    
+    **Exemple :**
+```json
+    {
+      "limit": 500,
+      "offset": 0,
+      "batch_size": 50
+    }
+```
+    
+    Args:
+        request: Configuration batch
+        target_city: Ville cible
+    
+    Returns:
+        task_id pour suivre la progression
+    """
+    try:
+        from tasks.synthesis import generate_batch_synthesis_from_db
+        
+        # Lancer tâche Celery
+        task = generate_batch_synthesis_from_db.delay(
+            limit=request.limit,
+            offset=request.offset,
+            target_city=target_city,
+            batch_size=request.batch_size
+        )
+        
+        logger.info(
+            f"🚀 Batch synthèse DB Celery lancé: {task.id} "
+            f"(limit={request.limit})"
+        )
+        
+        return {
+            'task_id': task.id,
+            'batch_config': {
+                'limit': request.limit,
+                'offset': request.offset,
+                'batch_size': request.batch_size,
+                'target_city': target_city
+            },
+            'status': 'processing',
+            'check_url': f'/api/instagram_scoring/scoring/task/{task.id}'
+        }
+        
+    except Exception as e:
+        logger.error(f"❌ Erreur lancement batch synthèse: {str(e)}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/calculate/evangelization-synthesis/export-excel",
+            summary="Export Excel (ASYNC)")
+async def export_synthesis_excel_async(
+    target_city: str = Query("rouen", description="Ville cible"),
+    priority_filter: Optional[str] = Query(None, description="Filtrer par priorité"),
+    sort_by: str = Query("priority", description="Tri"),
+    limit: int = Query(500, description="Limite")
+):
+    """
+    **Lance l'export Excel** en mode asynchrone.
+    
+    **Usage :**
+    1. Appeler cet endpoint → Récupérer `task_id`
+    2. Vérifier statut via `/task/{task_id}`
+    3. Quand `status=SUCCESS`, télécharger le fichier
+    
+    Returns:
+        task_id pour suivre la génération de l'Excel
+    """
+    try:
+        from tasks.synthesis import generate_batch_synthesis_from_db
+        
+        # Lancer génération des données
+        task = generate_batch_synthesis_from_db.delay(
+            limit=limit,
+            offset=0,
+            target_city=target_city,
+            batch_size=50
+        )
+        
+        logger.info(f"🚀 Export Excel lancé: {task.id}")
+        
+        return {
+            'task_id': task.id,
+            'export_config': {
+                'target_city': target_city,
+                'priority_filter': priority_filter,
+                'sort_by': sort_by,
+                'limit': limit
+            },
+            'status': 'processing',
+            'message': 'Une fois terminé, utilisez /task/{task_id}/download pour télécharger',
+            'check_url': f'/api/instagram_scoring/scoring/task/{task.id}'
+        }
+        
+    except Exception as e:
+        logger.error(f"❌ Erreur export Excel: {str(e)}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+
+@router.get("/task/{task_id}/download",
+            summary="Télécharger le résultat Excel d'une tâche")
+async def download_task_excel(
+    task_id: str,
+    priority_filter: Optional[str] = Query(None),
+    sort_by: str = Query("priority")
+):
+    """
+    Télécharge le fichier Excel généré par une tâche.
+    
+    **Workflow :**
+    1. POST `/export-excel` → Récupérer `task_id`
+    2. GET `/task/{task_id}` → Vérifier que `status=SUCCESS`
+    3. GET `/task/{task_id}/download` → Télécharger le fichier
+    
+    Args:
+        task_id: ID de la tâche Celery
+        priority_filter: Filtrer résultats (optionnel)
+        sort_by: Tri des données
+    
+    Returns:
+        Fichier Excel téléchargeable
+    """
+    from celery.result import AsyncResult
+    
+    result = AsyncResult(task_id, app=celery_scoring_manager)
+    
+    if not result.ready():
+        raise HTTPException(
+            status_code=400,
+            detail=f"Tâche non terminée (status: {result.status})"
+        )
+    
+    if not result.successful():
+        raise HTTPException(
+            status_code=500,
+            detail=f"Tâche échouée: {str(result.result)}"
+        )
+    
+    try:
+        # Récupérer les résultats
+        task_result = result.result
+        
+        # Si c'est un chord, récupérer le vrai résultat
+        if isinstance(task_result, dict) and 'chord_id' in task_result:
+            chord_id = task_result['chord_id']
+            chord_result = AsyncResult(chord_id, app=celery_scoring_manager)
+            
+            if not chord_result.ready() or not chord_result.successful():
+                raise HTTPException(
+                    status_code=400,
+                    detail="Résultats batch non disponibles"
+                )
+            
+            task_result = chord_result.result
+        
+        syntheses = task_result.get('syntheses', [])
+        
+        if not syntheses:
+            raise HTTPException(
+                status_code=404,
+                detail="Aucune donnée disponible"
+            )
+        
+        # Filtrage
+        if priority_filter:
+            priority_filter = priority_filter.upper()
+            syntheses = [
+                s for s in syntheses
+                if s.get('recommendation', {}).get('priority') == priority_filter
+            ]
+        
+        # Construction rows Excel
+        summary_rows = []
+        for synthesis in syntheses:
+            recommendation = synthesis.get('recommendation', {})
+            row = {
+                'user_id': synthesis.get('user_id'),
+                'username': synthesis.get('username'),
+                'account_private': synthesis.get('account_private', False),
+                'profile_type': synthesis.get('profile_type'),
+                'priority': recommendation.get('priority'),
+                'timeline': recommendation.get('timeline'),
+                'receptivity_level': synthesis.get('receptivity', {}).get('level'),
+                'receptivity_score': round(synthesis.get('receptivity', {}).get('score', 0), 2),
+                'is_student': synthesis.get('student', {}).get('is_student', False),
+                'is_local': synthesis.get('location', {}).get('score', 0) >= 0.7,
+                'approach': recommendation.get('approach'),
+                'channels': ', '.join(recommendation.get('channels', [])),
+                'overall_score': round(synthesis.get('overall_score', 0), 2)
+            }
+            summary_rows.append(row)
+        
+        # Tri
+        if sort_by == "priority":
+            priority_order = {'CRITIQUE': 0, 'ÉLEVÉE': 1, 'MOYENNE': 2, 'FAIBLE': 3}
+            summary_rows.sort(key=lambda x: priority_order.get(x['priority'], 999))
+        elif sort_by == "receptivity":
+            summary_rows.sort(key=lambda x: x['receptivity_score'], reverse=True)
+        
+        # Nom fichier
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        filename = f"evangelisation_{timestamp}.xlsx"
+        
+        logger.info(f"📥 Téléchargement: {filename}")
+        
+        return create_excel_response(summary_rows, filename, "Synthèses")
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"❌ Erreur téléchargement: {str(e)}")
         raise HTTPException(status_code=500, detail=str(e))

@@ -2,10 +2,62 @@
 Tâches Celery pour le traitement en batch.
 """
 from tasks.celery_scoring_manager import celery_scoring_manager
-from celery import Task, group
+from celery import Task, group, chord
 import logging
 
 logger = logging.getLogger(__name__)
+
+
+@celery_scoring_manager.task(
+    name='tasks.batch.collect_batch_results',
+    bind=True,
+    queue='scoring'
+)
+def collect_batch_results(self: Task, results: list, user_ids: list):
+    """
+    Collecte et agrège les résultats d'un batch.
+    
+    Cette tâche est appelée automatiquement par le chord quand toutes
+    les tâches du groupe sont terminées.
+    
+    Args:
+        results: Liste des résultats de chaque tâche
+        user_ids: Liste des IDs utilisateurs (pour mapping)
+    """
+    try:
+        logger.info(f"📊 Collecte des résultats: {len(results)} tâches")
+        
+        # ✅ Séparer succès/échecs
+        successful_results = []
+        failed_results = []
+        
+        for user_id, res in zip(user_ids, results):
+            if res and isinstance(res, dict) and not res.get('error'):
+                successful_results.append(res)
+            else:
+                error_msg = res.get('error') if isinstance(res, dict) else str(res)
+                failed_results.append({
+                    'user_id': user_id,
+                    'error': error_msg
+                })
+        
+        logger.info(
+            f"✅ Batch terminé: {len(successful_results)} réussis, "
+            f"{len(failed_results)} échecs sur {len(results)} total"
+        )
+        
+        return {
+            'batch_size': len(user_ids),
+            'successful': len(successful_results),
+            'failed': len(failed_results),
+            'results': successful_results,  # ✅ TOUS LES SCORES ICI
+            'errors': failed_results,
+            'status': 'completed'
+        }
+        
+    except Exception as exc:
+        logger.error(f"❌ Erreur collecte résultats: {str(exc)}", exc_info=True)
+        raise
 
 
 @celery_scoring_manager.task(
@@ -17,6 +69,8 @@ def calculate_batch_scores(self: Task, user_ids: list, scorer_names: list = None
     """
     Lance le calcul de scores pour un batch d'utilisateurs.
     
+    Utilise un chord pour attendre tous les résultats sans bloquer.
+    
     Args:
         user_ids: Liste des IDs utilisateurs
         scorer_names: Scorers à exécuter
@@ -24,24 +78,34 @@ def calculate_batch_scores(self: Task, user_ids: list, scorer_names: list = None
     try:
         from tasks.scoring import calculate_user_score
         
-        # Créer un groupe de tâches parallèles
-        job = group(
-            calculate_user_score.s(user_id, scorer_names)
-            for user_id in user_ids
+        logger.info(f"🚀 Début batch: {len(user_ids)} utilisateurs")
+        
+        # ✅ Créer un CHORD (groupe + callback)
+        # Le chord lance toutes les tâches en parallèle, puis appelle
+        # collect_batch_results avec tous les résultats
+        callback = collect_batch_results.s(user_ids=user_ids)
+        
+        job = chord(
+            (calculate_user_score.s(user_id, scorer_names) for user_id in user_ids),
+            callback
         )
         
+        # ✅ Lancer le chord (ne bloque pas)
         result = job.apply_async()
         
-        logger.info(f"🚀 Batch lancé: {len(user_ids)} utilisateurs")
+        logger.info(f"🎵 Chord lancé: {result.id}")
+        
+        # ✅ Retourner immédiatement l'ID de la tâche callback
         return {
             'batch_size': len(user_ids),
-            'group_id': result.id,
+            'chord_id': result.id,  # ID de la tâche callback
             'user_ids': user_ids,
-            'status': 'processing'
+            'status': 'processing',
+            'message': 'Batch en cours. Utilisez chord_id pour récupérer les résultats.'
         }
         
     except Exception as exc:
-        logger.error(f"❌ Erreur batch: {str(exc)}")
+        logger.error(f"❌ Erreur batch: {str(exc)}", exc_info=True)
         raise
 
 
@@ -103,7 +167,7 @@ def process_batch_from_db(
             batch_results.append({
                 'batch_index': i,
                 'batch_size': len(batch),
-                'task_id': result.id
+                'chord_id': result.id  # ✅ C'est maintenant un chord_id
             })
             logger.info(f"✅ Sous-batch {i+1}/{len(batches)} lancé: {result.id}")
         
@@ -112,7 +176,8 @@ def process_batch_from_db(
             'total_batches': len(batches),
             'batch_size': batch_size,
             'batches': batch_results,
-            'status': 'processing'
+            'status': 'processing',
+            'message': 'Utilisez les chord_id pour récupérer les résultats de chaque sous-batch'
         }
         
     except Exception as exc:

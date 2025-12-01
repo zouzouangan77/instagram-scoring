@@ -147,3 +147,22 @@ class BatchScoreFromDBRequest(BaseModel):
         None,
         description="Critères de filtrage optionnels (ex: {'min_followers': 1000})"
     )
+
+
+class BatchSynthesisRequest(BaseModel):
+    """
+    Requête pour batch de synthèses avec user_ids fournis.
+    """
+    users_input: List[UserDataInput]
+    target_city: str = "rouen"
+    
+    class Config:
+        json_schema_extra = {
+            "example": {
+                "users_input": [
+                    {"user_id": "john_doe", "fetch_posts": True},
+                    {"user_id": "jane_smith", "fetch_posts": True}
+                ],
+                "target_city": "rouen"
+            }
+        }
