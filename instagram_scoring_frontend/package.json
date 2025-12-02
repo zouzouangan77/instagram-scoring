@@ -7,8 +7,8 @@
     "build": "ng build",
     "watch": "ng build --watch --configuration development",
     "test": "ng test",
-    "docker-prod:build": "docker build  --squash -t vmi2733911.contaboserver.net/instagram-scroring-frontend:latest .",
-    "docker-prod:push": "docker save vmi2733911.contaboserver.net/instagram-scroring-frontend:latest | ssh -i ~/.ssh/id_rsa_contabo admin@vmi2733911.contaboserver.net \"docker load --quiet=false\"",
+    "docker-prod:build": "docker build  --squash -t vmi2733911.contaboserver.net/instagram-scraping-scoring-frontend:latest .",
+    "docker-prod:push": "docker save vmi2733911.contaboserver.net/instagram-scraping-scoring-frontend:latest | ssh -i ~/.ssh/id_rsa_contabo admin@vmi2733911.contaboserver.net \"docker load --quiet=false\"",
     "docker-prod:deploy": "pnpm docker-prod:build && pnpm docker-prod:push"
 
   },
