@@ -1,0 +1,109 @@
+import { Injectable } from '@angular/core';
+import { Observable } from 'rxjs';
+import { ApiBaseService } from './api-base.service';
+import {
+  ScoreCalculationRequest,
+  BatchScoreRequest,
+  BatchScoreFromDBRequest,
+  UserDataInput,
+  BatchSynthesisRequest,
+  TaskStatusResponse,
+} from '../models/api.models';
+
+@Injectable({
+  providedIn: 'root',
+})
+export class ScoringService extends ApiBaseService {
+  /**
+   * Calculate scores for a single user (ASYNC)
+   */
+  calculateScores(request: ScoreCalculationRequest): Observable<{ task_id: string }> {
+    return this.post('/scoring/calculate', request);
+  }
+
+  /**
+   * Calculate scores in batch (ASYNC)
+   */
+  calculateBatchScores(request: BatchScoreRequest): Observable<{ task_id: string }> {
+    return this.post('/scoring/calculate/batch', request);
+  }
+
+  /**
+   * Calculate batch scores from DB (ASYNC)
+   */
+  calculateBatchScoresFromDB(request: BatchScoreFromDBRequest): Observable<{ task_id: string }> {
+    return this.post('/scoring/calculate/batch/from-db', request);
+  }
+
+  /**
+   * Get task status
+   */
+  getTaskStatus(taskId: string): Observable<TaskStatusResponse> {
+    return this.get(`/scoring/task/${taskId}`);
+  }
+
+  /**
+   * Generate evangelization synthesis (ASYNC)
+   */
+  generateEvangelizationSynthesis(
+    userInput: UserDataInput,
+    targetCity: string
+  ): Observable<{ task_id: string }> {
+    const params = this.buildParams({ target_city: targetCity });
+    return this.post('/scoring/calculate/evangelization-synthesis', userInput, params);
+  }
+
+  /**
+   * Generate batch synthesis (ASYNC)
+   */
+  generateBatchSynthesis(request: BatchSynthesisRequest): Observable<{ task_id: string }> {
+    return this.post('/scoring/calculate/evangelization-synthesis/batch', request);
+  }
+
+  /**
+   * Generate batch synthesis from DB (ASYNC)
+   */
+  generateBatchSynthesisFromDB(
+    request: BatchScoreFromDBRequest,
+    targetCity: string
+  ): Observable<{ task_id: string }> {
+    const params = this.buildParams({ target_city: targetCity });
+    return this.post('/scoring/calculate/evangelization-synthesis/batch/from-db', request, params);
+  }
+
+  /**
+   * Export synthesis to Excel (ASYNC)
+   */
+  exportSynthesisExcel(
+    targetCity: string,
+    priorityFilter?: string | null,
+    sortBy?: string,
+    limit?: number
+  ): Observable<{ task_id: string }> {
+    const params = this.buildParams({
+      target_city: targetCity,
+      priority_filter: priorityFilter,
+      sort_by: sortBy || 'priority',
+      limit: limit || 500,
+    });
+    return this.get('/scoring/calculate/evangelization-synthesis/export-excel', params);
+  }
+
+  /**
+   * Download Excel file from task
+   */
+  downloadTaskExcel(
+    taskId: string,
+    priorityFilter?: string | null,
+    sortBy?: string
+  ): Observable<Blob> {
+    const params = this.buildParams({
+      priority_filter: priorityFilter,
+      sort_by: sortBy || 'receptivity',
+    });
+    return this.http.get(`${this.baseUrl}/scoring/task/${taskId}/download`, {
+      params,
+      responseType: 'blob',
+    });
+  }
+}
