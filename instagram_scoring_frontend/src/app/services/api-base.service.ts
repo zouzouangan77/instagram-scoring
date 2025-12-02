@@ -1,15 +1,23 @@
 import { Injectable, inject } from '@angular/core';
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { Observable } from 'rxjs';
-import { environment } from '../../environments/environment';
+
+// Extend Window interface to include __env
+declare global {
+  interface Window {
+    __env?: {
+      apiBaseUrl?: string;
+    };
+  }
+}
 
 @Injectable({
   providedIn: 'root',
 })
 export class ApiBaseService {
   protected http = inject(HttpClient);
-  protected baseUrl = environment.apiBaseUrl;
-  //protected baseUrl = 'https://instagram-scraping-scoring.qxy.fr/api/instagram_scoring';
+  // Lire depuis window.__env (injecté par docker-entrypoint.sh) avec fallback
+  protected baseUrl = (window as any).__env?.apiBaseUrl || 'https://instagram-scraping-scoring.qxy.fr/api/instagram_scoring';
 
   protected get<T>(endpoint: string, params?: HttpParams): Observable<T> {
     return this.http.get<T>(`${this.baseUrl}${endpoint}`, { params });

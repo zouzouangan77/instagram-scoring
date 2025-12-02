@@ -10,6 +10,7 @@
     // Configuration injectée par docker-entrypoint.sh
     window.__env = window.__env || {};
     window.__env.apiBaseUrl = '%NG_APP_API_BASE_URL%';
+    console.log('🔧 Environment config loaded:', window.__env);
   </script>
 </head>
 <body>
