@@ -7,7 +7,7 @@ services:
       dockerfile: Dockerfile
       args:
         NG_APP_API_BASE_URL: ${NG_APP_API_BASE_URL:-http://localhost:8081/api/instagram_scoring}
-    container_name: instagram_scoring_frontend
+    container_name: instagram-scraping-scoring-frontend
     environment:
       NG_APP_API_BASE_URL: ${NG_APP_API_BASE_URL:-http://localhost:8081/api/instagram_scoring}
     ports:

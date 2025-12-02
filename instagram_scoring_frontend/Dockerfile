@@ -15,7 +15,7 @@ COPY nginx.conf /etc/nginx/conf.d/default.conf
 COPY docker-entrypoint.sh /docker-entrypoint.sh
 RUN chmod +x /docker-entrypoint.sh
 
-COPY --from=builder /app/dist/instagram-scraping-frontend/browser /usr/share/nginx/html
+COPY --from=builder /app/dist/instagram-scraping-scoring-frontend/browser /usr/share/nginx/html
 EXPOSE 80
 ENTRYPOINT ["/docker-entrypoint.sh"]
 CMD ["nginx", "-g", "daemon off;"]

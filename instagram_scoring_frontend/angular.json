@@ -2,12 +2,12 @@
   "$schema": "./node_modules/@angular/cli/lib/config/schema.json",
   "version": 1,
   "cli": {
-    "packageManager": "npm",
+    "packageManager": "pnpm",
     "analytics": "311f4059-8f61-41cf-8d40-014256d2df1c"
   },
   "newProjectRoot": "projects",
   "projects": {
-    "instagram_scoring_frontend": {
+    "instagram-scraping-scoring-frontend": {
       "projectType": "application",
       "schematics": {},
       "root": "",
@@ -69,10 +69,10 @@
           "builder": "@angular/build:dev-server",
           "configurations": {
             "production": {
-              "buildTarget": "instagram_scoring_frontend:build:production"
+              "buildTarget": "instagram-scraping-scoring-frontend:build:production"
             },
             "development": {
-              "buildTarget": "instagram_scoring_frontend:build:development"
+              "buildTarget": "instagram-scraping-scoring-frontend:build:development"
             }
           },
           "defaultConfiguration": "development"
