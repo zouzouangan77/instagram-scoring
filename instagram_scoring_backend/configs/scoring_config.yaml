@@ -1,0 +1,486 @@
+# Configuration principale pour tous les scorers du système
+# Version: 1.0
+# Environnement: Development
+
+# Configuration globale
+global:
+  version: "1.0"
+  environment: "${ENVIRONMENT:development}"
+  logging_level: "${LOG_LEVEL:INFO}"
+  
+# Configuration des scorers individuels
+scorers:
+  # === SCORERS DE PROFIL ===
+  influence:
+    enabled: true
+    version: "1.0"
+    description: "Score d'influence basé sur followers, ratio et activité"
+    normalization: "minmax"
+    min_score: 0.0
+    max_score: 1.0
+    weights:
+      followers: 0.4        # Impact du nombre de followers
+      ratio: 0.3           # Impact du ratio followers/following
+      activity: 0.3        # Impact de l'activité (posts)
+    parameters:
+      max_followers_log: 6.0     # log10(1M followers) = score max
+      max_ratio: 10.0            # ratio max considéré
+      max_posts: 1000            # nombre posts pour score max
+  authority:
+    enabled: true
+    version: "1.0"
+    description: "Score d'autorité basé sur vérification et professionnalisme"
+    normalization: "minmax"
+    weights:
+      verified: 0.4           # Compte vérifié
+      business: 0.3           # Compte business
+      external_url: 0.2       # URL externe professionnelle
+      profile_completeness: 0.1  # Complétude du profil
+    parameters:
+      verified_bonus: 0.8     # Bonus si compte vérifié
+      business_bonus: 0.6     # Bonus si compte business
+  engagement:
+    enabled: true
+    version: "1.0"
+    description: "Score d'engagement basé sur interactions moyennes"
+    normalization: "sigmoid"   # Sigmoid pour gérer les outliers
+    weights:
+      likes_ratio: 0.4        # Ratio likes/followers
+      comments_ratio: 0.4     # Ratio commentaires/followers
+      consistency: 0.2        # Régularité de l'engagement
+    parameters:
+      min_posts_for_analysis: 5    # Minimum de posts pour calculer
+      engagement_window_days: 30   # Fenêtre d'analyse en jours
+      outlier_threshold: 3.0       # Seuil de détection outliers (écarts-types)
+    required_fields:
+      - "recent_posts"
+      - "followers_count"
+  activity:
+    enabled: true
+    version: "1.0"
+    description: "Score d'activité basé sur fréquence et régularité des posts"
+    normalization: "minmax"
+    weights:
+      posting_frequency: 0.4   # Fréquence de publication
+      regularity: 0.3         # Régularité temporelle
+      content_diversity: 0.3   # Diversité des types de contenu
+    parameters:
+      optimal_posts_per_week: 5    # Fréquence optimale
+      regularity_window_days: 90   # Fenêtre pour analyser régularité
+    required_fields:
+      - "recent_posts"
+  # === SCORERS DE CONTENU ===
+  religious:
+    enabled: true
+    version: "1.0"
+    description: "Score de contenu religieux basé sur NLP"
+    normalization: "sigmoid"
+    weights:
+      bio_keywords: 0.1       # Mots-clés religieux dans bio
+      content_analysis: 0.6   # Analyse NLP du contenu
+      hashtags: 0.3       # Hashtags religieux
+    parameters:
+      max_posts_analyze: 100
+    keywords:
+      french:
+        - "dieu"
+        - "jésus"
+        - "christ"
+        - "évangile"
+        - "foi"
+        - "prière"
+        - "église"
+        - "bible"
+        - "spirituel"
+        - "chrétien"
+        - "bénédiction"
+        - "salvation"
+      english:
+        - "god"
+        - "jesus"
+        - "christ"
+        - "gospel"
+        - "faith"
+        - "prayer"
+        - "church"
+        - "bible"
+        - "spiritual"
+        - "christian"
+        - "blessing"
+        - "salvation"
+    hashtags:
+      - "#foi"
+      - "#jesus"
+      - "#dieu"
+      - "#évangile"
+      - "#prière"
+      - "#bible"
+      - "#chrétien"
+      - "#faith"
+      - "#god"
+      - "#gospel"
+      - "#christian"
+      - "#blessed"
+    required_fields:
+      - "bio"
+      - "recent_posts"
+  quality:
+    enabled: true
+    version: "1.0"
+    description: "Score de qualité du contenu"
+    normalization: "minmax"
+    weights:
+      linguistic_richness: 0.3       # Qualité linguistique
+      writing_quality: 0.25     # Longueur appropriée
+      originality: 0.2        # Originalité (non duplicate)
+      thematic_coherence: 0.15          # Cohérence thématique
+      engagement_value: 0.1
+    parameters:
+      max_posts_analyze: 100
+      min_caption_length: 100
+      spam_threshold: 0.8  # Seuil similarité pour duplicata
+      language_model: "language_model"
+    required_fields:
+      - "recent_posts"
+  authenticity:
+    enabled: true
+    version: "1.0" 
+    description: "Score d'authenticité du contenu"
+    normalization: "minmax"
+    weights:
+      profile_consistency: 0.25  # Contenu organique vs sponsorisé
+      organic_content: 0.3  # Cohérence personnalité
+      behavioral_naturalness: 0.2     # Patterns de comportement naturel
+      authentic_personality: 0.15
+      temporal_spontaneity: 0.1
+    parameters:
+      sponsored_keywords: ["#ad", "#sponsored", "#partenaire", "#partnership"]
+      max_posts_analyze: 100
+      bot_threshold: 0.7
+      commercial_threshold: 0.6
+      min_posts_for_analysis: 2
+    required_fields:
+      - "recent_posts"
+      - "bio"
+  sentiment:
+    enabled: true
+    version: "1.0"
+    description: "Score de sentiment et tonalité spirituelle"
+    normalization: "sigmoid"
+    weights:
+      global_sentiment: 0.25    # Sentiment positif général
+      emotional_intensity: 0.2    # Émotions spirituelles (joie, espoir, gratitude)
+      emotional_diversity: 0.15 # Tonalité spirituelle vs matérielle
+      temporal_evolution: 0.15
+      spiritual_tone: 0.15
+      emotional_authenticity: 0.1
+    parameters:
+      max_posts_analyze: 100
+      sentiment_threshold: 0.1
+      temporal_window_days: 30
+#=== SCORES DE DEMOGRAPHIE ==
+  geographic:
+     enabled: true
+     version: "1.0"
+     description: "Score de géographie localisation"
+     normalization: "minmax"
+     target_city: "rouen"
+     weights:
+       post_locations: 0.4
+       bio_indicators: 0.25
+       content_indicators: 0.25
+       hashtags: 0.1
+     parameters:
+       max_posts_analyze: 100
+       fuzzy_match_threshold: 0.8
+  student:
+     enabled: true
+     version: "1.0"
+     description: "Score de détection de profils étudiants basé sur NLP et analyse sémantique"
+     normalization: "minmax"
+     target_city: "rouen"
+     weights:
+        bio_keywords: 0.35
+        content_analysis: 0.45
+        patterns: 0.2
+     parameters:
+        confidence_threshold: 0.6
+        max_posts_analyze: 100
+        student_age_range: [18, 30]
+
+
+# Configuration des scores composites (définis dans weights_config.yaml)
+composite_scores:
+  enabled: true
+  gospel_receptivity:
+    description: "Score composite principal pour réceptivité évangile"
+    components:
+      - "religious"
+      - "sentiment"
+
+  
+  evangelization_potential:
+    description: "Potentiel d'évangélisation (réceptivité + influence)"
+    components:
+      - "gospel_receptivity"
+      - "influence"
+      - "student"
+      - "activity"
+      - "authority"
+      - "geographic"
+
+
+
+
+# Configuration de performance
+performance:
+  cache_enabled: true
+  cache_ttl_seconds: 3600        # 1 heure
+  parallel_processing: true
+  max_workers: 4
+  batch_size: 100
+  timeout_seconds: 300
+
+# Configuration de monitoring
+monitoring:
+  enabled: true
+  metrics_retention_days: 30
+  alert_thresholds:
+    error_rate: 0.05             # 5% d'erreurs max
+    calculation_time_p95: 2.0    # 2 secondes max pour 95% des calculs
+    score_drift_threshold: 0.1   # Alerte si dérive > 10%
+
+
+
+# === SYNTHÈSE FINALE ===
+evangelization_synthesis:
+  enabled: true
+  version: "1.0"
+  description: "Synthèse complète du potentiel d'évangélisation avec recommandations"
+  type: "synthesis"  # Pas un scorer, mais une synthèse
+  
+  # Ville cible par défaut (peut être overridé)
+  target_city: "rouen"
+  
+  # Dépendances requises (scores nécessaires)
+  required_scores:
+    - "gospel_receptivity"
+    - "religious"
+    - "sentiment"
+    - "student"
+    - "influence"
+    - "activity"
+    - "geographic"
+    - "authority"
+  
+  # Métriques additionnelles à extraire
+  additional_metrics:
+    - "followers"
+    - "posts_per_week"
+    - "ratio"
+    - "is_verified"
+    - "is_business"
+    - "has_url"
+    - "is_private"
+  
+  # Seuils de priorité
+  priority_thresholds:
+    critical: 0.75     # Score >= 75% → CRITIQUE
+    high: 0.55         # Score >= 55% → ÉLEVÉE
+    medium: 0.35       # Score >= 35% → MOYENNE
+    low: 0.0           # Score < 35% → FAIBLE
+  
+  # Configuration des évaluations
+  assessments:
+    receptivity:
+      enabled: true
+      thresholds:
+        very_high: 0.7
+        high: 0.5
+        moderate: 0.3
+    
+    student:
+      enabled: true
+      thresholds:
+        confirmed: 0.7
+        probable: 0.5
+        unlikely: 0.3
+    
+    influence:
+      enabled: true
+      thresholds:
+        mega: 0.8
+        macro: 0.6
+        micro: 0.4
+        nano: 0.2
+    
+    activity:
+      enabled: true
+      thresholds:
+        very_active: 0.8
+        active: 0.6
+        moderate: 0.4
+        low: 0.2
+    
+    location:
+      enabled: true
+      thresholds:
+        local_confirmed: 0.7
+        proximity: 0.5
+        regional: 0.3
+    
+    authority:
+      enabled: true
+      thresholds:
+        high: 0.7
+        moderate: 0.5
+        standard: 0.3
+  
+  # Types de profils identifiables
+  profile_types:
+    - type: "student_local_receptive"
+      label: "🎓 Étudiant local hautement réceptif"
+      conditions:
+        student: ">= 0.7"
+        geographic: ">= 0.6"
+        gospel_receptivity: ">= 0.6"
+      priority_boost: 0.2
+    
+    - type: "spiritual_influencer"
+      label: "📢 Influenceur spirituel"
+      conditions:
+        influence: ">= 0.7"
+        gospel_receptivity: ">= 0.6"
+      priority_boost: 0.15
+    
+    - type: "local_engaged"
+      label: "📍 Profil local engagé spirituellement"
+      conditions:
+        geographic: ">= 0.7"
+        gospel_receptivity: ">= 0.5"
+      priority_boost: 0.1
+    
+    - type: "spiritual_seeker"
+      label: "🔍 Chercheur spirituel"
+      conditions:
+        gospel_receptivity: ">= 0.5"
+      priority_boost: 0.05
+    
+    - type: "student_to_develop"
+      label: "🎓 Étudiant - potentiel à développer"
+      conditions:
+        student: ">= 0.7"
+      priority_boost: 0.0
+    
+    - type: "local_to_develop"
+      label: "📍 Local - approche progressive"
+      conditions:
+        geographic: ">= 0.6"
+      priority_boost: 0.0
+    
+    - type: "general"
+      label: "👤 Profil général"
+      conditions: {}
+      priority_boost: 0.0
+  
+  # Approches recommandées selon contexte
+  approaches:
+    campus:
+      label: "Stratégie campus"
+      conditions:
+        student: ">= 0.7"
+        geographic: ">= 0.6"
+      channels:
+        - "DM Instagram"
+        - "Événements campus"
+        - "Groupes de jeunes"
+      message_tone: "Amical, jeune, authentique"
+    
+    partnership:
+      label: "Partenariat/Collaboration"
+      conditions:
+        influence: ">= 0.7"
+        gospel_receptivity: ">= 0.6"
+      channels:
+        - "Email professionnel"
+        - "DM Instagram"
+        - "Rencontre formelle"
+      message_tone: "Professionnel, respectueux, collaboratif"
+    
+    personal:
+      label: "Contact personnel"
+      conditions:
+        overall_score: ">= 0.55"
+      channels:
+        - "DM Instagram"
+        - "Rencontre en personne"
+        - "Invitation personnalisée"
+      message_tone: "Chaleureux, personnel, authentique"
+    
+    group:
+      label: "Événement de groupe"
+      conditions:
+        overall_score: ">= 0.35"
+      channels:
+        - "Invitation événements"
+        - "Interaction sur posts"
+      message_tone: "Amical, invitant, ouvert"
+    
+    mass:
+      label: "Communication de masse"
+      conditions:
+        overall_score: "< 0.35"
+      channels:
+        - "Contenu inspirant général"
+        - "Stories"
+      message_tone: "Bienveillant, non-intrusif, inspirant"
+  
+  # Timelines selon priorité
+  timelines:
+    critical: "Immédiat (24-48h)"
+    high: "Court terme (3-7 jours)"
+    medium: "Moyen terme (2-4 semaines)"
+    low: "Long terme (suivi progressif)"
+  
+  # Suivi recommandé
+  follow_up:
+    critical: "Suivi hebdomadaire pendant 1 mois"
+    high: "Suivi bi-hebdomadaire pendant 1 mois"
+    medium: "Suivi bi-mensuel pendant 2 mois"
+    low: "Suivi mensuel, observation"
+  
+  # Export et formatage
+  export:
+    formats:
+      - "json"
+      - "csv"
+      - "excel"
+    
+    csv_columns:
+      - "user_id"
+      - "username"
+      - "account_private"
+      - "overall_score"
+      - "priority"
+      - "profile_type"
+      - "receptivity_level"
+      - "is_student"
+      - "is_local"
+      - "influence_level"
+      - "approach"
+      - "timeline"
+      - "recommendation_comment"
+    
+    excel_sheets:
+      summary: "Résumé"
+      critical: "Priorité Critique"
+      high: "Priorité Élevée"
+      medium: "Priorité Moyenne"
+      low: "Priorité Faible"
+  
+  # Monitoring
+  monitoring:
+    track_synthesis_time: true
+    log_profile_types: true
+    alert_on_high_priority: true
+    min_data_completeness: 0.7

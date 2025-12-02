@@ -1,0 +1,252 @@
+version: '3.9'
+
+services:
+  # PostgreSQL avec volume restauré
+  postgres:
+    image: postgres:17-alpine
+    container_name: instagram_scoring_db
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-instagram_scraping_db}
+      POSTGRES_USER: ${POSTGRES_USER:-user-app-insta}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-AedrtPOKD14}
+    volumes:
+      - instagram-scraping-postgres-data:/var/lib/postgresql/data
+    ports:
+      - "${DB_PORT:-5434}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-user-app-insta} -d ${POSTGRES_DB:-instagram_scraping_db}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - instagram_network
+    restart: unless-stopped
+
+  # Redis
+  redis:
+    image: redis:7-alpine
+    container_name: instagram_scoring_redis
+    command: redis-server --appendonly yes --maxmemory 8gb --maxmemory-policy allkeys-lru --requirepass ${REDIS_PASSWORD:?REDIS_PASSWORD must be set in .env file}
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD must be set in .env file}
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD}", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    networks:
+      - instagram_network
+    restart: unless-stopped
+
+  # Application Instagram Scoring
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: instagram_scoring_app
+    environment:
+      # PostgreSQL
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_NAME: ${POSTGRES_DB:-instagram_scraping_db}
+      DB_USER: ${POSTGRES_USER:-user-app-insta}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:-AedrtPOKD14}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-user-app-insta}:${POSTGRES_PASSWORD:-AedrtPOKD14}@postgres:5432/${POSTGRES_DB:-instagram_scraping_db}
+
+      # Redis
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD must be set in .env file}
+
+      # Celery
+      CELERY_BROKER_URL: redis://:${REDIS_PASSWORD}@redis:6379/1
+      CELERY_RESULT_BACKEND: redis://:${REDIS_PASSWORD}@redis:6379/2
+
+      # Application
+      PYTHONPATH: .
+      CONFIG_PATH: ./configs
+      API_HOST: 0.0.0.0
+      API_PORT: ${API_PORT:-8081}
+      API_RELOAD: "false"
+    ports:
+      - "${API_PORT:-8081}:${API_PORT:-8081}"
+    volumes:
+      - ./configs:/app/configs:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:${API_PORT:-8081}/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    networks:
+      - instagram_network
+    restart: unless-stopped
+  
+  # Pool de workers pour calculs LOURDS (scoring)
+  celery_worker_scoring:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    deploy:
+      replicas: ${CELERY_SCORING_WORKERS:-10}  # 10 workers par défaut
+    command: celery -A tasks.celery_scoring_manager worker --loglevel=info --concurrency=4 -Q scoring --max-tasks-per-child=100 -E
+    environment:
+      # PostgreSQL
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_NAME: ${POSTGRES_DB:-instagram_scraping_db}
+      DB_USER: ${POSTGRES_USER:-user-app-insta}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:-AedrtPOKD14}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-user-app-insta}:${POSTGRES_PASSWORD:-AedrtPOKD14}@postgres:5432/${POSTGRES_DB:-instagram_scraping_db}
+
+      # Redis
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD must be set in .env file}
+
+      # Celery
+      CELERY_BROKER_URL: redis://:${REDIS_PASSWORD}@redis:6379/1
+      CELERY_RESULT_BACKEND: redis://:${REDIS_PASSWORD}@redis:6379/2
+      PYTHONPATH: .
+      CONFIG_PATH: ./configs
+    volumes:
+        - ./db_data:/app/db_data:ro
+        - ./src:/app/src:ro
+        - ./tasks:/app/tasks:ro
+        - ./api:/app/api:ro
+        - ./configs:/app/configs:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - instagram_network
+    restart: unless-stopped
+
+  # Pool de workers pour tâches RAPIDES (dispatch, monitoring)
+  celery_worker_fast:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    deploy:
+      replicas: ${CELERY_FAST_WORKERS:-3}  # 3 workers par défaut
+    command: celery -A tasks.celery_scoring_manager worker --loglevel=info --concurrency=8 -Q fast --max-tasks-per-child=500 -E
+    environment:
+      # PostgreSQL
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_NAME: ${POSTGRES_DB:-instagram_scraping_db}
+      DB_USER: ${POSTGRES_USER:-user-app-insta}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:-AedrtPOKD14}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-user-app-insta}:${POSTGRES_PASSWORD:-AedrtPOKD14}@postgres:5432/${POSTGRES_DB:-instagram_scraping_db}
+
+      # Redis
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_DB: 0
+
+      # Celery
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD must be set in .env file}  
+
+      # Celery
+      CELERY_BROKER_URL: redis://:${REDIS_PASSWORD}@redis:6379/1  
+      CELERY_RESULT_BACKEND: redis://:${REDIS_PASSWORD}@redis:6379/2
+      PYTHONPATH: .
+      CONFIG_PATH: ./configs
+    volumes:
+        - ./db_data:/app/db_data:ro
+        - ./src:/app/src:ro
+        - ./tasks:/app/tasks:ro
+        - ./api:/app/api:ro
+        - ./configs:/app/configs:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - instagram_network
+    restart: unless-stopped
+
+  # Celery Beat (Planificateur de tâches périodiques)
+ 
+  celery_beat:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: instagram_scoring_celery_beat
+    user: root
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        mkdir -p /var/celery_beat
+        chown -R 1000:1000 /var/celery_beat
+        su -s /bin/sh appuser -c "celery -A tasks.celery_scoring_manager beat --loglevel=info --schedule=/var/celery_beat/celerybeat-schedule"
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-user-app-insta}:${POSTGRES_PASSWORD:-AedrtPOKD14}@postgres:5432/${POSTGRES_DB:-instagram_scraping_db}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD must be set in .env file}
+      CELERY_BROKER_URL: redis://:${REDIS_PASSWORD}@redis:6379/1
+      CELERY_RESULT_BACKEND: redis://:${REDIS_PASSWORD}@redis:6379/2
+      PYTHONPATH: .
+      CONFIG_PATH: ./configs
+    volumes:
+      - celery_beat_schedule:/var/celery_beat
+      - ./db_data:/app/db_data:ro
+      - ./src:/app/src:ro
+      - ./tasks:/app/tasks:ro
+      - ./api:/app/api:ro
+      - ./configs:/app/configs:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - instagram_network
+    restart: unless-stopped
+
+  # Flower (Interface de monitoring Celery)
+  flower:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: instagram_scoring_flower
+    command: celery -A tasks.celery_scoring_manager flower --port=5555
+    environment:
+      CELERY_BROKER_URL: redis://:${REDIS_PASSWORD}@redis:6379/1
+      CELERY_RESULT_BACKEND: redis://:${REDIS_PASSWORD}@redis:6379/2
+      FLOWER_PORT: 5555
+    ports:
+      - "${FLOWER_PORT:-5555}:5555"
+    depends_on:
+      - redis
+    networks:
+      - instagram_network
+    restart: unless-stopped
+
+
+volumes:
+  # Volume restauré depuis le backup
+  instagram-scraping-postgres-data:
+    external: true
+
+  # Nouveau volume pour Redis
+  redis_data:
+  # Nouveau volume pour celerybeat
+  celery_beat_schedule:
+
+networks:
+  instagram_network:
+    driver: bridge

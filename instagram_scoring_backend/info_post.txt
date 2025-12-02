@@ -1,0 +1,68 @@
+Parfait 👍 Je vais t’expliquer **toutes les valeurs du JSON** que tu m’as montré. On a ici une structure d’un **post Instagram** enregistré dans ta base. Chaque champ a un rôle précis :
+
+---
+
+### 🔹 Niveau 1 (informations générales sur le post)
+
+* **`post_id`** : identifiant interne dans ta base de données (ici 31).
+* **`caption`** : texte publié avec la photo/vidéo (description du post).
+* **`hashtags`** : liste des hashtags utilisés (ici vide).
+* **`created_at`** : date de création de l’entrée dans ta base.
+* **`updated_at`** : dernière mise à jour dans ta base.
+* **`shortcode`** : identifiant unique du post sur Instagram (utile pour créer l’URL publique : `https://www.instagram.com/p/{shortcode}/`).
+* **`media_type`** : type du média → `"photo"`, `"video"`, `"carousel"`. Ici, c’est une photo.
+* **`media_url`** : URL de l’image principale en haute résolution.
+* **`thumbnail_url`** : version réduite (miniature) de l’image.
+* **`likes_count`** : nombre de likes.
+* **`comments_count`** : nombre de commentaires.
+* **`location`** : lieu du post (ici `null` → pas de localisation ajoutée).
+* **`mentions`** : liste des personnes mentionnées avec `@` (ici vide).
+* **`is_video`** : booléen indiquant si le post est une vidéo.
+* **`video_duration`** : durée si c’est une vidéo (ici `null`).
+* **`children`** : utilisé pour les carrousels (plusieurs photos/vidéos dans le même post). Ici vide.
+* **`has_detailed_info`** : indique si Instagram a fourni plus de détails (ici `false`).
+* **`posted_at`** : date/heure réelle de la publication sur Instagram (timezone incluse).
+* **`instagram_id`** : identifiant de l’utilisateur qui a posté (ici 1826820403).
+* **`json`** : contient la réponse brute d’Instagram (toutes les métadonnées détaillées).
+
+---
+
+### 🔹 Dans le champ `json` (réponse Instagram brute)
+
+* **`id`** et **`pk`** : identifiants uniques du post.
+* **`code`** : encore le `shortcode` du post.
+* **`link`** : champ obsolète (souvent `null`).
+* **`user`** : informations sur l’auteur du post :
+
+  * `id`, `pk` : identifiant utilisateur.
+  * `username` : pseudo Instagram.
+  * `full_name` : nom complet affiché.
+  * `is_private` : si le compte est privé ou non.
+  * `is_verified` : si c’est un compte vérifié.
+  * `profile_pic_url` : photo de profil.
+  * `friendship_status` : statut par rapport à ton compte (suivi, meilleur ami, etc.).
+* **`owner`** : similaire à `user` → propriétaire du post.
+* **`caption`** : le texte (avec un `pk` pour l’ID du commentaire/caption).
+* **`created_at`** (dans `caption`) : timestamp de la publication du texte.
+* **`usertags`** : utilisateurs identifiés sur la photo (ici, Marianne).
+* **`has_liked`** : si ton compte a aimé le post.
+* **`like_count`** : nombre de likes.
+* **`comment_count`** : nombre de commentaires.
+* **`top_likers`** : liste de quelques personnes ayant liké.
+* **`media_type`** : type du média (1 = photo, 2 = vidéo, 8 = carrousel).
+* **`product_type`** : catégorie de contenu (ici `"feed"`, donc une publication normale).
+* **`original_width` / `original_height`** : dimensions de l’image.
+* **`image_versions2`** : toutes les versions de l’image en différentes tailles (1080x1080, 640x640, etc.).
+* **`photo_of_you`** : indique si toi (l’utilisateur qui a collecté) est identifié sur la photo.
+* **`__typename`** : type de l’objet dans le graphe Instagram (`XDTMediaDict`).
+
+---
+
+👉 Donc en résumé :
+
+* Les champs du **niveau 1** sont ceux que **toi** tu as choisis de stocker dans ta table (`post_id`, `caption`, `media_url`, etc.).
+* Le champ **`json`** contient la **réponse brute d’Instagram** → énormément d’informations supplémentaires (utiles pour le ML, comme les `usertags`, `top_likers`, dimensions, etc.).
+
+---
+
+Veux-tu que je te fasse un **schéma visuel (arbre JSON)** pour bien voir la hiérarchie des champs (post → user → caption → images, etc.) ?
