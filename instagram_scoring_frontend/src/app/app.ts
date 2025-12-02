@@ -1,4 +1,4 @@
-import { Component } from '@angular/core';
+import { Component, ChangeDetectionStrategy  } from '@angular/core';
 import { RouterOutlet } from '@angular/router';
 import { SidebarComponent } from './shared/layout/sidebar.component';
 import { HeaderComponent } from './shared/layout/header.component';
@@ -8,6 +8,6 @@ import { HeaderComponent } from './shared/layout/header.component';
   imports: [RouterOutlet, SidebarComponent, HeaderComponent],
   templateUrl: './app.html',
   styleUrl: './app.css',
-  changeDetection: 0,
+  changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class App {}

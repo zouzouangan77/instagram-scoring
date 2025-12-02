@@ -1,4 +1,4 @@
-import { Component, signal, inject } from '@angular/core';
+import { Component, signal, inject, ChangeDetectionStrategy } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule, ReactiveFormsModule, FormBuilder, FormGroup, Validators } from '@angular/forms';
 import { ScoringService } from '../../services/scoring.service';
@@ -164,7 +164,7 @@ import { ScoringService } from '../../services/scoring.service';
     .error-title { @apply font-semibold text-red-800 mb-1; }
     .error-message { @apply text-sm text-red-700; }
   `,
-  changeDetection: 0,
+  changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class IndividualScoringComponent {
   private fb = inject(FormBuilder);

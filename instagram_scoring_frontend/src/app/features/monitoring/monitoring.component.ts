@@ -1,4 +1,4 @@
-import { Component, signal, inject, OnInit } from '@angular/core';
+import { Component, signal, inject, OnInit, ChangeDetectionStrategy } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { MonitoringService } from '../../services/monitoring.service';
 import { ScorersService } from '../../services/scorers.service';
@@ -118,7 +118,7 @@ import { ScorersService } from '../../services/scorers.service';
     .scorer-fill { @apply h-full bg-blue-600 transition-all duration-300; }
     .scorer-stats { @apply flex gap-4 text-xs text-slate-600; }
   `,
-  changeDetection: 0,
+  changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class MonitoringComponent implements OnInit {
   private monitoringService = inject(MonitoringService);

@@ -1,4 +1,4 @@
-import { Component, signal, inject } from '@angular/core';
+import { Component, signal, inject, ChangeDetectionStrategy } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ScoringService } from '../../services/scoring.service';
@@ -95,7 +95,7 @@ import { ScoringService } from '../../services/scoring.service';
              flex items-center justify-center gap-2 font-medium w-full;
     }
   `,
-  changeDetection: 0,
+  changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class SynthesisComponent {
   private scoringService = inject(ScoringService);

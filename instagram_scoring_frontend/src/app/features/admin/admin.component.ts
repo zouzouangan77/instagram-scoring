@@ -1,4 +1,4 @@
-import { Component, signal, inject } from '@angular/core';
+import { Component, signal, inject, ChangeDetectionStrategy } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { AdminService } from '../../services/admin.service';
 
@@ -79,8 +79,8 @@ import { AdminService } from '../../services/admin.service';
     .container { @apply space-y-6; }
     .title { @apply text-3xl font-bold text-slate-800; }
     .subtitle { @apply text-slate-600; }
-    .grid { @apply grid grid-cols-1 lg:grid-cols-2 gap-6; }
-    .col-span-2 { @apply lg:col-span-2; }
+    .grid { @apply grid-cols-1 lg:grid-cols-2 gap-6; }
+    .col-span-2 { grid-column: span 2 / span 2; }
     .card { @apply bg-white rounded-xl p-6 shadow-md; }
     .card-title { @apply text-xl font-bold text-slate-800 mb-4; }
     .actions { @apply flex flex-wrap gap-3; }
@@ -94,7 +94,7 @@ import { AdminService } from '../../services/admin.service';
     .alert-success { @apply bg-green-100 text-green-800 border border-green-200; }
     .alert-error { @apply bg-red-100 text-red-800 border border-red-200; }
   `,
-  changeDetection: 0,
+  changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class AdminComponent {
   private adminService = inject(AdminService);

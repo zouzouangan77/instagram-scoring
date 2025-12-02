@@ -1,4 +1,4 @@
-import { Component, signal, OnInit, inject } from '@angular/core';
+import { Component, signal, OnInit, inject , ChangeDetectionStrategy} from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { RouterLink } from '@angular/router';
 import { MonitoringService } from '../../services/monitoring.service';
@@ -281,7 +281,7 @@ interface DashboardCard {
       @apply text-center py-8 text-slate-600;
     }
   `,
-  changeDetection: 0,
+  changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class DashboardComponent implements OnInit {
   private monitoringService = inject(MonitoringService);

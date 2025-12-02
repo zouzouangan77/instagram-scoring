@@ -1,4 +1,4 @@
-import { Component, signal, inject } from '@angular/core';
+import { Component, signal, inject, ChangeDetectionStrategy } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ScoringService } from '../../services/scoring.service';
@@ -74,7 +74,7 @@ import { ScoringService } from '../../services/scoring.service';
     .form { @apply space-y-4; }
     .label { @apply block text-sm font-medium text-slate-700 mb-2; }
     .textarea, .input { @apply w-full px-4 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500; }
-    .grid { @apply grid grid-cols-2 gap-4; }
+    .grid { @apply grid-cols-2 gap-4; }
     .field { @apply space-y-2; }
     .btn-primary { @apply bg-blue-600 text-white px-6 py-3 rounded-lg hover:bg-blue-700 disabled:opacity-50 w-full font-medium; }
     .status { @apply mt-4 p-4 bg-slate-50 rounded-lg space-y-2; }
@@ -82,7 +82,7 @@ import { ScoringService } from '../../services/scoring.service';
     .badge-SUCCESS { @apply text-green-600; }
     .badge-FAILURE { @apply text-red-600; }
   `,
-  changeDetection: 0,
+  changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class BatchScoringComponent {
   private scoringService = inject(ScoringService);

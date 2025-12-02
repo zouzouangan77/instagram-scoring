@@ -1,4 +1,4 @@
-import { Component, signal } from '@angular/core';
+import { Component, signal,ChangeDetectionStrategy } from '@angular/core';
 import { RouterLink, RouterLinkActive } from '@angular/router';
 import { CommonModule } from '@angular/common';
 
@@ -11,6 +11,7 @@ interface NavItem {
 
 @Component({
   selector: 'app-sidebar',
+
   imports: [CommonModule, RouterLink, RouterLinkActive],
   template: `
     <aside class="sidebar">
@@ -133,7 +134,7 @@ interface NavItem {
       @apply text-blue-400 bg-slate-700/30;
     }
   `,
-  changeDetection: 0,
+  changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class SidebarComponent {
   navItems = signal<NavItem[]>([

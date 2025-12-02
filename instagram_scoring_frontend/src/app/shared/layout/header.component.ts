@@ -1,4 +1,4 @@
-import { Component, signal } from '@angular/core';
+import { Component, signal ,ChangeDetectionStrategy} from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { MonitoringService } from '../../services/monitoring.service';
 
@@ -126,7 +126,7 @@ import { MonitoringService } from '../../services/monitoring.service';
       @apply text-white w-6 h-6;
     }
   `,
-  changeDetection: 0,
+  changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class HeaderComponent {
   pageTitle = signal('Dashboard');

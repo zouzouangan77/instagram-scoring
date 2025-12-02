@@ -6,9 +6,9 @@ import { Observable } from 'rxjs';
   providedIn: 'root',
 })
 export class ApiBaseService {
-  private http = inject(HttpClient);
-  // protected baseUrl = 'http://localhost:8000/api/instagram_scoring';
-  protected baseUrl = 'https://instagram-scraping-scoring.qxy.fr/api/instagram_scoring';
+  protected http = inject(HttpClient);
+  protected baseUrl = 'http://localhost:8081/api/instagram_scoring';
+  //protected baseUrl = 'https://instagram-scraping-scoring.qxy.fr/api/instagram_scoring';
 
   protected get<T>(endpoint: string, params?: HttpParams): Observable<T> {
     return this.http.get<T>(`${this.baseUrl}${endpoint}`, { params });
