@@ -19,6 +19,8 @@ import logging
 from datetime import datetime
 from tasks.celery_scoring_manager import celery_scoring_manager
 
+from datetime import datetime
+
 from db_data.database import get_database_config
 from src.utils.monitoring import format_execution_time
 from src.utils.synthesis import create_excel_response
@@ -433,7 +435,7 @@ def get_task_status(task_id: str):
              summary="Synthèse d'évangélisation (ASYNC)")
 async def generate_evangelization_synthesis_async(
     user_input: UserDataInput,
-    target_city: str = Query("rouen", description="Ville cible")
+    target_city: str = Query(..., description="Ville cible")
 ):
     """
     Lance la génération de synthèse d'évangélisation en mode **asynchrone**.
@@ -569,7 +571,7 @@ async def generate_batch_synthesis_async(request: BatchSynthesisRequest):
              summary="Batch synthèse depuis DB (ASYNC)")
 async def generate_batch_synthesis_from_db_async(
     request: BatchScoreFromDBRequest,
-    target_city: str = Query("rouen", description="Ville cible")
+    target_city: str = Query(..., description="Ville cible")
 ):
     """
     Lance le batch de synthèses depuis la DB en mode **asynchrone**.
@@ -626,7 +628,7 @@ async def generate_batch_synthesis_from_db_async(
 @router.get("/calculate/evangelization-synthesis/export-excel",
             summary="Export Excel (ASYNC)")
 async def export_synthesis_excel_async(
-    target_city: str = Query("rouen", description="Ville cible"),
+    target_city: str = Query(..., description="Ville cible"),
     priority_filter: Optional[str] = Query(None, description="Filtrer par priorité"),
     sort_by: str = Query("priority", description="Tri"),
     limit: int = Query(500, description="Limite")
@@ -679,7 +681,7 @@ async def export_synthesis_excel_async(
 async def download_task_excel(
     task_id: str,
     priority_filter: Optional[str] = Query(None),
-    sort_by: str = Query("priority")
+    sort_by: str = Query("receptivity", description="Tri: receptivity, status_etudiant ou none")
 ):
     """
     Télécharge le fichier Excel généré par une tâche.
@@ -692,7 +694,7 @@ async def download_task_excel(
     Args:
         task_id: ID de la tâche Celery
         priority_filter: Filtrer résultats (optionnel)
-        sort_by: Tri des données
+        sort_by: Tri des données (receptivity par défaut, status_etudiant, ou none)
     
     Returns:
         Fichier Excel téléchargeable
@@ -750,35 +752,51 @@ async def download_task_excel(
         summary_rows = []
         for synthesis in syntheses:
             recommendation = synthesis.get('recommendation', {})
+            location_info = synthesis.get('location', {})
+            receptivity_info = synthesis.get('receptivity', {})
+            student_info = synthesis.get('student', {})
+            
+            # Extraire target_city depuis les données de synthèse
+            target_city = location_info.get('target_city')
+            
+            computed_at_str = synthesis.get('computed_at')
+            if computed_at_str:
+                date_analyse = datetime.fromisoformat(computed_at_str)
+            else:
+                date_analyse = None
+
             row = {
                 'user_id': synthesis.get('user_id'),
                 'username': synthesis.get('username'),
                 'account_private': synthesis.get('account_private', False),
-                'profile_type': synthesis.get('profile_type'),
-                'priority': recommendation.get('priority'),
-                'timeline': recommendation.get('timeline'),
-                'receptivity_level': synthesis.get('receptivity', {}).get('level'),
-                'receptivity_score': round(synthesis.get('receptivity', {}).get('score', 0), 2),
-                'is_student': synthesis.get('student', {}).get('is_student', False),
-                'is_local': synthesis.get('location', {}).get('score', 0) >= 0.7,
-                'approach': recommendation.get('approach'),
+                'profile_type': synthesis.get('influence', {}).get('level'),
+                'account_activity': synthesis.get('activity', {}).get('comment'),
+                'receptivity_level': receptivity_info.get('level'),
+                'receptivity_score': round(receptivity_info.get('score', 0), 2),
+                'status_etudiant': student_info.get('level'),
+                'student_score': round(student_info.get('score', 0), 2), 
+                f'position_{target_city}': location_info.get('level'),
                 'channels': ', '.join(recommendation.get('channels', [])),
-                'overall_score': round(synthesis.get('overall_score', 0), 2)
+                'date_analyse': date_analyse  # datetime object
             }
             summary_rows.append(row)
         
         # Tri
-        if sort_by == "priority":
-            priority_order = {'CRITIQUE': 0, 'ÉLEVÉE': 1, 'MOYENNE': 2, 'FAIBLE': 3}
-            summary_rows.sort(key=lambda x: priority_order.get(x['priority'], 999))
-        elif sort_by == "receptivity":
-            summary_rows.sort(key=lambda x: x['receptivity_score'], reverse=True)
+        if sort_by == "receptivity":
+            # Tri par score de réceptivité décroissant
+            summary_rows.sort(key=lambda x: x.get('receptivity_score', 0), reverse=False)
+        
+        elif sort_by == "status_etudiant":
+            # Tri par score étudiant décroissant
+            summary_rows.sort(key=lambda x: x.get('student_score', 0), reverse=False)
+        
+        # Si sort_by est autre chose, aucun tri n'est appliqué
         
         # Nom fichier
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         filename = f"evangelisation_{timestamp}.xlsx"
         
-        logger.info(f"📥 Téléchargement: {filename}")
+        logger.info(f"📥 Téléchargement: {filename} (tri: {sort_by})")
         
         return create_excel_response(summary_rows, filename, "Synthèses")
         
