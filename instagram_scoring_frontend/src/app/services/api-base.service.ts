@@ -1,13 +1,14 @@
 import { Injectable, inject } from '@angular/core';
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { Observable } from 'rxjs';
+import { environment } from '../../environments/environment';
 
 @Injectable({
   providedIn: 'root',
 })
 export class ApiBaseService {
   protected http = inject(HttpClient);
-  protected baseUrl = 'http://localhost:8081/api/instagram_scoring';
+  protected baseUrl = environment.apiBaseUrl;
   //protected baseUrl = 'https://instagram-scraping-scoring.qxy.fr/api/instagram_scoring';
 
   protected get<T>(endpoint: string, params?: HttpParams): Observable<T> {
