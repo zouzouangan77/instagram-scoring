@@ -2,6 +2,8 @@
 Scorer de détection de profils étudiants Instagram basé sur l'analyse NLP et sémantique.
 Version refactorisée utilisant les DTOs UserEntityDTO et PostEntityDTO.
 Utilise le KeywordManager centralisé pour identifier les indicateurs d'étudiants.
+
+VERSION AMÉLIORÉE: Ajout de l'analyse des comptes étudiants suivis.
 """
 
 import re
@@ -18,21 +20,109 @@ from db_data.models.post.post_entity_dto import PostEntityDTO
 
 logger = logging.getLogger(__name__)
 
+
+# ==================== GESTIONNAIRE GLOBAL DES LISTES ÉTUDIANTES ====================
+
+class StudentListManager:
+    """
+    Gestionnaire singleton de la liste des comptes étudiants.
+    Chargé UNE FOIS au démarrage et partagé par tous les StudentScorers.
+    """
+    
+    _instance = None
+    _initialized = False
+    
+    def __new__(cls):
+        if cls._instance is None:
+            cls._instance = super().__new__(cls)
+        return cls._instance
+    
+    def __init__(self):
+        if not StudentListManager._initialized:
+            self.student_accounts: Set[str] = set()
+            StudentListManager._initialized = True
+            logger.info("✅ StudentListManager initialisé")
+    
+    def load_student_accounts(self, account_ids: List[str]) -> None:
+        """Charge la liste des comptes étudiants."""
+        self.student_accounts = set(str(id) for id in account_ids)
+        logger.info(f"📚 {len(self.student_accounts)} comptes étudiants chargés")
+    
+    def is_student(self, account_id: str) -> bool:
+        """Vérifie si un compte est étudiant."""
+        return str(account_id) in self.student_accounts
+    
+    def count_students_in_list(self, account_ids: List[str]) -> int:
+        """Compte combien de comptes dans la liste sont des étudiants."""
+        return sum(1 for aid in account_ids if self.is_student(str(aid)))
+    
+    def get_stats(self) -> Dict[str, int]:
+        """Retourne les statistiques des listes chargées."""
+        return {
+            'student_accounts': len(self.student_accounts)
+        }
+    
+    def clear(self) -> None:
+        """Vide les listes (pour tests ou rechargement)."""
+        self.student_accounts.clear()
+        logger.info("🧹 Liste du StudentListManager vidée")
+
+
+# Instance globale du gestionnaire
+student_list_manager = StudentListManager()
+
+
+# ==================== FONCTION D'INITIALISATION ====================
+
+def initialize_student_list(user_service) -> Dict[str, int]:
+    """
+    Initialise la liste des comptes étudiants.
+    À appeler AU DÉMARRAGE depuis main.py
+    
+    Args:
+        user_service: Instance du UserService
+        
+    Returns:
+        Statistiques de chargement
+    """
+    logger.info("🔄 Chargement de la liste étudiante...")
+    
+    try:
+        # Charger les comptes étudiants (hobby_id=2)
+        student_ids = user_service.get_users_with_id_hobby(hobby_id=2)
+        student_list_manager.load_student_accounts(student_ids)
+        
+        stats = student_list_manager.get_stats()
+        logger.info(f"✅ Liste étudiante chargée: {stats}")
+        
+        return stats
+        
+    except Exception as e:
+        logger.error(f"❌ Erreur chargement liste étudiante: {e}")
+        return {
+            'student_accounts': 0,
+            'error': str(e)
+        }
+
+
+# ==================== STUDENT SCORER ====================
+
 @register_scorer(category='demographie')
 class StudentScorer(BaseScorer):
     """
     Scorer de détection de profils étudiants basé sur l'analyse textuelle multi-niveaux.
     
-    Évalue trois dimensions principales:
+    Évalue quatre dimensions principales:
     1. Indicateurs étudiants dans la biographie
     2. Contenu académique dans les posts
     3. Patterns linguistiques typiques des étudiants
+    4. Nombre de comptes étudiants suivis (NOUVEAU)
     
     Score final: combinaison pondérée normalisée entre 0 et 1
     """
     
     # Champs requis du DTO
-    REQUIRED_USER_FIELDS = ['biography', 'name']
+    REQUIRED_USER_FIELDS = ['biography', 'name', 'id']
     REQUIRES_POSTS = True
     OUTPUT_RANGE = (0.0, 1.0)
     
@@ -48,15 +138,22 @@ class StudentScorer(BaseScorer):
         # Initialisation du gestionnaire de mots-clés
         self.keyword_manager = KeywordManager()
         
+        # Référence au gestionnaire de liste étudiante
+        self.student_manager = student_list_manager
+        
         # Poids des composants
-        self.weight_bio_keywords = self.weights.get('bio_keywords', 0.35)
-        self.weight_content_analysis = self.weights.get('content_analysis', 0.45)
-        self.weight_patterns = self.weights.get('patterns', 0.20)
+        self.weight_bio_keywords = self.weights.get('bio_keywords', 0.25)
+        self.weight_content_analysis = self.weights.get('content_analysis', 0.30)
+        self.weight_patterns = self.weights.get('patterns', 0.15)
+        self.weight_following_analysis = self.weights.get('following_analysis', 0.30)  # ← NOUVEAU
         
         # Paramètres d'analyse
         self.params = config.get('parameters', {})
         self.confidence_threshold = self.params.get('confidence_threshold', 0.6)
         self.max_posts_analyze = self.params.get('max_posts_analyze', 50)
+        
+        # Paramètres pour l'analyse des following (NOUVEAU)
+        self.max_student_follows = self.params.get('max_student_follows', 50)
         
         # Récupération des mots-clés et patterns du KeywordManager
         self.student_keywords = set(self.keyword_manager.get_student_keywords())
@@ -69,8 +166,9 @@ class StudentScorer(BaseScorer):
         }
         
         logger.info(
-            f"✓ StudentScorer initialisé avec {len(self.student_keywords)} mots-clés étudiants "
-            f"et {len(self.student_patterns)} patterns"
+            f"✓ StudentScorer initialisé avec {len(self.student_keywords)} mots-clés étudiants, "
+            f"{len(self.student_patterns)} patterns et "
+            f"{self.student_manager.get_stats()['student_accounts']} comptes étudiants référencés"
         )
     
     def calculate(self, 
@@ -101,17 +199,19 @@ class StudentScorer(BaseScorer):
             bio_score = self._analyze_bio_student_indicators(bio, username)
             content_score = self._analyze_posts_student_indicators(posts)
             pattern_score = self._analyze_student_patterns(bio, posts)
+            following_score = self._analyze_following_student_indicators(user)  # ← NOUVEAU
             
             # Score composite pondéré
             student_score = (
                 self.weight_bio_keywords * bio_score +
                 self.weight_content_analysis * content_score +
-                self.weight_patterns * pattern_score
+                self.weight_patterns * pattern_score +
+                self.weight_following_analysis * following_score  # ← NOUVEAU
             )
             
             logger.debug(
                 f"Étudiant: bio={bio_score:.3f}, content={content_score:.3f}, "
-                f"patterns={pattern_score:.3f} -> {student_score:.3f}"
+                f"patterns={pattern_score:.3f}, following={following_score:.3f} -> {student_score:.3f}"
             )
             
             return student_score
@@ -122,6 +222,59 @@ class StudentScorer(BaseScorer):
                 f"Erreur calcul probabilité étudiant: {str(e)}",
                 e
             )
+    
+    # ==================== NOUVELLE MÉTHODE: ANALYSE DES FOLLOWING ====================
+    
+    def _analyze_following_student_indicators(self, user: UserEntityDTO) -> float:
+        """
+        Analyse les comptes suivis pour détecter des étudiants.
+        
+        Args:
+            user: DTO de l'utilisateur
+            
+        Returns:
+            Score basé sur le nombre de comptes étudiants suivis (0-1)
+        """
+        try:
+            user_id = str(user.id)
+            
+            # Récupérer les comptes suivis par l'utilisateur
+            from db_data.services.user_service import UserService
+            user_service = UserService()
+            
+            following = user_service.get_following(user_id)
+            
+            if not following:
+                logger.debug(f"Aucun compte suivi pour {user_id}")
+                return 0.0
+            
+            # Compter les comptes étudiants suivis
+            student_follows_count = sum(
+                1 for followed_user in following 
+                if self.student_manager.is_student(str(followed_user.id))
+            )
+            
+            # Normalisation avec fonction logarithmique douce
+            # log(1 + count) / log(1 + max_value)
+            # Atteint ~0.9 à max_student_follows, continue doucement après
+            if student_follows_count == 0:
+                following_score = 0.0
+            else:
+                following_score = np.log1p(student_follows_count) / np.log1p(self.max_student_follows)
+                following_score = min(following_score, 1.0)
+            
+            logger.debug(
+                f"Following {user_id}: {student_follows_count}/{len(following)} étudiants "
+                f"→ score={following_score:.3f}"
+            )
+            
+            return following_score
+            
+        except Exception as e:
+            logger.warning(f"Erreur analyse following pour {user.id}: {e}")
+            return 0.0  # Score neutre en cas d'erreur
+    
+    # ==================== MÉTHODES EXISTANTES (inchangées) ====================
     
     def _analyze_bio_student_indicators(self, bio: str, username: str) -> float:
         """
@@ -473,7 +626,7 @@ class StudentScorer(BaseScorer):
         
         return count
     
-    # ==================== Méthodes d'analyse détaillée ====================
+    # ==================== MÉTHODES D'ANALYSE DÉTAILLÉE ====================
     
     def get_student_breakdown(self, 
                              user: UserEntityDTO, 
@@ -498,18 +651,21 @@ class StudentScorer(BaseScorer):
         bio_score = self._analyze_bio_student_indicators(bio, username)
         content_score = self._analyze_posts_student_indicators(posts)
         pattern_score = self._analyze_student_patterns(bio, posts)
+        following_score = self._analyze_following_student_indicators(user)  # ← NOUVEAU
         
         # Score final
         final_score = (
             self.weight_bio_keywords * bio_score +
             self.weight_content_analysis * content_score +
-            self.weight_patterns * pattern_score
+            self.weight_patterns * pattern_score +
+            self.weight_following_analysis * following_score  # ← NOUVEAU
         )
         
         # Analyse détaillée des indicateurs trouvés
         detected_keywords = self._extract_detected_student_keywords(bio, posts)
         detected_patterns = self._extract_detected_student_patterns(bio, posts)
         academic_indicators = self._extract_academic_indicators(bio, posts)
+        following_details = self._extract_following_details(user)  # ← NOUVEAU
         
         return {
             'final_score': final_score,
@@ -532,16 +688,24 @@ class StudentScorer(BaseScorer):
                     'weight': self.weight_patterns,
                     'contribution': self.weight_patterns * pattern_score,
                     'description': 'Analyse des patterns linguistiques étudiants'
+                },
+                'following_analysis': {  # ← NOUVEAU
+                    'score': following_score,
+                    'weight': self.weight_following_analysis,
+                    'contribution': self.weight_following_analysis * following_score,
+                    'description': 'Analyse des comptes étudiants suivis',
+                    'details': following_details
                 }
             },
             'detected_indicators': {
                 'student_keywords': detected_keywords,
-                'student_patterns': detected_patterns[:10],  # Limiter pour lisibilité
+                'student_patterns': detected_patterns[:10],
                 'academic_contexts': academic_indicators
             },
             'keyword_stats': {
                 'total_student_keywords': len(self.student_keywords),
-                'student_patterns_available': len(self.student_patterns)
+                'student_patterns_available': len(self.student_patterns),
+                'student_accounts_database': self.student_manager.get_stats()['student_accounts']
             },
             'probability_assessment': self._assess_student_probability(final_score),
             'user_info': {
@@ -550,6 +714,60 @@ class StudentScorer(BaseScorer):
                 'total_posts': len(posts)
             }
         }
+    
+    def _extract_following_details(self, user: UserEntityDTO) -> Dict[str, Any]:
+        """
+        Extrait les détails sur les comptes étudiants suivis.
+        
+        Args:
+            user: DTO de l'utilisateur
+            
+        Returns:
+            Détails sur les following étudiants
+        """
+        try:
+            from db_data.services.user_service import UserService
+            user_service = UserService()
+            
+            following = user_service.get_following(str(user.id))
+            
+            if not following:
+                return {
+                    'total_following': 0,
+                    'student_following': 0,
+                    'student_percentage': 0.0,
+                    'sample_students': []
+                }
+            
+            # Identifier les étudiants suivis
+            student_follows = [
+                {
+                    'id': str(f.id),
+                    'username': f.name
+                }
+                for f in following 
+                if self.student_manager.is_student(str(f.id))
+            ]
+            
+            student_count = len(student_follows)
+            student_percentage = (student_count / len(following) * 100) if following else 0.0
+            
+            return {
+                'total_following': len(following),
+                'student_following': student_count,
+                'student_percentage': round(student_percentage, 1),
+                'sample_students': student_follows[:10]  # Échantillon de 10 max
+            }
+            
+        except Exception as e:
+            logger.warning(f"Erreur extraction following details: {e}")
+            return {
+                'total_following': 0,
+                'student_following': 0,
+                'student_percentage': 0.0,
+                'sample_students': [],
+                'error': str(e)
+            }
     
     def _extract_detected_student_keywords(self, 
                                           bio: str, 
@@ -587,7 +805,7 @@ class StudentScorer(BaseScorer):
                     if re.search(pattern, caption_lower):
                         post_keywords.add(keyword)
         
-        detected['posts'] = list(post_keywords)[:20]  # Limiter
+        detected['posts'] = list(post_keywords)[:20]
         return detected
     
     def _extract_detected_student_patterns(self, 
@@ -605,7 +823,7 @@ class StudentScorer(BaseScorer):
         """
         all_text = bio + ' '
         
-        for post in posts[:10]:  # Limiter pour performance
+        for post in posts[:10]:
             caption = post.caption or ''
             if caption:
                 all_text += caption + ' '

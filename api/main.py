@@ -55,6 +55,22 @@ async def lifespan(app: FastAPI):
             f"{len(keyword_manager.get_religious_keywords())} mots-clés religieux"
         )
 
+        # 🎯 ÉTAPE 1.5: Chargement de la liste des comptes étudiants
+        logger.info("🎓 Chargement de la liste des comptes étudiants...")
+        from db_data.services.user_service import UserService
+        from src.scoring.demographie.student_scorer import initialize_student_list
+        
+        user_service = UserService()
+        student_stats = initialize_student_list(user_service)
+        
+        if 'error' in student_stats:
+            logger.warning(f"⚠️ Erreur chargement liste étudiante: {student_stats['error']}")
+        else:
+            logger.info(
+                f"✅ Liste étudiante chargée: "
+                f"{student_stats['student_accounts']} comptes étudiants référencés"
+            )
+
         # 🎯 ÉTAPE 2: Initialisation du système de scoring
         from src.scoring.core.score_registry import scorer_registry
         from src.scoring.core.score_pipeline import scoring_pipeline

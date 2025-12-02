@@ -195,18 +195,19 @@ scorers:
        fuzzy_match_threshold: 0.8
   student:
      enabled: true
-     version: "1.0"
-     description: "Score de détection de profils étudiants basé sur NLP et analyse sémantique"
+     version: "2.0"  # ← Version mise à jour
+     description: "Score de détection de profils étudiants basé sur NLP, analyse sémantique et réseau"
      normalization: "minmax"
-     target_city: "rouen"
      weights:
-        bio_keywords: 0.35
-        content_analysis: 0.45
-        patterns: 0.2
+        bio_keywords: 0.25           # ← Ajusté (avant 0.35)
+        content_analysis: 0.30       # ← Ajusté (avant 0.45)
+        patterns: 0.15               # ← Ajusté (avant 0.20)
+        following_analysis: 0.30     # ← NOUVEAU - Analyse des comptes étudiants suivis
      parameters:
         confidence_threshold: 0.6
         max_posts_analyze: 100
         student_age_range: [18, 30]
+        max_student_follows: 50      # ← NOUVEAU - Nombre de comptes étudiants pour score ~0.9
 
 
 # Configuration des scores composites (définis dans weights_config.yaml)

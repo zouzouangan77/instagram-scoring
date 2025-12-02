@@ -156,3 +156,21 @@ class UserRepository:
         except Exception as e:
             self.logger.error(f"Erreur lors du chargement des utilisateurs : {e}")
             return []
+        
+    def get_all_accounts_with_id_hobby(self, hobby_id: Optional[int]) -> List[int]:
+        """
+        Récupère la liste des user_id associés à un hobby spécifique.
+        """
+        query = """
+            SELECT uh.user_id
+            FROM public.user_hobby uh
+            WHERE uh.hobby_id = %s
+        """
+        try:
+            rows = self.data_loader.load_from_database(query, params=(hobby_id,))
+            user_ids = [row['user_id'] for row in rows]
+            return user_ids
+        except Exception as e:
+            self.logger.error(f"Erreur lors du chargement des utilisateurs avec hobby {hobby_id} : {e}")
+            return []
+

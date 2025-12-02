@@ -146,3 +146,20 @@ class UserService:
         except Exception as e:
             self.logger.error(f"Erreur lors de la récupération des utilisateurs suivis pour l'utilisateur {user_id} : {e}")
             return []
+    
+
+    def get_users_with_id_hobby(self, hobby_id: Optional[int]) -> List[int]:
+        """
+        Retourne une liste des IDs des comptes utilisateurs associés à un hobby spécifique.
+
+        Args:
+            hobby_id: ID du hobby (int) 2 pour etudiant et 1 pour chretien
+
+        Returns:
+            Liste des IDs des comptes utilisateurs
+        """
+        try:
+            return self.repository.get_all_accounts_with_id_hobby(hobby_id)
+        except Exception as e:
+            self.logger.error(f"Erreur lors de la récupération des comptes avec hobby ID {hobby_id} : {e}")
+            return []
