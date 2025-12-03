@@ -495,17 +495,29 @@ class CacheKey:
 cache_manager = None
 
 
+_cache_manager_instance: Optional[CacheManager] = None
+_cache_manager_lock = threading.Lock()
+
+
 def get_cache_manager() -> CacheManager:
     """
-    Récupère l'instance globale du cache manager.
+    Récupère l'instance globale du cache manager (lazy initialization).
     
     Returns:
         Instance du CacheManager
+    
+    Raises:
+        RuntimeError: Si Redis n'est pas disponible
     """
-    global cache_manager
-    if cache_manager is None:
-        cache_manager = create_cache_manager()
-    return cache_manager
+    global _cache_manager_instance
+    
+    if _cache_manager_instance is None:
+        with _cache_manager_lock:
+            if _cache_manager_instance is None:
+                _cache_manager_instance = create_cache_manager()
+                logger.info("✅ Cache manager initialisé (lazy)")
+    
+    return _cache_manager_instance
 
 
 def initialize_cache(config: Optional[Dict[str, Any]] = None):
@@ -515,9 +527,11 @@ def initialize_cache(config: Optional[Dict[str, Any]] = None):
     Args:
         config: Configuration du cache
     """
-    global cache_manager
-    if cache_manager is not None:
-        cache_manager.shutdown()
+    global _cache_manager_instance
     
-    cache_manager = create_cache_manager(config)
-    logger.info("✅ Cache manager global initialisé (Redis ONLY)")
+    with _cache_manager_lock:
+        if _cache_manager_instance is not None:
+            _cache_manager_instance.shutdown()
+        
+        _cache_manager_instance = create_cache_manager(config)
+        logger.info("✅ Cache manager global initialisé")

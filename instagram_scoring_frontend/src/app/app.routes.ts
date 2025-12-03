@@ -13,6 +13,11 @@ export const routes: Routes = [
     title: 'Dashboard - Instagram Scoring',
   },
   {
+    path: 'scoring',
+    redirectTo: 'scoring/individual',
+    pathMatch: 'full',
+  },
+  {
     path: 'scoring/individual',
     loadComponent: () =>
       import('./features/scoring/individual-scoring.component').then(

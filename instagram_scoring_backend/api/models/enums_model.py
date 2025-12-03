@@ -21,3 +21,4 @@ class ScorerCategory(str, Enum):
     PROFILE = "profile"
     CONTENT = "content"
     DEMOGRAPHIE = "demographie"
+    COMPOSITE = "composite"

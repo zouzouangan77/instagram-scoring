@@ -21,7 +21,7 @@ from .base_scorer import BaseScorer
 from db_data.models.user.user_entity_dto import UserEntityDTO
 from db_data.models.post.post_entity_dto import PostEntityDTO
 from ...utils.config_manager import config_manager
-from ...utils.cache_manager import cache_manager
+from ...utils.cache_manager import get_cache_manager
 
 logger = logging.getLogger(__name__)
 from src.scoring.synthesis.evangelization_synthesis import EvangelizationSynthesizer
@@ -943,12 +943,12 @@ class ScoringPipeline:
         
         ✅ FIX: Amélioration de la gestion du cache partiel
         """
-        if not hasattr(cache_manager, 'get'):
+        if not hasattr(get_cache_manager(), 'get'):
             return None
 
         try:
             cache_key = f"scores:{user_id}"
-            cached_data = cache_manager.get(cache_key)
+            cached_data = get_cache_manager().get(cache_key)
             
             if not cached_data:
                 return None
@@ -996,29 +996,29 @@ class ScoringPipeline:
     
     def _get_cached_single_score(self, user_id: str, scorer_name: str) -> Optional[float]:
         """Récupère un score individuel depuis le cache."""
-        if not hasattr(cache_manager, 'get'):
+        if not hasattr(get_cache_manager(), 'get'):
             return None
             
         try:
             cache_key = f"score:{user_id}:{scorer_name}"
-            return cache_manager.get(cache_key)
+            return get_cache_manager().get(cache_key)
         except Exception as e:
             logger.warning(f"⚠ Erreur accès cache score {scorer_name} pour {user_id}: {str(e)}")
             return None
     
     def _cache_scores(self, user_id: str, result: Dict[str, Any]):
         """Met en cache les scores calculés."""
-        if not hasattr(cache_manager, 'set'):
+        if not hasattr(get_cache_manager(), 'set'):
             return
             
         try:
             cache_key = f"scores:{user_id}"
-            cache_manager.set(cache_key, result, ttl=self.cache_ttl)
+            get_cache_manager().set(cache_key, result, ttl=self.cache_ttl)
             
             # Cache également les scores individuels
             for scorer_name, score in result.get('scores', {}).items():
                 individual_key = f"score:{user_id}:{scorer_name}"
-                cache_manager.set(individual_key, score, ttl=self.cache_ttl)
+                get_cache_manager().set(individual_key, score, ttl=self.cache_ttl)
             
             logger.debug(f"✓ Scores mis en cache pour {user_id}")
                 
@@ -1027,12 +1027,12 @@ class ScoringPipeline:
     
     def _cache_single_score(self, user_id: str, scorer_name: str, score: float):
         """Met en cache un score individuel."""
-        if not hasattr(cache_manager, 'set'):
+        if not hasattr(get_cache_manager(), 'set'):
             return
             
         try:
             cache_key = f"score:{user_id}:{scorer_name}"
-            cache_manager.set(cache_key, score, ttl=self.cache_ttl)
+            get_cache_manager().set(cache_key, score, ttl=self.cache_ttl)
         except Exception as e:
             logger.warning(f"⚠ Erreur cache score {scorer_name} pour {user_id}: {str(e)}")
     
@@ -1116,7 +1116,7 @@ class ScoringPipeline:
             
             # Vérification du cache
             health_status['checks']['cache'] = {
-                'status': 'ok' if not self.cache_enabled or hasattr(cache_manager, 'get') else 'warning',
+                'status': 'ok' if not self.cache_enabled or hasattr(get_cache_manager(), 'get') else 'warning',
                 'enabled': self.cache_enabled
             }
             
@@ -1438,7 +1438,7 @@ class ScoringPipeline:
         Args:
             user_id: ID utilisateur spécifique (tous si None)
         """
-        if not hasattr(cache_manager, 'delete') and not hasattr(cache_manager, 'clear'):
+        if not hasattr(get_cache_manager(), 'delete') and not hasattr(get_cache_manager(), 'clear'):
             logger.warning("⚠ Cache manager ne supporte pas la suppression")
             return
         
@@ -1447,14 +1447,14 @@ class ScoringPipeline:
                 # Effacer le cache pour un utilisateur spécifique
                 with self._cache_lock:  # ✅ FIX: Thread-safe
                     cache_key = f"scores:{user_id}"
-                    if hasattr(cache_manager, 'delete'):
-                        cache_manager.delete(cache_key)
+                    if hasattr(get_cache_manager(), 'delete'):
+                        get_cache_manager().delete(cache_key)
                 logger.info(f"✓ Cache effacé pour {user_id}")
             else:
                 # Effacer tout le cache
                 with self._cache_lock:  # ✅ FIX: Thread-safe
-                    if hasattr(cache_manager, 'clear'):
-                        cache_manager.clear()
+                    if hasattr(get_cache_manager(), 'clear'):
+                        get_cache_manager().clear()
                 logger.info("✓ Tout le cache effacé")
         except Exception as e:
             logger.error(f"✗ Erreur lors de l'effacement du cache: {str(e)}")

@@ -81,28 +81,29 @@ async def lifespan(app: FastAPI):
             from db_data.models.user.user_entity_dto import UserEntityDTO
             from db_data.models.post.post_entity_dto import PostEntityDTO
             
+            # Dans le lifespan de main.py
             sample_user = UserEntityDTO(
-                id="warmup_test_user",
-                username="Test User",
+                id="999999",  # ✅ STRING
+                name="Test User",  # ✅ 'name' au lieu de 'username'
                 biography="Test biography for warmup 🙏",
                 nbFollowers=10000,
-                nbFollowing=500,
-                nbPosts=200,
-                isVerified=False,
-                isPrivate=False
+                nbFollowings=500,
+                nbPublications=200,
+                enable=True
             )
-            
+
             sample_posts = [
                 PostEntityDTO(
-                    id="1", 
-                    postId="warmup_post_1",
+                    id=999991,  # ✅ INTEGER
                     caption="Test post for warmup faith blessed",
                     hashtags=["test", "warmup"],
-                    nbLikes=100,
-                    nbComments=10,
-                    postDate=datetime.now()
+                    likesCount=100,
+                    commentsCount=10,
+                    posted_at=datetime.now(),
+                    userId="999999",  # ✅ STRING
+                    createdAt=datetime.now()
                 )
-            ]
+]
             
             logger.info("🔥 Réchauffement du pipeline...")
             warmup_result = scoring_pipeline.warm_up(

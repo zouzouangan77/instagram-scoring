@@ -18,6 +18,7 @@ export class ApiBaseService {
   protected http = inject(HttpClient);
   // Lire depuis window.__env (injecté par docker-entrypoint.sh) avec fallback
   protected baseUrl = (window as any).__env?.apiBaseUrl || 'https://instagram-scraping-scoring.qxy.fr/api/instagram_scoring';
+  //protected baseUrl = 'http://localhost:8081/api/instagram_scoring';
 
   protected get<T>(endpoint: string, params?: HttpParams): Observable<T> {
     return this.http.get<T>(`${this.baseUrl}${endpoint}`, { params });

@@ -15,7 +15,7 @@ from db_data.services.user_service import UserService
 from db_data.services.post_service import PostService
 from db_data.repositories.user_repository import UserRepository
 from db_data.repositories.post_repository import PostRepository
-from src.utils.cache_manager import cache_manager
+from src.utils.cache_manager import get_cache_manager
 
 logger = logging.getLogger(__name__)
 
@@ -59,7 +59,7 @@ def init_services():
         database=db_config
     )
     
-    data_loader = InstagramDataLoader(loader_config, cache_manager)
+    data_loader = InstagramDataLoader(loader_config, get_cache_manager)
     
     user_service = UserService(
         repository=UserRepository(data_loader=data_loader)

@@ -41,7 +41,7 @@ from db_data.repositories.post_repository import PostRepository
 from db_data.loader.data_loader import InstagramDataLoader, LoaderConfig, DatabaseConfig
 from db_data.models.user.user_entity_dto import UserEntityDTO
 from db_data.models.post.post_entity_dto import PostEntityDTO
-from src.utils.cache_manager import cache_manager
+from src.utils.cache_manager import get_cache_manager
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -74,7 +74,7 @@ def get_services():
         database=db_config
     )
     
-    data_loader = InstagramDataLoader(loader_config, cache_manager)
+    data_loader = InstagramDataLoader(loader_config, get_cache_manager)
     
     user_service = UserService(
         repository=UserRepository(data_loader=data_loader)

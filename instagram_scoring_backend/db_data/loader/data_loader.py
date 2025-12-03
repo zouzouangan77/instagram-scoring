@@ -113,8 +113,15 @@ class InstagramDataLoader:
         else:
             self.config = LoaderConfig()
 
-        # Cache manager
-        self.cache_manager = cache_manager
+       # ✅ CORRECTION: Gérer le cas où cache_manager est une fonction
+        if cache_manager is not None:
+            # Si c'est une fonction, l'appeler pour obtenir l'instance
+            if callable(cache_manager):
+                self.cache_manager = cache_manager()
+            else:
+                self.cache_manager = cache_manager
+        else:
+            self.cache_manager = None
 
         # Logger
         self.logger = logger or self._setup_logger()

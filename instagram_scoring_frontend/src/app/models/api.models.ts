@@ -83,7 +83,7 @@ export interface BatchSynthesisRequest {
   target_city?: string;
 }
 
-export type ScorerCategory = 'profile' | 'content' | 'demographie';
+export type ScorerCategory = 'profile' | 'content' | 'demographie' | 'composite';
 
 export interface ScorerMetadata {
   class_name: string;
