@@ -1,68 +1,480 @@
-Parfait 👍 Je vais t’expliquer **toutes les valeurs du JSON** que tu m’as montré. On a ici une structure d’un **post Instagram** enregistré dans ta base. Chaque champ a un rôle précis :
 
----
+08sammgouan
+1621_ma
+1duabahcesi
+7redzed
+_____atkinsk3b.z
+_____devinnorton_fyv4._
+__gold.heart__
+__missmoody__
+_amanda.sm_
+_bastardometer
+_jazmindejesus
+_jo.dash
+_laurie_7195
+_lerockois225
+_luluss.b_
+_madamenane_
+_rencontrerouen_
+_traveling_4
+_tricyaa_
+a1122334455717
+abdonislinares11
+abdullah51818
+abidi_eyaa
+abigail_balabaya
+abrandavid
+adrien_a.a
+africangiant4
+afriqueterecosmetics
+agence_3cpub
+agn_eaudedieu
+agudelo9495
+ahlinkwaku
+alan_last_nomad
+alan_rtl
+albertoammann
+alejo_enciso_inkdeleble
+alex.wlf28
+alex763775
+alexlawtherfanpage
+alfred_saba
+aliens_paris
+alisahnoun77
+allan_lois65
+allisintattoos
+alphonse_marone
+amandinejeannepiedagnel
+ameniesseibi
+amirra_cherif
+amisdelaterrerouen
+ander_gabriel1000
+angebunangaofficiel
+angeguihi
+angelopirtali
+angeltattoolc
+anissa_twosisters
+anngii_swdg
+anniee713
+antoinesiffert
+arfaouisoulayma5
+arielle_bless
+art_therapie76
+arthur.rldy
+asik_hfz_1903
+association_ele
+astridewalemba
+atoupatou793
+atripix
+aubeclaire111
+audesnape
+audreymckall
+aurelieekonza3
+ay.ala616
+azer.khazri
+b_mog_
+baby.dot97
+balonga_bruno
+banermine
+baptiste_lry__
+barrister_okyere
+batouz_k08
+bayamezni
+baygonmacha
+beautifulgirls.1983
+beauty_box_collection
+bechir_mansouri_x
+becky_v_tattoos
+beent_salwa
+beji.marwa_
+benabid_imen
+benedicte_bmk_
+benie_738
+benlimou.herve
+benyto_argente931
+berilekin57
+bertrand_kz
+bessem_bembli
+bienfaitmalipo
+bms_flakems
+bomataf07
+bonheur_elegante
+brahim.attouil
+brayannmobita
+brelluwika8
+brendambombo
+burakolgun59
+burgerfreat_pizzabene
+buur_imk
+c_elvyre
+cagraille27
+calebkiss02
+candy00060
+carissjtk
+carolekiehio5
+cassagnd
+cedricluna
+cegra378
+celinela1702
+chakrounmarwa
+chalesswathaut
+chark_garments
+charli_rozier
+chateaulin54
+chayma.bouchniba
+cherry_girl_tattoo
+christakootin
+christelletressi
+christemmanuelwinn
+christiankolabanza
+christiejawu
+christinemokakando
+christopheberment
+chrisvalentino2018
+chrys_ytb
+chui_habou
+clairegry
+clarenscamille
+clemence.schleifer
+clet_bonheur
+cliniquebravaat.esthetique
+clo_bourgois
+clovisduper
+commandantmendy
+compte.chretiens
+consciencechretienne
+corinne.pochon.33
+couplesfeeling7_
+crexentarnorl
+crookedtowns
+csaba.szekely.goaliecoach
+d.ssss44
+d_o_u_k_e_n
+dabbeatrice
+dada.2k2_
+daillys76
+david.perreira10
+daviddavidisraelite
+de_k.24
+debs_writter_
+decorationecclesia
+dedelfitfun
+delight_abigail
+delyakokou
+denise_adja
+der_grimm_tattoo
+diabschouga
+dilan_fox18
+divineee._
+do_gemima_micaja_aurelie_
+doctor_sherstobitov
+domaine_madinina
+domenech.romane
+dominique_francois_06
+dorotaosuchowska
+dorssaf_brinssi
+dotsekofigeril
+doumabright
+dr_leb_y
+drd_felix
+drzmarion
+ect_girlz
+edguerrero09
+edidolkalunga
+edinelibani
+edithkayisire
+efficace.com_
+elieuwezo
+elikya_k
+elisa.dlr76
+elisa.setanen
+elliot.lrc
+ellora_anaika11
+elmas_donmez_38
+emanuelmavula
+emeliine_richard
+emelyneeeuh
+emna.figuetta
+emrobel
+escapadechampsaurine
+espace_nasema
+essaidez
+etiennecorbier
+evangelisteandyscott
+evangrace07
+evi_dent_inst
+fabienkazadi10
+fabienne_bonneval
+fabrice7622
+fairouzhm.21
+familythekardashian
+federationdedemain
+ferielbeauty_
+fitnesschristians
+floko76
+flynn_fletcher_
+foufa_shop_tunis
+franpar1
+fred_mwamba_marketer
+frede_morgane
+fromagemajeste
+gabidjouachesney
+gabriel_akadiri
+gabvcl
+gael_kikunga
+gaelle_ridira_
+gaelohanga
+gaillard6490
+galata.sarayugruna1905
+gauthieer.smn
+gauthier.kanga
+gbongueangenor
+gedeon_ngiola_officiel
+gedeonwilondja
+ghali
+ghar_el_melh_outdoors
+giscardmwaluka
+globalenglishcampu
+gloire.nzita
+gloriekonde
+gorbejhamza
+gospeledicao.multimidia
+grand.quevilly.fc
+grumpy.fox
+guigui_bs_
+guillotblandine
+gulf_historic
+gwendolink.custom
+h_bibeke
+haa.nou
+hair_bri
+hamza_hachana
+hannahbakersdiary
+haristoteolivera
+harleyy_leilyfer_99
+havit_tattooer
+hayatimizfutbolhd_
+healthsport_sn
+hejerromdhani
+helena_kbt
+heleneavenel
+helenehuseby
+henock207
+henyeze
+hey_coffee_food
+hf.crea
+hihi88918
+homeby__julie
+horus_community
+hotandsexyanime
+hugzy7
+iam_kayone
+iamandrestv
+iamdatiche
+ianouuuuuu
+ibandambenga
+iiam_grace
+ilyas.bendidi
+immen__mayassa
+immigrationtv
+independantmaispasseul
+influencer_fanpage
+ingenium_univ
+insta__user_0090
+islembouhalleb312
+isma_labrigade
+ismiarsln111
+issamfssili
+issou5
+itskhateb
+iwill_triathlon_coaching
+jabberwock_99
+jaden.jason
+jakob.gr.art
+jasn6129
+jason._kel9
+jawher_ben_aicha
+jaytattoo_1
+jeanjoseph.lys
+jeanmichelpochiero
+jenni_ngoma
+jeremiedukinks
+jessicamakieleka
+jguegs
+jha.timal
+jhrd._
+jiny_maude
+jkoffi1086
+jlaaasii_ghoofrane
+jmaumenee
+jmeistad_impact
+john_officiel_mk
+johnkalala6
+johnlamessi_
+jospintshilay
+josuecelestinkaswende
+jpsinte
+judkisilunga
+juliedlt_
+juliekangamina
+juliematabaro
+juliette.dabadiedelurbe
+junior_mbock
+juniorlingabo
+jvthermique
+kabamba899
+kaluyoyiko
+kamir.khaldi
+kaori_ink_tattoo
+karokaro2507
+karoui_mondher
+kartellmusic
+kaskak13
+kathpilou
+kathy_fitchick
+katresor0
+kazaditharcisse
+ketsia__m
+kevinhermanii
+kimberly.dnt
+kinga_caleb
+koffi2727
+konystart
+kouamesalome82
+krissi.ngoua.00
+kyrianngaze
+la_cantine_du_chateau
+la_french_nutrition_
+la_victeam_triathlon
+labelleivianegmail.com5669
+laboratoires_nihel
+ladouceheurebyemmanuelle
+lady_wooff
+laetiandree
+lagrenb
+laparolemeguide
+larose.ttt
+laswedrania
+laurencegsamper
+laurent973.g12
+lauriane.babingui
+laworefelix_
+le_geournal
+leartiste.tattoo
+legentilkamuletegmail.com5
+legrandbaby
+lejoyeuxcollectif_darnetal
+les_delices_de_steph_
+les_gourmandises_des_loulous
+leshommespublics
+lesmasquestombent7
+lieseeunice
+lifio_05
+lindsay_liam_cbl
+lino.1501
+littlechief.tattooer
+littlenicktattoo
+lizie_lilirose
+lmrabettunis
+lolandnews
+longomoleondres7
+lonnieb3y3798383
+loulettedumollard
+lucie.zds_couture
+luckystrike.sgh
+ludismile76
+lyna_moussous08
+m_souill
+m_wali_k
+ma_pnnt
+madelineead
+madintri
+maelystrct
+maglieco
+magnificensse
+mahuclocharlestossi
+maiko_of_the_street
+maissa1223
+maiyackout_
+make_up_parfait_
+malicka_janelle
+malvoisinjuliana
+mamane923
+mamydou_st
+manoka.dieumerci
+manzel_jahqueen
+mardoche_lundoluka
+margot.bertr
+mariarosariaroccardi
+marie_k_you
+mariem_ben_haj_ali
+mariem_sakliii
+mariemdabbegh_fans
+marina.perexra_
+markcavendish
+maroumaferchichi
+martinezkals
+marvelpostt
+marwane_bel_hajj7
+maryemmm_lamloum
+master_yero
+mathieumarcmichel
+maxime_madeira
+maximetorres1
+mayadlsol
+mayssa_bahri
+mayssajouahri
+me_roselande
+mebrek_imad
+medznic
+melanie_de_la_gwada
+meleek_ben_yahya_
+merlyjuniortoure
+mervanyedek33
+merveilletrosse
+mhd_76000
+milambocingi
+milie_dela
+miss.vvd
+mlkebyta
+mmesignature
+modalisa.1
+modeweltmuenchen
+mohammedxj77
+mohan13058
+moise.mananga
+mokolangoroemi
+monarchadvisorygroup
+monika_sinn
+monsterdam_apparel
+montormou
+mraiponce_18
+mrs_salima
+mrsheridanielle
+muhammet_.948
+mulongojojo
+munkambagladis
+mutuelle_de_poitiers_rouen
+mwahertn
+mxryxm_lssd
+my360room
+nadine_kabamba_tshilumba
+nadinetouzet
+nafioudavs
+nancymv668
+naomiegoma
+naomiemeta9
+nass76z
+nathan_legendre
+nathoo915
+nessrinesaidani
+niansidani
+nicolas_rongier
+nicolelubigho
+nks.sed
+noemi_8549
+noireinkfrance
+nono76271
+noromaor
+nouhe_lamouchi
 
-### 🔹 Niveau 1 (informations générales sur le post)
-
-* **`post_id`** : identifiant interne dans ta base de données (ici 31).
-* **`caption`** : texte publié avec la photo/vidéo (description du post).
-* **`hashtags`** : liste des hashtags utilisés (ici vide).
-* **`created_at`** : date de création de l’entrée dans ta base.
-* **`updated_at`** : dernière mise à jour dans ta base.
-* **`shortcode`** : identifiant unique du post sur Instagram (utile pour créer l’URL publique : `https://www.instagram.com/p/{shortcode}/`).
-* **`media_type`** : type du média → `"photo"`, `"video"`, `"carousel"`. Ici, c’est une photo.
-* **`media_url`** : URL de l’image principale en haute résolution.
-* **`thumbnail_url`** : version réduite (miniature) de l’image.
-* **`likes_count`** : nombre de likes.
-* **`comments_count`** : nombre de commentaires.
-* **`location`** : lieu du post (ici `null` → pas de localisation ajoutée).
-* **`mentions`** : liste des personnes mentionnées avec `@` (ici vide).
-* **`is_video`** : booléen indiquant si le post est une vidéo.
-* **`video_duration`** : durée si c’est une vidéo (ici `null`).
-* **`children`** : utilisé pour les carrousels (plusieurs photos/vidéos dans le même post). Ici vide.
-* **`has_detailed_info`** : indique si Instagram a fourni plus de détails (ici `false`).
-* **`posted_at`** : date/heure réelle de la publication sur Instagram (timezone incluse).
-* **`instagram_id`** : identifiant de l’utilisateur qui a posté (ici 1826820403).
-* **`json`** : contient la réponse brute d’Instagram (toutes les métadonnées détaillées).
-
----
-
-### 🔹 Dans le champ `json` (réponse Instagram brute)
-
-* **`id`** et **`pk`** : identifiants uniques du post.
-* **`code`** : encore le `shortcode` du post.
-* **`link`** : champ obsolète (souvent `null`).
-* **`user`** : informations sur l’auteur du post :
-
-  * `id`, `pk` : identifiant utilisateur.
-  * `username` : pseudo Instagram.
-  * `full_name` : nom complet affiché.
-  * `is_private` : si le compte est privé ou non.
-  * `is_verified` : si c’est un compte vérifié.
-  * `profile_pic_url` : photo de profil.
-  * `friendship_status` : statut par rapport à ton compte (suivi, meilleur ami, etc.).
-* **`owner`** : similaire à `user` → propriétaire du post.
-* **`caption`** : le texte (avec un `pk` pour l’ID du commentaire/caption).
-* **`created_at`** (dans `caption`) : timestamp de la publication du texte.
-* **`usertags`** : utilisateurs identifiés sur la photo (ici, Marianne).
-* **`has_liked`** : si ton compte a aimé le post.
-* **`like_count`** : nombre de likes.
-* **`comment_count`** : nombre de commentaires.
-* **`top_likers`** : liste de quelques personnes ayant liké.
-* **`media_type`** : type du média (1 = photo, 2 = vidéo, 8 = carrousel).
-* **`product_type`** : catégorie de contenu (ici `"feed"`, donc une publication normale).
-* **`original_width` / `original_height`** : dimensions de l’image.
-* **`image_versions2`** : toutes les versions de l’image en différentes tailles (1080x1080, 640x640, etc.).
-* **`photo_of_you`** : indique si toi (l’utilisateur qui a collecté) est identifié sur la photo.
-* **`__typename`** : type de l’objet dans le graphe Instagram (`XDTMediaDict`).
-
----
-
-👉 Donc en résumé :
-
-* Les champs du **niveau 1** sont ceux que **toi** tu as choisis de stocker dans ta table (`post_id`, `caption`, `media_url`, etc.).
-* Le champ **`json`** contient la **réponse brute d’Instagram** → énormément d’informations supplémentaires (utiles pour le ML, comme les `usertags`, `top_likers`, dimensions, etc.).
-
----
-
-Veux-tu que je te fasse un **schéma visuel (arbre JSON)** pour bien voir la hiérarchie des champs (post → user → caption → images, etc.) ?

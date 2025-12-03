@@ -10,7 +10,7 @@ import { ScoringService } from '../../services/scoring.service';
     <div class="scoring-container">
       <div class="page-header">
         <h1 class="page-title">Scoring Individuel</h1>
-        <p class="page-subtitle">Calculez le score d'un utilisateur Instagram</p>
+        <p class="page-subtitle">Calculez le score d'un utilisateur Instagram, les resultats sont sur 100</p>
       </div>
 
       <div class="form-card">
@@ -81,10 +81,10 @@ import { ScoringService } from '../../services/scoring.service';
               <div class="score-item">
                 <div class="score-header">
                   <span class="score-name">{{ score.name }}</span>
-                  <span class="score-value">{{ score.value | number:'1.2-2' }}</span>
+                  <span class="score-value">{{ score.value * 100 | number:'1.2-2' }}</span>
                 </div>
                 <div class="score-bar">
-                  <div class="score-fill" [style.width.%]="score.value * 10" [class]="getScoreColor(score.value)"></div>
+                  <div class="score-fill" [style.width.%]="score.value * 100" [class]="getScoreColor(score.value)"></div>
                 </div>
               </div>
             }
