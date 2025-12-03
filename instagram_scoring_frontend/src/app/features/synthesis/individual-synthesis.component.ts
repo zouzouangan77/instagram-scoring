@@ -26,7 +26,11 @@ import { IndividualSynthesisRequest, UserDataInput } from '../../models/api.mode
 
           <div class="form-group">
             <label class="form-label">Ville cible</label>
-            <input type="text" formControlName="targetCity" class="form-input" placeholder="rouen">
+            <select formControlName="targetCity" class="form-input">
+              <option value="rouen">Rouen</option>
+              <option value="le_havre">Le Havre</option>
+              <option value="toulouse">Toulouse</option>
+            </select>
           </div>
 
           <div class="form-actions">

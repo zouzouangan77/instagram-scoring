@@ -34,7 +34,11 @@ import { UserDataInput } from '../../models/api.models';
 
             <div class="field">
               <label class="label">Ville cible</label>
-              <input type="text" [(ngModel)]="targetCity" class="input" placeholder="rouen">
+              <select [(ngModel)]="targetCity" class="input">
+                <option value="rouen">Rouen</option>
+                <option value="le_havre">Le Havre</option>
+                <option value="toulouse">Toulouse</option>
+              </select>
             </div>
 
             <button class="btn-primary" (click)="submitManual()" [disabled]="loading()">
@@ -66,7 +70,11 @@ import { UserDataInput } from '../../models/api.models';
 
             <div class="field">
               <label class="label">Ville cible</label>
-              <input type="text" [(ngModel)]="targetCity" class="input" placeholder="rouen">
+              <select [(ngModel)]="targetCity" class="input">
+                <option value="rouen">Rouen</option>
+                <option value="le_havre">Le Havre</option>
+                <option value="toulouse">Toulouse</option>
+              </select>
             </div>
 
             <button class="btn-primary" (click)="submitDB()" [disabled]="loading()">
