@@ -33,9 +33,24 @@ export const routes: Routes = [
   },
   {
     path: 'synthesis',
+    redirectTo: 'synthesis/individual',
+    pathMatch: 'full',
+  },
+  {
+    path: 'synthesis/individual',  // ✅ Corrigé
     loadComponent: () =>
-      import('./features/synthesis/synthesis.component').then((m) => m.SynthesisComponent),
-    title: 'Synthèse Évangélisation - Instagram Scoring',
+      import('./features/synthesis/individual-synthesis.component').then(
+        (m) => m.IndividualSynthesisComponent
+      ),
+    title: 'Synthèse Individuelle - Instagram Scoring',
+  },
+  {
+    path: 'synthesis/batch',  // ✅ Corrigé
+    loadComponent: () =>
+      import('./features/synthesis/batch-synthesis.component').then(
+        (m) => m.BatchSynthesisComponent
+      ),
+    title: 'Synthèse Batch - Instagram Scoring',
   },
   {
     path: 'monitoring',
