@@ -1,6 +1,7 @@
-import { Component, signal ,ChangeDetectionStrategy} from '@angular/core';
+import { Component, signal, ChangeDetectionStrategy, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { MonitoringService } from '../../services/monitoring.service';
+import { AuthService } from '../../services/auth.service';
 
 @Component({
   selector: 'app-header',
@@ -31,18 +32,58 @@ import { MonitoringService } from '../../services/monitoring.service';
             </svg>
           </button>
 
-          <!-- User Menu -->
-          <div class="user-menu">
-            <div class="user-avatar">
-              <svg class="icon" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  stroke-width="2"
-                  d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"
-                />
+          <!-- User Menu with Dropdown -->
+          <div class="user-menu-container">
+            <button 
+              class="user-menu"
+              (click)="toggleUserMenu()"
+              title="Menu utilisateur">
+              <div class="user-avatar">
+                <svg class="icon" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    stroke-width="2"
+                    d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"
+                  />
+                </svg>
+              </div>
+              @if (currentUser()) {
+                <div class="user-info">
+                  <span class="user-name">{{ currentUser()?.username }}</span>
+                  <span class="user-role">{{ currentUser()?.role }}</span>
+                </div>
+              }
+              <svg class="chevron-icon" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
               </svg>
-            </div>
+            </button>
+
+            <!-- Dropdown Menu -->
+            @if (showUserMenu()) {
+              <div class="dropdown-menu" [class.show]="showUserMenu()">
+                <div class="dropdown-header">
+                  <div class="dropdown-user-info">
+                    <span class="dropdown-username">{{ currentUser()?.username }}</span>
+                    <span class="dropdown-email">{{ currentUser()?.email }}</span>
+                  </div>
+                </div>
+                
+                <div class="dropdown-divider"></div>
+                
+                <button class="dropdown-item" (click)="logout()">
+                  <svg class="dropdown-icon" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      stroke-width="2"
+                      d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"
+                    />
+                  </svg>
+                  <span>Déconnexion</span>
+                </button>
+              </div>
+            }
           </div>
         </div>
       </div>
@@ -113,29 +154,111 @@ import { MonitoringService } from '../../services/monitoring.service';
       @apply w-6 h-6 text-slate-600;
     }
 
+    /* User Menu Styles */
+    .user-menu-container {
+      @apply relative;
+    }
+
     .user-menu {
-      @apply flex items-center gap-3 cursor-pointer;
+      @apply flex items-center gap-3 cursor-pointer px-3 py-2 rounded-lg
+             hover:bg-slate-50 transition-colors;
     }
 
     .user-avatar {
       @apply w-10 h-10 rounded-full bg-gradient-to-br from-blue-500 to-cyan-500
-             flex items-center justify-center;
+             flex items-center justify-center flex-shrink-0;
     }
 
     .user-avatar .icon {
       @apply text-white w-6 h-6;
     }
+
+    .user-info {
+      @apply flex flex-col items-start;
+    }
+
+    .user-name {
+      @apply text-sm font-semibold text-slate-800;
+    }
+
+    .user-role {
+      @apply text-xs text-slate-500 capitalize;
+    }
+
+    .chevron-icon {
+      @apply w-4 h-4 text-slate-400 transition-transform;
+    }
+
+    .dropdown-menu {
+      @apply absolute right-0 mt-2 w-64 bg-white rounded-lg shadow-lg border border-slate-200
+          py-2 z-50 opacity-0 translate-y-2 transition-all duration-200 ease-out;
+    }
+
+:host ::ng-deep .dropdown-menu.show {
+  @apply opacity-100 translate-y-0;
+}
+
+    .dropdown-header {
+      @apply px-4 py-3;
+    }
+
+    .dropdown-user-info {
+      @apply flex flex-col;
+    }
+
+    .dropdown-username {
+      @apply text-sm font-semibold text-slate-800;
+    }
+
+    .dropdown-email {
+      @apply text-xs text-slate-500 mt-0.5;
+    }
+
+    .dropdown-divider {
+      @apply border-t border-slate-200 my-2;
+    }
+
+    .dropdown-item {
+      @apply w-full flex items-center gap-3 px-4 py-2.5 text-sm text-slate-700
+             hover:bg-slate-50 transition-colors cursor-pointer;
+    }
+
+    .dropdown-item:hover {
+      @apply text-red-600;
+    }
+
+    .dropdown-icon {
+      @apply w-5 h-5;
+    }
   `,
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class HeaderComponent {
+  private monitoringService = inject(MonitoringService);
+  private authService = inject(AuthService);
+
   pageTitle = signal('Dashboard');
   healthStatus = signal<'healthy' | 'warning' | 'error'>('healthy');
   healthStatusText = signal('System Healthy');
+  showUserMenu = signal(false);
+  currentUser = signal(this.authService.getCurrentUser());
 
-  constructor(private monitoringService: MonitoringService) {
+  constructor() {
     this.checkHealth();
-    //setInterval(() => this.checkHealth(), 30000);
+    
+    // S'abonner aux changements d'utilisateur
+    this.authService.currentUser$.subscribe(user => {
+      this.currentUser.set(user);
+    });
+  }
+
+  toggleUserMenu() {
+    this.showUserMenu.update(show => !show);
+  }
+
+  logout() {
+    this.showUserMenu.set(false);
+    this.authService.logout();
   }
 
   private checkHealth() {

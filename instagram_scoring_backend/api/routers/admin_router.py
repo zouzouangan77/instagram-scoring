@@ -296,23 +296,55 @@ async def get_system_status():
         raise HTTPException(status_code=500, detail=f"Erreur lors de la récupération: {str(e)}")
 
 
-@router.get("/maintenance/status", response_model=dict,
-            summary="Status du mode maintenance")
-async def get_maintenance_status():
-    """Récupère le statut actuel du mode maintenance."""
+@router.post("/maintenance/mode", response_model=dict,
+             summary="Activer/Désactiver le mode maintenance")
+async def toggle_maintenance_mode(
+    request: MaintenanceModeRequest,
+    admin_auth: bool = Header(None, include_in_schema=False)
+):
+    """
+    Active ou désactive le mode maintenance.
+    
+    En mode maintenance, toutes les routes API (sauf admin et health) 
+    retourneront une erreur 503 Service Unavailable.
+    
+    Args:
+        request: Requête avec enabled (bool) et message optionnel
+        
+    Returns:
+        Status du mode maintenance après modification
+    """
     try:
         from src.utils.maintenance_manager import maintenance_manager
         
+        if request.enabled:
+            # Activer le mode maintenance
+            maintenance_manager.enable(
+                message=request.message,
+                enabled_by="admin"  # TODO: récupérer l'utilisateur authentifié
+            )
+            logger.warning(f"🚧 Mode maintenance ACTIVÉ: {request.message or 'Aucun message'}")
+        else:
+            # Désactiver le mode maintenance
+            maintenance_manager.disable()
+            logger.warning("✅ Mode maintenance DÉSACTIVÉ")
+        
+        # Récupérer le nouveau status
         status = maintenance_manager.get_status()
         
         return {
+            'success': True,
             'maintenance': status,
             'timestamp': datetime.now().isoformat()
         }
         
     except Exception as e:
-        logger.error(f"Erreur status maintenance: {str(e)}", exc_info=True)
-        raise HTTPException(status_code=500, detail=f"Erreur lors de la récupération: {str(e)}")
+        logger.error(f"Erreur toggle maintenance: {str(e)}", exc_info=True)
+        raise HTTPException(
+            status_code=500, 
+            detail=f"Erreur lors du changement de mode: {str(e)}"
+        )
+
 
 @router.get("/maintenance/status", response_model=dict,
             summary="Status du mode maintenance")

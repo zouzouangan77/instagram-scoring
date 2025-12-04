@@ -66,13 +66,13 @@ import { AdminService } from '../../services/admin.service';
             <div class="flex gap-3 mb-4">
               <button 
                 class="btn-action btn-danger" 
-                (click)="toggleMaintenance(true)"
+                (click)="enableMaintenance()"
                 [disabled]="isMaintenanceEnabled()">
                 🚧 Activer Maintenance
               </button>
               <button 
                 class="btn-action btn-success" 
-                (click)="toggleMaintenance(false)"
+                (click)="disableMaintenance()"
                 [disabled]="!isMaintenanceEnabled()">
                 ✅ Désactiver Maintenance
               </button>
@@ -277,22 +277,27 @@ export class AdminComponent {
     });
   }
 
-  toggleMaintenance(enable: boolean) {
-    const message = enable && this.maintenanceMessage.trim() 
-      ? this.maintenanceMessage.trim() 
-      : undefined;
+  enableMaintenance() {
+    console.log('🔴 enableMaintenance() called');
+    const message = this.maintenanceMessage.trim() || undefined;
     
-    this.adminService.toggleMaintenanceMode(enable, message).subscribe({
+    this.adminService.toggleMaintenanceMode(true, message).subscribe({
       next: (res) => {
-        this.showMessage(
-          enable 
-            ? '🚧 Mode maintenance ACTIVÉ' 
-            : '✅ Mode maintenance DÉSACTIVÉ'
-        );
+        this.showMessage('🚧 Mode maintenance ACTIVÉ');
         this.maintenanceStatus.set(res);
-        if (!enable) {
-          this.maintenanceMessage = '';
-        }
+      },
+      error: (err) => this.showError(err.message),
+    });
+  }
+
+  disableMaintenance() {
+    console.log('🟢 disableMaintenance() called');
+    
+    this.adminService.toggleMaintenanceMode(false).subscribe({
+      next: (res) => {
+        this.showMessage('✅ Mode maintenance DÉSACTIVÉ');
+        this.maintenanceStatus.set(res);
+        this.maintenanceMessage = '';
       },
       error: (err) => this.showError(err.message),
     });
