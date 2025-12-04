@@ -135,7 +135,7 @@ export class HeaderComponent {
 
   constructor(private monitoringService: MonitoringService) {
     this.checkHealth();
-    setInterval(() => this.checkHealth(), 30000);
+    //setInterval(() => this.checkHealth(), 30000);
   }
 
   private checkHealth() {

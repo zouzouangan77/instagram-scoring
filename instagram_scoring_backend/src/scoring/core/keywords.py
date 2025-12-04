@@ -1260,7 +1260,8 @@ class CityIndicators:
                 compiled[key] = patterns
 
             # Stockage des hashtags en set pour lookup rapide
-            compiled['hashtags_set'] = set([h.lstrip('#').lower() for h in city_data.get('hashtags', [])])
+            hashtags_raw = city_data.get('hashtags', [])
+            compiled['hashtags_set'] = set(h.lstrip('#').lower() for h in hashtags_raw)
             cls._compiled_patterns[city_name] = compiled
 
         cls._initialized = True

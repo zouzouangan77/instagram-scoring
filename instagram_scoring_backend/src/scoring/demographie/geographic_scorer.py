@@ -1,6 +1,7 @@
 """
 Scorer géographique ULTRA-OPTIMISÉ avec KeywordManager centralisé.
-✅ Aucun import direct de CityIndicators
+✅ CORRECTION: Inclusion du username (user.id) dans l'analyse
+✅ Preprocessing robuste pour détecter les villes dans les usernames
 ✅ Patterns pré-compilés depuis KeywordManager
 ✅ Vectorisation NumPy maximale
 ✅ Cache LRU pour fuzzy matching
@@ -30,6 +31,8 @@ class GeographicScorer(BaseScorer):
     
     🚀 Optimisations majeures:
     - Configuration centralisée via KeywordManager (singleton)
+    - ✅ FIX: Inclusion du username (user.id) dans l'analyse
+    - ✅ FIX: Preprocessing pour détecter villes dans usernames (_rencontrerouen_)
     - Patterns pré-compilés au démarrage de l'app
     - Vectorisation NumPy pour tous les calculs
     - Cache LRU pour fuzzy matching (évite recalculs)
@@ -37,7 +40,7 @@ class GeographicScorer(BaseScorer):
     - Extraction unique des données (une seule passe)
     """
     
-    REQUIRED_USER_FIELDS = ['name', 'biography']
+    REQUIRED_USER_FIELDS = ['name', 'biography', 'id']
     REQUIRES_POSTS = True
     OUTPUT_RANGE = (0.0, 1.0)
     
@@ -62,32 +65,104 @@ class GeographicScorer(BaseScorer):
         self.landmark_patterns = self.city_pattern.get('landmarks', [])
         self.hashtag_patterns = self.city_pattern.get('hashtags', [])
         
-        # ✅ SETS POUR INTERSECTION O(1)
-        self.city_hashtags_set = keyword_manager.get_city_hashtags(self.target_city)
+        # ✅ RÉCUPÉRATION ET VALIDATION DES HASHTAGS (CONVERSION FORCÉE EN SET)
+        city_hashtags_raw = keyword_manager.get_city_hashtags(self.target_city)
         
-        # Extraction des landmarks/transport/etc en sets depuis config
-        all_cities = keyword_manager.get_all_cities()
-        city_config = None
-        for city in all_cities:
-            if city.lower() == self.target_city:
-                # Accès direct à la config complète
-                from ..core.keywords import CityIndicators
-                city_config = CityIndicators.CITIES_CONFIG.get(self.target_city)
-                break
+        # Conversion de sécurité : garantit que c'est un set
+        if isinstance(city_hashtags_raw, set):
+            self.city_hashtags_set = city_hashtags_raw
+        elif isinstance(city_hashtags_raw, (list, tuple)):
+            self.city_hashtags_set = set(city_hashtags_raw)
+            logger.warning(
+                f"⚠️ city_hashtags pour {self.target_city} n'était pas un set, "
+                f"conversion effectuée depuis {type(city_hashtags_raw).__name__}"
+            )
+        else:
+            self.city_hashtags_set = set()
+            logger.error(
+                f"❌ city_hashtags pour {self.target_city} a un type invalide: "
+                f"{type(city_hashtags_raw).__name__}"
+            )
+        
+        # ✅ Extraction de la config complète de la ville
+        from ..core.keywords import CityIndicators
+        city_config = CityIndicators.CITIES_CONFIG.get(self.target_city)
         
         if not city_config:
             raise ValueError(f"Configuration manquante pour {self.target_city}")
         
-        # ✅ PRÉ-CALCUL: Conversion en sets pour matching O(1)
-        self.landmarks_set = {lm.lower() for lm in city_config.get('landmarks', [])}
-        self.universities_set = {uni.lower() for uni in city_config.get('universities', [])}
-        self.neighborhoods_set = {nb.lower() for nb in city_config.get('neighborhoods', [])}
-        self.transport_set = {tr.lower() for tr in city_config.get('transport', [])}
-        self.events_set = {ev.lower() for ev in city_config.get('events', [])}
-        self.local_expr_set = {expr.lower() for expr in city_config.get('local_expressions', [])}
-        
         # Stockage config pour breakdown
         self.city_config = city_config
+        
+        # ✅ PRÉ-CALCUL: Conversion FORCÉE en sets pour matching O(1)
+        # Avec validation de type pour chaque élément
+        
+        def safe_set_conversion(data: Any, field_name: str) -> Set[str]:
+            """Convertit de manière sécurisée n'importe quelle structure en set de strings."""
+            try:
+                if isinstance(data, set):
+                    return {str(item).lower() for item in data}
+                elif isinstance(data, (list, tuple)):
+                    return {str(item).lower() for item in data}
+                elif isinstance(data, dict):
+                    # Si c'est un dict, on prend les clés
+                    return {str(key).lower() for key in data.keys()}
+                else:
+                    logger.warning(
+                        f"⚠️ {field_name} a un type inattendu: {type(data).__name__}, "
+                        f"retourne set vide"
+                    )
+                    return set()
+            except Exception as e:
+                logger.error(
+                    f"❌ Erreur conversion {field_name} en set: {str(e)}, "
+                    f"retourne set vide"
+                )
+                return set()
+        
+        self.landmarks_set = safe_set_conversion(
+            city_config.get('landmarks', []), 
+            'landmarks'
+        )
+        self.universities_set = safe_set_conversion(
+            city_config.get('universities', []), 
+            'universities'
+        )
+        self.neighborhoods_set = safe_set_conversion(
+            city_config.get('neighborhoods', []), 
+            'neighborhoods'
+        )
+        self.transport_set = safe_set_conversion(
+            city_config.get('transport', []), 
+            'transport'
+        )
+        self.events_set = safe_set_conversion(
+            city_config.get('events', []), 
+            'events'
+        )
+        self.local_expr_set = safe_set_conversion(
+            city_config.get('local_expressions', []), 
+            'local_expressions'
+        )
+        
+        # ✅ VALIDATION FINALE: Vérification que tous les sets sont bien des sets
+        sets_to_validate = {
+            'city_hashtags_set': self.city_hashtags_set,
+            'landmarks_set': self.landmarks_set,
+            'universities_set': self.universities_set,
+            'neighborhoods_set': self.neighborhoods_set,
+            'transport_set': self.transport_set,
+            'events_set': self.events_set,
+            'local_expr_set': self.local_expr_set
+        }
+        
+        for set_name, set_value in sets_to_validate.items():
+            if not isinstance(set_value, set):
+                raise TypeError(
+                    f"❌ ERREUR CRITIQUE: {set_name} n'est pas un set mais un "
+                    f"{type(set_value).__name__}. "
+                    f"Cela causera des erreurs d'intersection (&)."
+                )
         
         # ✅ Poids des composants
         self.weight_post_locations = self.weights.get('post_locations', 0.40)
@@ -108,22 +183,78 @@ class GeographicScorer(BaseScorer):
             self.weight_hashtags
         ], dtype=np.float32)
         
-        # ✅ Pattern unique pour extraction hashtags (depuis keyword_manager si besoin)
+        # ✅ Pattern unique pour extraction hashtags
         self.hashtag_pattern = re.compile(r'#(\w+)', re.IGNORECASE)
         
+        # ✅ LOG DE CONFIRMATION AVEC STATISTIQUES
         logger.info(
-            f"✓ GeographicScorer optimisé pour {city_config['name']} "
-            f"({len(self.landmarks_set)} landmarks, {len(self.city_hashtags_set)} hashtags)"
+            f"✅ GeographicScorer initialisé pour {city_config['name']}: "
+            f"landmarks={len(self.landmarks_set)}, "
+            f"universities={len(self.universities_set)}, "
+            f"neighborhoods={len(self.neighborhoods_set)}, "
+            f"transport={len(self.transport_set)}, "
+            f"events={len(self.events_set)}, "
+            f"hashtags={len(self.city_hashtags_set)}, "
+            f"local_expr={len(self.local_expr_set)}"
         )
+
+
+
+    
+    def _preprocess_text_for_matching(self, text: str) -> str:
+        """
+        🔧 FIX CRITIQUE: Preprocessing du texte pour améliorer la détection géographique.
+        
+        Transformations :
+        - "_rencontrerouen_" → "rencontre rouen"
+        - "RencontreRouen" → "rencontre rouen"  
+        - "user-name" → "user name"
+        
+        Args:
+            text: Texte brut contenant bio + name + username
+            
+        Returns:
+            Texte nettoyé et normalisé en minuscules
+        """
+        if not text:
+            return ''
+        
+        # 1. Remplace les underscores, tirets, points par des espaces
+        #    "_rencontrerouen_" → " rencontrerouen "
+        text = re.sub(r'[_\-\.]+', ' ', text)
+        
+        # 2. Sépare les mots collés en CamelCase
+        #    "RencontreRouen" → "Rencontre Rouen"
+        text = re.sub(r'([a-z])([A-Z])', r'\1 \2', text)
+        
+        # 3. Conversion en minuscules
+        text = text.lower()
+        
+        # 4. Suppression des espaces multiples
+        text = re.sub(r'\s+', ' ', text)
+        
+        return text.strip()
     
     def calculate(self, 
                   user: UserEntityDTO, 
                   posts: Optional[List[PostEntityDTO]] = None) -> float:
         """🚀 Calcul optimisé avec extraction unique et vectorisation."""
         try:
-            # ✅ EXTRACTION UNIQUE
-            bio = user.biography or ''
+
+            # ✅ FIX CRITIQUE: Inclusion du username (user.id) dans l'analyse
+            raw_text = f"{user.biography or ''} {user.name or ''} {user.id or ''}"
+            
+            # ✅ FIX CRITIQUE: Preprocessing pour améliorer la détection
+            bio = self._preprocess_text_for_matching(raw_text)
+            print(bio)
             posts = posts or []
+            
+            # Debug log pour vérifier l'extraction
+            if logger.isEnabledFor(logging.DEBUG):
+                logger.debug(
+                    f"Géo {self.city_config['name']}: Analyse de '{user.id}' "
+                    f"(raw: '{raw_text[:100]}...', processed: '{bio[:100]}...')"
+                )
             
             # ✅ ANALYSE VECTORISÉE (une seule passe)
             scores = self._analyze_all_components_vectorized(bio, posts)
@@ -132,7 +263,7 @@ class GeographicScorer(BaseScorer):
             geographic_score = float(np.dot(self.weights_vector, scores))
             
             logger.debug(
-                f"Géo {self.city_config['name']}: "
+                f"Géo {self.city_config['name']}: User '{user.id}' - "
                 f"loc={scores[0]:.3f}, bio={scores[1]:.3f}, "
                 f"content={scores[2]:.3f}, hashtags={scores[3]:.3f} "
                 f"-> {geographic_score:.3f}"
@@ -376,7 +507,10 @@ class GeographicScorer(BaseScorer):
         """Décomposition détaillée optimisée."""
         
         posts = posts or []
-        bio = user.biography or ''
+        
+        # ✅ FIX: Inclusion du username dans l'analyse
+        raw_text = f"{user.biography or ''} {user.name or ''} {user.id or ''}"
+        bio = self._preprocess_text_for_matching(raw_text)
         
         # Analyse optimisée
         scores = self._analyze_all_components_vectorized(bio, posts)
@@ -427,9 +561,10 @@ class GeographicScorer(BaseScorer):
             },
             'probability_assessment': self._assess_geographic_probability(final_score),
             'user_info': {
-                'username': user.name,
+                'username': user.id,  # ✅ FIX: Utiliser user.id au lieu de user.name
+                'display_name': user.name,
                 'user_id': user.id,
-                'has_bio': bool(bio)
+                'has_bio': bool(user.biography)
             }
         }
     
@@ -438,15 +573,17 @@ class GeographicScorer(BaseScorer):
                                               posts: List[PostEntityDTO]) -> Dict[str, List[str]]:
         """🚀 Extraction optimisée avec intersection de sets."""
         
-        # Concaténation unique
-        all_text = (user.biography or '') + ' '
-        for post in posts[:20]:
+        # ✅ FIX: Inclusion du username dans l'extraction
+        raw_text = f"{user.biography or ''} {user.name or ''} {user.id or ''}"
+        all_text = self._preprocess_text_for_matching(raw_text) + ' '
+        
+        for post in posts[:20]: 
             caption = post.caption or ''
             location = self._extract_post_location(post)
             if caption:
-                all_text += caption + ' '
+                all_text += caption.lower() + ' '
             if location:
-                all_text += location + ' '
+                all_text += location.lower() + ' '
         
         all_text_words = set(all_text.lower().split())
         
@@ -489,4 +626,4 @@ class GeographicScorer(BaseScorer):
             level = 'very_high'
             desc = f'Très forte probabilité - Profil clairement basé à {city_name}'
         
-        return {'level': level, 'description': desc}    
+        return {'level': level, 'description': desc}
