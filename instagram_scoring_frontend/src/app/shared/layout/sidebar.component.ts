@@ -1,6 +1,7 @@
-import { Component, signal,ChangeDetectionStrategy } from '@angular/core';
+import { Component, signal,ChangeDetectionStrategy,inject,computed } from '@angular/core';
 import { RouterLink, RouterLinkActive } from '@angular/router';
 import { CommonModule } from '@angular/common';
+import { AuthService } from '../../services/auth.service';
 
 interface NavItem {
   label: string;
@@ -33,9 +34,9 @@ interface NavItem {
           <h1 class="logo-text">Instagram Scoring</h1>
         </div>
       </div>
-
+       
       <nav class="nav-menu">
-        @for (item of navItems(); track item.path) {
+        @for (item of visibleNavItems(); track item.path) {
           <div class="nav-item-wrapper">
             <a
               [routerLink]="item.path"
@@ -137,6 +138,12 @@ interface NavItem {
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class SidebarComponent {
+
+  private authService = inject(AuthService);
+  isAdmin = computed(() => {
+    const user = this.authService.getCurrentUser();
+    return user?.role === 'admin';
+  });
   navItems = signal<NavItem[]>([
     {
       label: 'Dashboard',
@@ -172,4 +179,14 @@ export class SidebarComponent {
       icon: 'M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z M15 12a3 3 0 11-6 0 3 3 0 016 0z',
     },
   ]);
+  visibleNavItems = computed(() => {
+    const isAdminUser = this.isAdmin();
+    return this.navItems().filter(item => {
+      // Si c'est l'item Administration, ne l'afficher que si admin
+      if (item.path === '/admin') {
+        return isAdminUser;
+      }
+      return true;
+    });
+  });
 }

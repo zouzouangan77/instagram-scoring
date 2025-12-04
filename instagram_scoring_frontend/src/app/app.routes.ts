@@ -1,6 +1,7 @@
 import { Routes } from '@angular/router';
 import { AuthGuard } from './guards/auth.guard';
 import { GuestGuard } from './guards/guest.guard';
+import { AdminGuard } from './guards/admin.guard'; 
 
 export const routes: Routes = [
   // Routes publiques (sans guard)
@@ -89,7 +90,7 @@ export const routes: Routes = [
     path: 'admin',
     loadComponent: () =>
       import('./features/admin/admin.component').then((m) => m.AdminComponent),
-    canActivate: [AuthGuard],
+    canActivate: [AuthGuard,AdminGuard],
     title: 'Administration - Instagram Scoring',
   },
 
