@@ -11,4 +11,9 @@ try:
 except ImportError:
     PostService = None
 
-__all__ = ['UserService', 'PostService']
+try:
+    from .user_auth_service import UserAuthService
+except ImportError:
+    PostService = None
+
+__all__ = ['UserService', 'PostService', 'UserAuthService']

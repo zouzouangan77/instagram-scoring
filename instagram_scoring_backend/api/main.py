@@ -46,6 +46,24 @@ async def lifespan(app: FastAPI):
     logger.info("🚀 Démarrage de l'API Instagram Scoring...")
 
     try:
+        # 🎯 ÉTAPE 0: Initialisation de l'AuthService
+        logger.info("🔐 Initialisation de l'authentification...")
+        import os
+        from api.service.auth_service import initialize_auth_service
+        
+        secret_key = os.getenv("AUTH_SECRET_KEY", "your-secret-key-change-in-production-min-32-chars")
+        if len(secret_key) < 32:
+            logger.warning("⚠️ SECRET_KEY trop courte, utilisation d'une clé par défaut (à changer en production)")
+            secret_key = "super-secret-key-for-development-only-32chars!"
+        
+        auth_service = initialize_auth_service(
+            secret_key=secret_key,
+            algorithm="HS256",
+            access_token_expire_minutes=30,
+            refresh_token_expire_days=7,
+        )
+        logger.info("✅ AuthService initialisé")
+
         # 🎯 ÉTAPE 1: Initialisation du KeywordManager GLOBAL
         logger.info("📚 Initialisation du KeywordManager...")
         from src.scoring.core.keyword_manager import initialize_keyword_manager
@@ -183,11 +201,16 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# Ajouter le middleware d'authentification
+from api.middleware.auth_middleware import AuthMiddleware
+app.add_middleware(AuthMiddleware)
+
 # Inclusion des routers
-from api.routers import scoring_router, scorers_router, monitoring_router, admin_router, data_router
+from api.routers import scoring_router, scorers_router, monitoring_router, admin_router, data_router, auth_router
 from api.middleware.maintenance_middleware import MaintenanceMiddleware
 
 app.add_middleware(MaintenanceMiddleware)
+app.include_router(auth_router.router, prefix="/api/instagram_scoring/auth", tags=["Authentication"])
 app.include_router(scoring_router.router, prefix="/api/instagram_scoring/scoring", tags=["Scoring"])
 app.include_router(scorers_router.router, prefix="/api/instagram_scoring/scorers", tags=["Scorers"])
 app.include_router(monitoring_router.router, prefix="/api/instagram_scoring/monitoring", tags=["Monitoring"])

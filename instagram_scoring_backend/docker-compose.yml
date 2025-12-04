@@ -97,7 +97,7 @@ services:
       context: .
       dockerfile: Dockerfile
     deploy:
-      replicas: ${CELERY_SCORING_WORKERS:-10}  # 10 workers par défaut
+      replicas: ${CELERY_SCORING_WORKERS:-3}  # 10 workers par défaut
     command: celery -A tasks.celery_scoring_manager worker --loglevel=info --concurrency=4 -Q scoring --max-tasks-per-child=100 -E
     environment:
       # PostgreSQL
@@ -139,7 +139,7 @@ services:
       context: .
       dockerfile: Dockerfile
     deploy:
-      replicas: ${CELERY_FAST_WORKERS:-3}  # 3 workers par défaut
+      replicas: ${CELERY_FAST_WORKERS:-1}  # 3 workers par défaut
     command: celery -A tasks.celery_scoring_manager worker --loglevel=info --concurrency=8 -Q fast --max-tasks-per-child=500 -E
     environment:
       # PostgreSQL

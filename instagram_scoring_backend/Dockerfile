@@ -24,9 +24,13 @@ WORKDIR /app
 # Copier les fichiers de dépendances
 COPY requirements.txt setup.py ./
 
-# Installer les dépendances Python (sans -e . pour l'instant)
-RUN pip install --upgrade pip --root-user-action=ignore && \
-    pip install -r requirements.txt --root-user-action=ignore
+# Installer les dépendances Python
+RUN python -m pip install --no-cache-dir pip==24.3.1 setuptools==75.6.0 wheel==0.45.1 --root-user-action=ignore && \
+    pip install --no-cache-dir \
+        --default-timeout=120 \
+        --retries=5 \
+        -r requirements.txt \
+        --root-user-action=ignore
 
 # Copier le code source de l'application
 COPY --chown=appuser:appuser . .

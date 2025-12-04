@@ -165,9 +165,9 @@ class InstagramDataLoader:
         self.logger.warning(message)
 
     def _load_from_postgresql(self, query: str, db_config: Dict, params: Optional[Tuple] = None) -> List[Dict[str, Any]]:
-        """Charge depuis PostgreSQL"""
+        """Charge depuis PostgreSQL avec autocommit (multi-worker safe)"""
+        conn = None
         try:
-            # ✅ LOG DIAGNOSTIQUE: Afficher la connexion tentée (sans le mot de passe!)
             self.log_info(
                 f"Connexion PostgreSQL - "
                 f"Host: {db_config['host']}:{db_config['port']} "
@@ -182,25 +182,30 @@ class InstagramDataLoader:
                 user=db_config['username'],
                 password=db_config['password'],
                 connect_timeout=self.config.timeout_seconds,
-                #options='-c client_encoding=LATIN1'  # ✅ Support encodage non-UTF8
             )
+            
+            # ✅ AUTOCOMMIT - Essentiel pour l'architecture multi-worker
+            conn.autocommit = True
 
             with conn.cursor(cursor_factory=RealDictCursor) as cursor:
                 cursor.execute(query, params or ())
-                results = cursor.fetchall()
-                datas = [dict(row) for row in results]
+                
+                # Récupérer les résultats si disponibles
+                if cursor.description:
+                    results = cursor.fetchall()
+                    datas = [dict(row) for row in results]
+                else:
+                    datas = []
 
-            conn.close()
-            
-            self.log_info(f"Requête réussie - {len(datas)} résultats")
+            self.log_info(f"✅ Requête réussie - {len(datas)} résultats")
             return datas
 
-        except psycopg2.OperationalError as e:
-            self.log_error(f"Erreur de connexion PostgreSQL: {e}")
-            raise
         except Exception as e:
-            self.log_error(f"Erreur PostgreSQL: {e}")
+            self.log_error(f"❌ Erreur PostgreSQL: {e}")
             raise
+        finally:
+            if conn:
+                conn.close()
 
     def _load_from_sqlite(self, query: str, db_config: Dict, params: Optional[Tuple] = None) -> List[Dict[str, Any]]:
         """Charge depuis SQLite"""
