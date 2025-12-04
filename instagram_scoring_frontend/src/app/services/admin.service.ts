@@ -61,11 +61,15 @@ export class AdminService extends ApiBaseService {
     return this.get('/admin/system/status');
   }
 
-  /**
-   * Toggle maintenance mode
-   */
-  toggleMaintenanceMode(enabled: boolean): Observable<any> {
-    const params = this.buildParams({ enabled });
-    return this.post('/admin/maintenance/mode', {}, params);
+
+  toggleMaintenanceMode(enabled: boolean, message?: string): Observable<any> {
+  return this.post('/admin/maintenance/mode', { 
+    enabled,  
+    message    
+  });
+}
+
+  getMaintenanceStatus(): Observable<any> {
+    return this.get('/admin/maintenance/status');
   }
 }

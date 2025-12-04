@@ -10,12 +10,12 @@ Endpoints:
 - POST /warm-up - Réchauffer le système
 """
 
-from fastapi import APIRouter, HTTPException, Header
+from fastapi import APIRouter, Body, HTTPException, Header
 from typing import Optional
 import logging
 from datetime import datetime
 
-from ..models.admin_model import (CacheOperation, CacheOperationResponse, ConfigUpdateRequest, ConfigUpdateResponse)
+from ..models.admin_model import (CacheOperation, CacheOperationResponse, ConfigUpdateRequest, ConfigUpdateResponse, MaintenanceModeRequest)
 
 logger = logging.getLogger(__name__)
 
@@ -296,23 +296,38 @@ async def get_system_status():
         raise HTTPException(status_code=500, detail=f"Erreur lors de la récupération: {str(e)}")
 
 
-@router.post("/maintenance/mode", response_model=dict,
-             summary="Activer/désactiver le mode maintenance")
-async def toggle_maintenance_mode(
-        enabled: bool,
-        admin_auth: bool = Header(None, include_in_schema=False)
-):
-    """Active ou désactive le mode maintenance."""
+@router.get("/maintenance/status", response_model=dict,
+            summary="Status du mode maintenance")
+async def get_maintenance_status():
+    """Récupère le statut actuel du mode maintenance."""
     try:
-        logger.warning(f"Mode maintenance {'activé' if enabled else 'désactivé'} par un administrateur")
-
+        from src.utils.maintenance_manager import maintenance_manager
+        
+        status = maintenance_manager.get_status()
+        
         return {
-            'success': True,
-            'maintenance_mode': enabled,
-            'message': f"Mode maintenance {'activé' if enabled else 'désactivé'}",
+            'maintenance': status,
             'timestamp': datetime.now().isoformat()
         }
-
+        
     except Exception as e:
-        logger.error(f"Erreur mode maintenance: {str(e)}", exc_info=True)
-        raise HTTPException(status_code=500, detail=f"Erreur lors du changement: {str(e)}")
+        logger.error(f"Erreur status maintenance: {str(e)}", exc_info=True)
+        raise HTTPException(status_code=500, detail=f"Erreur lors de la récupération: {str(e)}")
+
+@router.get("/maintenance/status", response_model=dict,
+            summary="Status du mode maintenance")
+async def get_maintenance_status():
+    """Récupère le statut actuel du mode maintenance."""
+    try:
+        from src.utils.maintenance_manager import maintenance_manager
+        
+        status = maintenance_manager.get_status()
+        
+        return {
+            'maintenance': status,
+            'timestamp': datetime.now().isoformat()
+        }
+        
+    except Exception as e:
+        logger.error(f"Erreur status maintenance: {str(e)}", exc_info=True)
+        raise HTTPException(status_code=500, detail=f"Erreur lors de la récupération: {str(e)}")

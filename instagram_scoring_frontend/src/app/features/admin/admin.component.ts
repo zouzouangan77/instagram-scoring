@@ -1,10 +1,11 @@
 import { Component, signal, inject, ChangeDetectionStrategy } from '@angular/core';
 import { CommonModule } from '@angular/common';
+import { FormsModule } from '@angular/forms';
 import { AdminService } from '../../services/admin.service';
 
 @Component({
   selector: 'app-admin',
-  imports: [CommonModule],
+  imports: [CommonModule, FormsModule],
   template: `
     <div class="container">
       <h1 class="title">Administration</h1>
@@ -54,6 +55,82 @@ import { AdminService } from '../../services/admin.service';
           </div>
         </div>
 
+        <!-- Mode Maintenance -->
+        <div class="card col-span-2">
+          <h2 class="card-title">🚧 Mode Maintenance</h2>
+          <p class="text-sm text-slate-600 mb-4">
+            En mode maintenance, toutes les API sont bloquées (sauf admin et health)
+          </p>
+          
+          <div class="maintenance-controls">
+            <div class="flex gap-3 mb-4">
+              <button 
+                class="btn-action btn-danger" 
+                (click)="toggleMaintenance(true)"
+                [disabled]="isMaintenanceEnabled()">
+                🚧 Activer Maintenance
+              </button>
+              <button 
+                class="btn-action btn-success" 
+                (click)="toggleMaintenance(false)"
+                [disabled]="!isMaintenanceEnabled()">
+                ✅ Désactiver Maintenance
+              </button>
+              <button 
+                class="btn-action" 
+                (click)="getMaintenanceStatus()">
+                🔄 Rafraîchir Status
+              </button>
+            </div>
+
+            <div class="custom-message">
+              <label class="block text-sm font-medium text-slate-700 mb-2">
+                Message personnalisé (optionnel):
+              </label>
+              <input 
+                type="text" 
+                [(ngModel)]="maintenanceMessage"
+                placeholder="Ex: Maintenance en cours, retour à 14h"
+                class="input-field"
+                [disabled]="isMaintenanceEnabled()">
+            </div>
+          </div>
+
+          @if (maintenanceStatus()) {
+            <div class="maintenance-status" 
+                 [class.status-enabled]="maintenanceStatus().maintenance.enabled"
+                 [class.status-disabled]="!maintenanceStatus().maintenance.enabled">
+              <div class="status-header">
+                <span class="status-badge">
+                  {{ maintenanceStatus().maintenance.enabled ? '🚧 ACTIF' : '✅ INACTIF' }}
+                </span>
+                @if (maintenanceStatus().maintenance.enabled) {
+                  <span class="status-time">
+                    Depuis {{ formatDuration(maintenanceStatus().maintenance.duration_seconds) }}
+                  </span>
+                }
+              </div>
+              
+              @if (maintenanceStatus().maintenance.enabled) {
+                <div class="status-details">
+                  <div class="detail-item">
+                    <span class="detail-label">Message:</span>
+                    <span class="detail-value">{{ maintenanceStatus().maintenance.message }}</span>
+                  </div>
+                  <div class="detail-item">
+                    <span class="detail-label">Activé le:</span>
+                    <span class="detail-value">{{ formatDate(maintenanceStatus().maintenance.enabled_at) }}</span>
+                  </div>
+                  <div class="detail-item">
+                    <span class="detail-label">Activé par:</span>
+                    <span class="detail-value">{{ maintenanceStatus().maintenance.enabled_by }}</span>
+                  </div>
+                </div>
+              }
+            </div>
+          }
+        </div>
+
         <!-- System Status -->
         <div class="card col-span-2">
           <h2 class="card-title">Status Système</h2>
@@ -79,20 +156,70 @@ import { AdminService } from '../../services/admin.service';
     .container { @apply space-y-6; }
     .title { @apply text-3xl font-bold text-slate-800; }
     .subtitle { @apply text-slate-600; }
-    .grid { @apply grid-cols-1 lg:grid-cols-2 gap-6; }
+    .grid { @apply  grid-cols-1 lg:grid-cols-2 gap-6; }
     .col-span-2 { grid-column: span 2 / span 2; }
     .card { @apply bg-white rounded-xl p-6 shadow-md; }
     .card-title { @apply text-xl font-bold text-slate-800 mb-4; }
     .actions { @apply flex flex-wrap gap-3; }
     .btn-action {
       @apply flex items-center gap-2 px-4 py-2 bg-slate-100 text-slate-700 rounded-lg
-             hover:bg-slate-200 transition-colors font-medium;
+             hover:bg-slate-200 transition-colors font-medium disabled:opacity-50 disabled:cursor-not-allowed;
+    }
+    .btn-danger {
+      @apply bg-red-100 text-red-700 hover:bg-red-200;
+    }
+    .btn-success {
+      @apply bg-green-100 text-green-700 hover:bg-green-200;
     }
     .stats, .status-grid { @apply mt-4 p-4 bg-slate-50 rounded-lg; }
     .status-pre { @apply text-xs overflow-auto; }
-    .alert { @apply fixed bottom-6 right-6 px-6 py-4 rounded-lg shadow-lg; }
+    .alert { @apply fixed bottom-6 right-6 px-6 py-4 rounded-lg shadow-lg z-50; }
     .alert-success { @apply bg-green-100 text-green-800 border border-green-200; }
     .alert-error { @apply bg-red-100 text-red-800 border border-red-200; }
+    
+    /* Maintenance specific styles */
+    .maintenance-controls { @apply space-y-4; }
+    .input-field {
+      @apply w-full px-3 py-2 border border-slate-300 rounded-lg
+             focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent
+             disabled:bg-slate-100 disabled:cursor-not-allowed;
+    }
+    .maintenance-status {
+      @apply mt-4 p-4 rounded-lg border-2;
+    }
+    .status-enabled {
+      @apply bg-red-50 border-red-300;
+    }
+    .status-disabled {
+      @apply bg-green-50 border-green-300;
+    }
+    .status-header {
+      @apply flex items-center justify-between mb-3;
+    }
+    .status-badge {
+      @apply px-3 py-1 rounded-full font-bold text-sm;
+    }
+    .status-enabled .status-badge {
+      @apply bg-red-200 text-red-800;
+    }
+    .status-disabled .status-badge {
+      @apply bg-green-200 text-green-800;
+    }
+    .status-time {
+      @apply text-sm text-slate-600 font-medium;
+    }
+    .status-details {
+      @apply space-y-2 border-t border-slate-200 pt-3;
+    }
+    .detail-item {
+      @apply flex gap-2;
+    }
+    .detail-label {
+      @apply font-semibold text-slate-700 min-w-24;
+    }
+    .detail-value {
+      @apply text-slate-600;
+    }
   `,
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
@@ -101,8 +228,19 @@ export class AdminComponent {
 
   cacheStats = signal<any>(null);
   systemStatus = signal<any>(null);
+  maintenanceStatus = signal<any>(null);
   message = signal<string | null>(null);
   error = signal(false);
+  maintenanceMessage = '';
+
+  ngOnInit() {
+    // Charger le status initial
+    this.getMaintenanceStatus();
+  }
+
+  isMaintenanceEnabled(): boolean {
+    return this.maintenanceStatus()?.maintenance?.enabled ?? false;
+  }
 
   clearCache() {
     this.adminService.clearCache().subscribe({
@@ -136,6 +274,64 @@ export class AdminComponent {
     this.adminService.getSystemStatus().subscribe({
       next: (res) => this.systemStatus.set(res),
       error: (err) => this.showError(err.message),
+    });
+  }
+
+  toggleMaintenance(enable: boolean) {
+    const message = enable && this.maintenanceMessage.trim() 
+      ? this.maintenanceMessage.trim() 
+      : undefined;
+    
+    this.adminService.toggleMaintenanceMode(enable, message).subscribe({
+      next: (res) => {
+        this.showMessage(
+          enable 
+            ? '🚧 Mode maintenance ACTIVÉ' 
+            : '✅ Mode maintenance DÉSACTIVÉ'
+        );
+        this.maintenanceStatus.set(res);
+        if (!enable) {
+          this.maintenanceMessage = '';
+        }
+      },
+      error: (err) => this.showError(err.message),
+    });
+  }
+
+  getMaintenanceStatus() {
+    this.adminService.getMaintenanceStatus().subscribe({
+      next: (res) => this.maintenanceStatus.set(res),
+      error: (err) => this.showError(err.message),
+    });
+  }
+
+  formatDuration(seconds: number | null): string {
+    if (!seconds) return 'N/A';
+    
+    const hours = Math.floor(seconds / 3600);
+    const minutes = Math.floor((seconds % 3600) / 60);
+    const secs = Math.floor(seconds % 60);
+    
+    if (hours > 0) {
+      return `${hours}h ${minutes}m`;
+    } else if (minutes > 0) {
+      return `${minutes}m ${secs}s`;
+    } else {
+      return `${secs}s`;
+    }
+  }
+
+  formatDate(isoDate: string | null): string {
+    if (!isoDate) return 'N/A';
+    
+    const date = new Date(isoDate);
+    return date.toLocaleString('fr-FR', {
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit'
     });
   }
 

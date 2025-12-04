@@ -29,3 +29,17 @@ class ConfigUpdateResponse(BaseModel):
     config_name: str = Field(..., description="Configuration mise à jour")
     message: str = Field(..., description="Message de résultat")
     reloaded_scorers: Optional[List[str]] = Field(None, description="Scorers rechargés")
+
+
+class MaintenanceModeRequest(BaseModel):
+    """Requête pour changer le mode maintenance."""
+    enabled: bool = Field(..., description="Activer (true) ou désactiver (false)")
+    message: Optional[str] = Field(None, max_length=500, description="Message personnalisé optionnel")
+    
+    class Config:
+        json_schema_extra = {
+            "example": {
+                "enabled": True,
+                "message": "Maintenance en cours, retour à 14h"
+            }
+        }
