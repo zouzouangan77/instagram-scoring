@@ -1,4 +1,4 @@
-import { Component, signal, inject, ChangeDetectionStrategy } from '@angular/core';
+import { Component, signal, inject, ChangeDetectionStrategy, OnInit } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { AdminService } from '../../services/admin.service';
@@ -83,16 +83,53 @@ import { AdminService } from '../../services/admin.service';
               </button>
             </div>
 
-            <div class="custom-message">
-              <label class="block text-sm font-medium text-slate-700 mb-2">
-                Message personnalisé (optionnel):
-              </label>
-              <input 
-                type="text" 
-                [(ngModel)]="maintenanceMessage"
-                placeholder="Ex: Maintenance en cours, retour à 14h"
-                class="input-field"
-                [disabled]="isMaintenanceEnabled()">
+            <div class="form-grid">
+              <div class="form-group">
+                <label class="form-label">
+                  Message personnalisé (optionnel):
+                </label>
+                <input 
+                  type="text" 
+                  [(ngModel)]="maintenanceMessage"
+                  placeholder="Ex: Maintenance en cours, retour à 14h"
+                  class="input-field"
+                  [disabled]="isMaintenanceEnabled()">
+              </div>
+
+              <div class="form-group">
+                <label class="form-label">
+                  Durée estimée (optionnel):
+                </label>
+                <div class="duration-inputs">
+                  <div class="duration-input-group">
+                    <input 
+                      type="number" 
+                      [(ngModel)]="durationHours"
+                      min="0"
+                      max="24"
+                      placeholder="0"
+                      class="input-field-small"
+                      [disabled]="isMaintenanceEnabled()">
+                    <span class="duration-label">heures</span>
+                  </div>
+                  <div class="duration-input-group">
+                    <input 
+                      type="number" 
+                      [(ngModel)]="durationMinutes"
+                      min="0"
+                      max="59"
+                      placeholder="0"
+                      class="input-field-small"
+                      [disabled]="isMaintenanceEnabled()">
+                    <span class="duration-label">minutes</span>
+                  </div>
+                </div>
+                @if (getTotalDurationSeconds() > 0) {
+                  <p class="text-xs text-slate-500 mt-1">
+                    Durée totale: {{ formatDuration(getTotalDurationSeconds()) }}
+                  </p>
+                }
+              </div>
             </div>
           </div>
 
@@ -156,7 +193,7 @@ import { AdminService } from '../../services/admin.service';
     .container { @apply space-y-6; }
     .title { @apply text-3xl font-bold text-slate-800; }
     .subtitle { @apply text-slate-600; }
-    .grid { @apply  grid-cols-1 lg:grid-cols-2 gap-6; }
+    .grid { @apply grid-cols-1 lg:grid-cols-2 gap-6; }
     .col-span-2 { grid-column: span 2 / span 2; }
     .card { @apply bg-white rounded-xl p-6 shadow-md; }
     .card-title { @apply text-xl font-bold text-slate-800 mb-4; }
@@ -179,10 +216,29 @@ import { AdminService } from '../../services/admin.service';
     
     /* Maintenance specific styles */
     .maintenance-controls { @apply space-y-4; }
+    .form-grid { @apply  grid-cols-1 md:grid-cols-2 gap-4; }
+    .form-group { @apply space-y-2; }
+    .form-label {
+      @apply block text-sm font-medium text-slate-700;
+    }
     .input-field {
       @apply w-full px-3 py-2 border border-slate-300 rounded-lg
              focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent
              disabled:bg-slate-100 disabled:cursor-not-allowed;
+    }
+    .duration-inputs {
+      @apply flex gap-3;
+    }
+    .duration-input-group {
+      @apply flex items-center gap-2;
+    }
+    .input-field-small {
+      @apply w-20 px-3 py-2 border border-slate-300 rounded-lg
+             focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent
+             disabled:bg-slate-100 disabled:cursor-not-allowed;
+    }
+    .duration-label {
+      @apply text-sm text-slate-600 font-medium;
     }
     .maintenance-status {
       @apply mt-4 p-4 rounded-lg border-2;
@@ -223,7 +279,7 @@ import { AdminService } from '../../services/admin.service';
   `,
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
-export class AdminComponent {
+export class AdminComponent implements OnInit {
   private adminService = inject(AdminService);
 
   cacheStats = signal<any>(null);
@@ -232,14 +288,19 @@ export class AdminComponent {
   message = signal<string | null>(null);
   error = signal(false);
   maintenanceMessage = '';
+  durationHours = 0;
+  durationMinutes = 0;
 
   ngOnInit() {
-    // Charger le status initial
     this.getMaintenanceStatus();
   }
 
   isMaintenanceEnabled(): boolean {
     return this.maintenanceStatus()?.maintenance?.enabled ?? false;
+  }
+
+  getTotalDurationSeconds(): number {
+    return (this.durationHours * 3600) + (this.durationMinutes * 60);
   }
 
   clearCache() {
@@ -280,8 +341,9 @@ export class AdminComponent {
   enableMaintenance() {
     console.log('🔴 enableMaintenance() called');
     const message = this.maintenanceMessage.trim() || undefined;
+    const durationSeconds = this.getTotalDurationSeconds() || undefined;
     
-    this.adminService.toggleMaintenanceMode(true, message).subscribe({
+    this.adminService.toggleMaintenanceMode(true, message, durationSeconds).subscribe({
       next: (res) => {
         this.showMessage('🚧 Mode maintenance ACTIVÉ');
         this.maintenanceStatus.set(res);
@@ -298,6 +360,8 @@ export class AdminComponent {
         this.showMessage('✅ Mode maintenance DÉSACTIVÉ');
         this.maintenanceStatus.set(res);
         this.maintenanceMessage = '';
+        this.durationHours = 0;
+        this.durationMinutes = 0;
       },
       error: (err) => this.showError(err.message),
     });

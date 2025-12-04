@@ -183,7 +183,7 @@ export class SidebarComponent {
     const isAdminUser = this.isAdmin();
     return this.navItems().filter(item => {
       // Si c'est l'item Administration, ne l'afficher que si admin
-      if (item.path === '/admin') {
+      if (item.path === '/admin' || item.path === '/monitoring') {
         return isAdminUser;
       }
       return true;

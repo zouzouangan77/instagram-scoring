@@ -1,10 +1,17 @@
 import { Routes } from '@angular/router';
 import { AuthGuard } from './guards/auth.guard';
 import { GuestGuard } from './guards/guest.guard';
-import { AdminGuard } from './guards/admin.guard'; 
+import { AdminGuard } from './guards/admin.guard';
+import { MaintenanceGuard } from './guards/maintenance.guard';
 
 export const routes: Routes = [
-  // Routes publiques (sans guard)
+  // ===== ROUTES PUBLIQUES (accessibles même en maintenance) =====
+  {
+    path: 'maintenance',
+    loadComponent: () =>
+      import('./components/maintenance/maintenance.component').then((m) => m.MaintenanceComponent),
+    title: 'Maintenance - Instagram Scoring',
+  },
   {
     path: 'login',
     loadComponent: () =>
@@ -20,19 +27,12 @@ export const routes: Routes = [
     title: 'Inscription - Instagram Scoring',
   },
 
-  // Redirection par défaut
-  {
-    path: '',
-    redirectTo: '/dashboard',
-    pathMatch: 'full',
-  },
-
-  // Routes protégées (avec authGuard)
+  // ===== ROUTES PROTÉGÉES (bloquées en maintenance sauf admin) =====
   {
     path: 'dashboard',
     loadComponent: () =>
       import('./features/dashboard/dashboard.component').then((m) => m.DashboardComponent),
-    canActivate: [AuthGuard],
+    canActivate: [MaintenanceGuard, AuthGuard], 
     title: 'Dashboard - Instagram Scoring',
   },
   {
@@ -46,14 +46,14 @@ export const routes: Routes = [
       import('./features/scoring/individual-scoring.component').then(
         (m) => m.IndividualScoringComponent
       ),
-    canActivate: [AuthGuard],
+    canActivate: [MaintenanceGuard, AuthGuard],
     title: 'Scoring Individuel - Instagram Scoring',
   },
   {
     path: 'scoring/batch',
     loadComponent: () =>
       import('./features/scoring/batch-scoring.component').then((m) => m.BatchScoringComponent),
-    canActivate: [AuthGuard],
+    canActivate: [MaintenanceGuard, AuthGuard],
     title: 'Scoring Batch - Instagram Scoring',
   },
   {
@@ -67,7 +67,7 @@ export const routes: Routes = [
       import('./features/synthesis/individual-synthesis.component').then(
         (m) => m.IndividualSynthesisComponent
       ),
-    canActivate: [AuthGuard],
+    canActivate: [MaintenanceGuard, AuthGuard],
     title: 'Synthèse Individuelle - Instagram Scoring',
   },
   {
@@ -76,25 +76,32 @@ export const routes: Routes = [
       import('./features/synthesis/batch-synthesis.component').then(
         (m) => m.BatchSynthesisComponent
       ),
-    canActivate: [AuthGuard],
+    canActivate: [MaintenanceGuard, AuthGuard],
     title: 'Synthèse Batch - Instagram Scoring',
   },
   {
     path: 'monitoring',
     loadComponent: () =>
       import('./features/monitoring/monitoring.component').then((m) => m.MonitoringComponent),
-    canActivate: [AuthGuard],
+    canActivate: [MaintenanceGuard, AuthGuard, AdminGuard],
     title: 'Monitoring - Instagram Scoring',
   },
+  
+  // ===== ADMIN (pas de MaintenanceGuard) =====
   {
     path: 'admin',
     loadComponent: () =>
       import('./features/admin/admin.component').then((m) => m.AdminComponent),
-    canActivate: [AuthGuard,AdminGuard],
+    canActivate: [MaintenanceGuard, AuthGuard, AdminGuard], 
     title: 'Administration - Instagram Scoring',
   },
 
-  // Route 404
+  // ===== REDIRECTIONS =====
+  {
+    path: '',
+    redirectTo: '/dashboard',
+    pathMatch: 'full',
+  },
   {
     path: '**',
     redirectTo: '/dashboard',

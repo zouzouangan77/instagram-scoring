@@ -35,11 +35,12 @@ class MaintenanceModeRequest(BaseModel):
     """Requête pour changer le mode maintenance."""
     enabled: bool = Field(..., description="Activer (true) ou désactiver (false)")
     message: Optional[str] = Field(None, max_length=500, description="Message personnalisé optionnel")
-    
+    duration_seconds: Optional[int] = None
     class Config:
         json_schema_extra = {
             "example": {
                 "enabled": True,
-                "message": "Maintenance en cours, retour à 14h"
+                "message": "Maintenance en cours, retour à 14h",
+                "duration_seconds": 3600
             }
         }

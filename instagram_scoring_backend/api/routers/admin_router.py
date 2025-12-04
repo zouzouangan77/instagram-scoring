@@ -309,7 +309,7 @@ async def toggle_maintenance_mode(
     retourneront une erreur 503 Service Unavailable.
     
     Args:
-        request: Requête avec enabled (bool) et message optionnel
+        request: Requête avec enabled (bool), message et duration_seconds optionnels
         
     Returns:
         Status du mode maintenance après modification
@@ -318,16 +318,18 @@ async def toggle_maintenance_mode(
         from src.utils.maintenance_manager import maintenance_manager
         
         if request.enabled:
-            # Activer le mode maintenance
+            # Passer duration_seconds au manager
             maintenance_manager.enable(
                 message=request.message,
-                enabled_by="admin"  # TODO: récupérer l'utilisateur authentifié
+                enabled_by="admin",
+                duration_seconds=request.duration_seconds  #  AJOUTÉ
             )
-            logger.warning(f"🚧 Mode maintenance ACTIVÉ: {request.message or 'Aucun message'}")
+            
+            duration_msg = f" (durée: {request.duration_seconds}s)" if request.duration_seconds else ""
+            logger.warning(f"🚧 Mode maintenance ACTIVÉ: {request.message or 'Aucun message'}{duration_msg}")
         else:
-            # Désactiver le mode maintenance
             maintenance_manager.disable()
-            logger.warning("✅ Mode maintenance DÉSACTIVÉ")
+            logger.warning(" Mode maintenance DÉSACTIVÉ")
         
         # Récupérer le nouveau status
         status = maintenance_manager.get_status()

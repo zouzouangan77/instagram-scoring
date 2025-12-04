@@ -1,5 +1,5 @@
 import { Injectable } from '@angular/core';
-import { Observable } from 'rxjs';
+import { catchError, Observable, tap } from 'rxjs';
 import { ApiBaseService } from './api-base.service';
 import {
   CacheOperation,
@@ -64,11 +64,18 @@ export class AdminService extends ApiBaseService {
   /**
    * Toggle maintenance mode
    */
-  toggleMaintenanceMode(enabled: boolean, message?: string): Observable<any> {
+  toggleMaintenanceMode(enabled: boolean, message?: string, durationSeconds?: number): Observable<any> {
     const payload: any = { enabled };
+    
     if (message) {
       payload.message = message;
     }
+    
+    if (durationSeconds && durationSeconds > 0) {
+      payload.duration_seconds = durationSeconds;
+    }
+    
+    console.log('📤 Payload envoyé:', payload);
     
     return this.post('/admin/maintenance/mode', payload);
   }
@@ -77,6 +84,14 @@ export class AdminService extends ApiBaseService {
    * Get maintenance status
    */
   getMaintenanceStatus(): Observable<any> {
-    return this.get('/admin/maintenance/status');
+    return this.get('/admin/maintenance/status').pipe(
+      tap(response => {
+        console.log('📊 Statut maintenance reçu:', response);
+      }),
+      catchError(error => {
+        console.error('❌ Erreur getMaintenanceStatus:', error);
+        throw error;
+      })
+    );
   }
 }
