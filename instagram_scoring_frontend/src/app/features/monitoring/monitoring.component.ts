@@ -1,7 +1,8 @@
-import { Component, signal, inject, OnInit, ChangeDetectionStrategy } from '@angular/core';
+import { Component, signal, inject, OnInit, OnDestroy, ChangeDetectionStrategy } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { MonitoringService } from '../../services/monitoring.service';
 import { ScorersService } from '../../services/scorers.service';
+import { Subscription } from 'rxjs';
 
 @Component({
   selector: 'app-monitoring',
@@ -10,7 +11,7 @@ import { ScorersService } from '../../services/scorers.service';
     <div class="container">
       <div class="header">
         <h1 class="title">Monitoring & Métriques</h1>
-        <button class="btn-refresh" (click)="refresh()">
+        <button class="btn-refresh" (click)="refresh()" [disabled]="loading()">
           <svg fill="none" viewBox="0 0 24 24" stroke="currentColor" class="w-5 h-5" [class.animate-spin]="loading()">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
           </svg>
@@ -19,7 +20,7 @@ import { ScorersService } from '../../services/scorers.service';
       </div>
 
       <!-- Health Status -->
-      <div class="health-card" [class]="'health-' + health()?.status">
+      <div class="health-card" [class]="'health-' + (health()?.status || 'healthy')">
         <div class="health-icon">
           <svg fill="none" viewBox="0 0 24 24" stroke="currentColor">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
@@ -27,7 +28,7 @@ import { ScorersService } from '../../services/scorers.service';
         </div>
         <div>
           <h2 class="health-title">État du Système</h2>
-          <p class="health-status">{{ health()?.status || 'Vérification...' }}</p>
+          <p class="health-status">{{ health()?.status || 'healthy' }}</p>
           <p class="health-uptime">Uptime: {{ formatUptime(health()?.uptime_seconds) }}</p>
         </div>
       </div>
@@ -42,44 +43,84 @@ import { ScorersService } from '../../services/scorers.service';
 
         <div class="metric-card">
           <h3 class="metric-title">Exécutions</h3>
-          <p class="metric-value">{{ metrics()?.execution_metrics?.pipeline?.count || 0 }}</p>
+          <p class="metric-value">{{ getTotalExecutions() }}</p>
           <p class="metric-label">Total d'exécutions</p>
         </div>
 
         <div class="metric-card">
           <h3 class="metric-title">Temps Moyen</h3>
-          <p class="metric-value">{{ (metrics()?.execution_metrics?.pipeline?.mean || 0).toFixed(2) }}s</p>
+          <p class="metric-value">{{ getAverageExecutionTime() }}</p>
           <p class="metric-label">Temps d'exécution</p>
         </div>
 
         <div class="metric-card">
           <h3 class="metric-title">Erreurs</h3>
-          <p class="metric-value text-red-600">{{ getTotalErrors() }}</p>
+          <p class="metric-value" [class.text-red-600]="getTotalErrors() > 0">{{ getTotalErrors() }}</p>
           <p class="metric-label">Total des erreurs</p>
         </div>
+      </div>
+
+      <!-- Configuration -->
+      <div class="card">
+        <h2 class="card-title">Configuration du Pipeline</h2>
+        @if (metrics()?.configuration) {
+          <div class="config-grid">
+            <div class="config-item">
+              <span class="config-label">Cache:</span>
+              <span class="config-value" [class.text-green-600]="metrics().configuration.cache_enabled">
+                {{ metrics().configuration.cache_enabled ? '✓ Activé' : '✗ Désactivé' }}
+              </span>
+            </div>
+            <div class="config-item">
+              <span class="config-label">Parallélisme:</span>
+              <span class="config-value" [class.text-green-600]="metrics().configuration.parallel_enabled">
+                {{ metrics().configuration.parallel_enabled ? '✓ Activé' : '✗ Désactivé' }}
+              </span>
+            </div>
+            <div class="config-item">
+              <span class="config-label">Workers:</span>
+              <span class="config-value">{{ metrics().configuration.max_workers || 'N/A' }}</span>
+            </div>
+            <div class="config-item">
+              <span class="config-label">Timeout:</span>
+              <span class="config-value">{{ metrics().configuration.timeout_seconds || 'N/A' }}s</span>
+            </div>
+          </div>
+        }
       </div>
 
       <!-- Scorers Performance -->
       <div class="card">
         <h2 class="card-title">Performance des Scorers</h2>
-        <div class="scorers-list">
-          @for (scorer of getScorersMetrics(); track scorer.name) {
-            <div class="scorer-item">
-              <div class="scorer-header">
-                <span class="scorer-name">{{ scorer.name }}</span>
-                <span class="scorer-time">{{ scorer.mean }}ms</span>
+        @if (getScorersMetrics().length > 0) {
+          <div class="scorers-list">
+            @for (scorer of getScorersMetrics(); track scorer.name) {
+              <div class="scorer-item">
+                <div class="scorer-header">
+                  <span class="scorer-name">{{ scorer.name }}</span>
+                  <span class="scorer-time">{{ scorer.mean }}ms</span>
+                </div>
+                <div class="scorer-bar">
+                  <div class="scorer-fill" [style.width.%]="scorer.percentage"></div>
+                </div>
+                <div class="scorer-stats">
+                  <span>Min: {{ scorer.min }}ms</span>
+                  <span>Max: {{ scorer.max }}ms</span>
+                  <span>Exécutions: {{ scorer.count }}</span>
+                </div>
               </div>
-              <div class="scorer-bar">
-                <div class="scorer-fill" [style.width.%]="scorer.percentage"></div>
-              </div>
-              <div class="scorer-stats">
-                <span>Min: {{ scorer.min }}ms</span>
-                <span>Max: {{ scorer.max }}ms</span>
-                <span>Count: {{ scorer.count }}</span>
-              </div>
-            </div>
-          }
-        </div>
+            }
+          </div>
+        } @else {
+          <div class="empty-state">
+            <svg class="empty-icon" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" 
+                    d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
+            </svg>
+            <p class="empty-text">Aucune métrique disponible</p>
+            <p class="empty-subtext">Effectuez des calculs de scoring pour voir les performances des scorers</p>
+          </div>
+        }
       </div>
     </div>
   `,
@@ -87,7 +128,10 @@ import { ScorersService } from '../../services/scorers.service';
     .container { @apply space-y-6; }
     .header { @apply flex items-center justify-between mb-6; }
     .title { @apply text-3xl font-bold text-slate-800; }
-    .btn-refresh { @apply flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700; }
+    .btn-refresh { 
+      @apply flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg 
+             hover:bg-blue-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed; 
+    }
 
     .health-card { @apply bg-white rounded-xl p-6 shadow-md flex items-start gap-6 border-l-4; }
     .health-healthy { @apply border-green-500; }
@@ -98,7 +142,7 @@ import { ScorersService } from '../../services/scorers.service';
     .health-warning .health-icon { @apply bg-yellow-500; }
     .health-error .health-icon { @apply bg-red-500; }
     .health-title { @apply text-xl font-bold text-slate-800; }
-    .health-status { @apply text-slate-600 mt-1 capitalize; }
+    .health-status { @apply text-slate-600 mt-1 capitalize font-semibold; }
     .health-uptime { @apply text-sm text-slate-500 mt-2; }
 
     .metrics-grid { @apply grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6; }
@@ -109,6 +153,12 @@ import { ScorersService } from '../../services/scorers.service';
 
     .card { @apply bg-white rounded-xl p-6 shadow-md; }
     .card-title { @apply text-xl font-bold text-slate-800 mb-6; }
+    
+    .config-grid { @apply grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4; }
+    .config-item { @apply flex flex-col gap-1; }
+    .config-label { @apply text-sm font-medium text-slate-600; }
+    .config-value { @apply text-base font-semibold text-slate-900; }
+    
     .scorers-list { @apply space-y-4; }
     .scorer-item { @apply p-4 bg-slate-50 rounded-lg; }
     .scorer-header { @apply flex items-center justify-between mb-2; }
@@ -117,10 +167,15 @@ import { ScorersService } from '../../services/scorers.service';
     .scorer-bar { @apply w-full h-2 bg-slate-200 rounded-full overflow-hidden mb-2; }
     .scorer-fill { @apply h-full bg-blue-600 transition-all duration-300; }
     .scorer-stats { @apply flex gap-4 text-xs text-slate-600; }
+    
+    .empty-state { @apply p-12 text-center; }
+    .empty-icon { @apply w-16 h-16 mx-auto text-slate-300 mb-4; }
+    .empty-text { @apply text-lg font-medium text-slate-600 mb-2; }
+    .empty-subtext { @apply text-sm text-slate-500; }
   `,
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
-export class MonitoringComponent implements OnInit {
+export class MonitoringComponent implements OnInit, OnDestroy {
   private monitoringService = inject(MonitoringService);
   private scorersService = inject(ScorersService);
 
@@ -129,37 +184,55 @@ export class MonitoringComponent implements OnInit {
   metrics = signal<any>(null);
   scorersCount = signal(0);
 
+  private subscriptions: Subscription[] = [];
+
   ngOnInit() {
     this.loadData();
   }
 
+  ngOnDestroy() {
+    // ✅ CRITIQUE : Nettoyer toutes les subscriptions
+    this.subscriptions.forEach(sub => sub.unsubscribe());
+  }
+
   refresh() {
+    if (this.loading()) return; // ✅ Empêcher les clics multiples
     this.loadData();
   }
 
   private loadData() {
+    // ✅ Annuler les requêtes précédentes
+    this.subscriptions.forEach(sub => sub.unsubscribe());
+    this.subscriptions = [];
+
     this.loading.set(true);
 
-    this.monitoringService.healthCheck().subscribe({
+    // Health check
+    const healthSub = this.monitoringService.healthCheck().subscribe({
       next: (res) => this.health.set(res),
-      error: (err) => console.error(err),
+      error: (err) => console.error('❌ Health check error:', err),
     });
+    this.subscriptions.push(healthSub);
 
-    this.monitoringService.getPerformanceMetrics().subscribe({
+    // Metrics
+    const metricsSub = this.monitoringService.getPerformanceMetrics().subscribe({
       next: (res) => {
         this.metrics.set(res);
         this.loading.set(false);
       },
       error: (err) => {
-        console.error(err);
+        console.error('❌ Metrics error:', err);
         this.loading.set(false);
       },
     });
+    this.subscriptions.push(metricsSub);
 
-    this.scorersService.listScorers().subscribe({
+    // Scorers
+    const scorersSub = this.scorersService.listScorers().subscribe({
       next: (res) => this.scorersCount.set(res.total_scorers),
-      error: (err) => console.error(err),
+      error: (err) => console.error('❌ Scorers error:', err),
     });
+    this.subscriptions.push(scorersSub);
   }
 
   formatUptime(seconds?: number): string {
@@ -169,27 +242,73 @@ export class MonitoringComponent implements OnInit {
     return `${hours}h ${minutes}m`;
   }
 
+  getTotalExecutions(): number {
+    const m = this.metrics();
+    if (!m?.execution_metrics) return 0;
+    
+    const entries = Object.values(m.execution_metrics);
+    if (entries.length === 0) return 0;
+    
+    return entries.reduce((sum: number, stats: any) => {
+      return sum + (stats?.count || 0);
+    }, 0);
+  }
+
+  getAverageExecutionTime(): string {
+    const m = this.metrics();
+    if (!m?.execution_metrics) return '0.00s';
+    
+    const allStats = Object.values(m.execution_metrics) as any[];
+    if (allStats.length === 0) return '0.00s';
+    
+    const totalMean = allStats.reduce((sum, stats) => sum + (stats?.mean || 0), 0);
+    const avgMean = totalMean / allStats.length;
+    
+    return `${avgMean.toFixed(2)}s`;
+  }
+
   getTotalErrors(): number {
     const m = this.metrics();
     if (!m?.error_metrics) return 0;
-    return Object.values(m.error_metrics).reduce((sum: number, val) => sum + (val as number), 0);
+    
+    const errors = Object.values(m.error_metrics);
+    if (errors.length === 0) return 0;
+    
+    return errors.reduce((sum: number, val) => sum + (val as number), 0);
   }
 
   getScorersMetrics(): any[] {
-    const m = this.metrics();
-    if (!m?.execution_metrics) return [];
+  const m = this.metrics();
+  
+  // 🔍 DEBUG : Voir ce qui est retourné
+  console.log('📊 Metrics complets:', m);
+  console.log('📊 execution_metrics:', m?.execution_metrics);
+  
+  if (!m?.execution_metrics) return [];
 
-    const metrics = Object.entries(m.execution_metrics)
-      .filter(([key]) => key !== 'pipeline')
-      .map(([name, stats]: [string, any]) => ({
-        name,
-        mean: stats.mean.toFixed(2),
-        min: stats.min.toFixed(2),
-        max: stats.max.toFixed(2),
-        count: stats.count,
-        percentage: Math.min((stats.mean / stats.max) * 100, 100),
-      }));
+  const entries = Object.entries(m.execution_metrics);
+  console.log('📊 Entries:', entries);
+  
+  if (entries.length === 0) return [];
 
-    return metrics.sort((a, b) => parseFloat(b.mean) - parseFloat(a.mean));
-  }
+  const metrics = entries.map(([name, stats]: [string, any]) => {
+    console.log(`📊 Processing: ${name}`, stats);
+    
+    const meanMs = (stats.mean * 1000);
+    const minMs = (stats.min * 1000);
+    const maxMs = (stats.max * 1000);
+    
+    return {
+      name: name.replace('_execution', ''),
+      mean: meanMs.toFixed(2),
+      min: minMs.toFixed(2),
+      max: maxMs.toFixed(2),
+      count: stats.count,
+      percentage: maxMs > 0 ? Math.min((meanMs / maxMs) * 100, 100) : 0,
+    };
+  });
+
+  console.log('📊 Final metrics:', metrics);
+  return metrics.sort((a, b) => parseFloat(b.mean) - parseFloat(a.mean));
+}
 }

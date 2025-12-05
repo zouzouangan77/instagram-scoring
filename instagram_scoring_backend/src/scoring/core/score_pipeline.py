@@ -3,6 +3,14 @@ Pipeline de scoring pour orchestrer l'exécution de tous les scorers.
 
 Ce module gère l'exécution ordonnée des scorers, la gestion des erreurs,
 le cache des résultats et la production du score final.
+
+Pipeline de scoring avec MetricsManager persistant (Redis).
+
+✅ REFACTORISATION MAJEURE :
+- Remplacement des dictionnaires locaux par MetricsManager
+- Métriques persistantes qui survivent aux redémarrages
+- Métriques partagées entre workers Celery
+- Métriques accessibles depuis l'API
 """
 
 from typing import Dict, Any, Optional, List, Union
@@ -15,9 +23,9 @@ from collections import defaultdict
 import threading
 
 from src.utils.monitoring import format_execution_time
+from src.scoring.core.metrics_manager import get_metrics_manager
 
 from .score_registry import scorer_registry
-from .base_scorer import BaseScorer
 from db_data.models.user.user_entity_dto import UserEntityDTO
 from db_data.models.post.post_entity_dto import PostEntityDTO
 from ...utils.config_manager import config_manager
@@ -42,12 +50,12 @@ class ScoringPipeline:
         """Initialise le pipeline de scoring."""
         try:
             self.config = config_manager.get_scoring_config()
-            logger.info("✅ Configuration de scoring chargée")
+            logger.info("Configuration de scoring chargée")
         except FileNotFoundError:
-            logger.warning("⚠️ Fichier scoring_config.yaml non trouvé, utilisation config par défaut")
+            logger.warning("Fichier scoring_config.yaml non trouvé, utilisation config par défaut")
             self.config = self._get_default_config()
         except Exception as e:
-            logger.warning(f"⚠️ Erreur chargement config: {e}, utilisation config par défaut")
+            logger.warning(f"Erreur chargement config: {e}, utilisation config par défaut")
             self.config = self._get_default_config()
 
         self.performance_config = self.config.get('performance', {})
@@ -60,15 +68,14 @@ class ScoringPipeline:
         self.timeout_seconds = self.performance_config.get('timeout_seconds', 300) # 5 minutes ✅ timeout_seconds: 300 = Filet de sécurité
 
         # Métriques de performance
-        self.execution_metrics = defaultdict(list)
-        self.error_metrics = defaultdict(int)
+        self.metrics_manager = get_metrics_manager()
         
         # Lock pour le cache thread-safe
         self._cache_lock = threading.Lock()
         self.synthesizer = None
         self._init_synthesizer()
 
-        logger.info(f"✓ ScoringPipeline initialisé (cache={self.cache_enabled}, parallel={self.parallel_enabled})")
+        logger.info(f"ScoringPipeline initialisé (cache={self.cache_enabled}, parallel={self.parallel_enabled})")
 
     def _init_synthesizer(self):
         """Initialise le synthesizer d'évangélisation."""
@@ -78,11 +85,11 @@ class ScoringPipeline:
             if synthesis_config.get('enabled', False):
                 target_city = synthesis_config.get('target_city', 'rouen')
                 self.synthesizer = EvangelizationSynthesizer(target_city=target_city)
-                logger.info(f"✓ EvangelizationSynthesizer initialisé (ville: {target_city})")
+                logger.info(f"EvangelizationSynthesizer initialisé (ville: {target_city})")
             else:
-                logger.info("⊘ EvangelizationSynthesizer désactivé dans la config")
+                logger.info("EvangelizationSynthesizer désactivé dans la config")
         except Exception as e:
-            logger.warning(f"⚠️ Erreur initialisation synthesizer: {e}")
+            logger.warning(f"Erreur initialisation synthesizer: {e}")
             self.synthesizer = None
     
     def _get_default_config(self) -> Dict[str, Any]:
@@ -100,7 +107,7 @@ class ScoringPipeline:
                 'parallel_processing': True,
                 'max_workers': 4,
                 'batch_size': 100,
-                'timeout_seconds': 300 # 5 minutes ✅ timeout_seconds: 300 = Filet de sécurité
+                'timeout_seconds': 300 # 5 minutes timeout_seconds: 300 = Filet de sécurité
             },
             'monitoring': {
                 'enabled': True,
@@ -259,7 +266,8 @@ class ScoringPipeline:
                     self._cache_scores(user_id, result)
             
             # Mise à jour des métriques
-            self._update_metrics('pipeline_execution', time.time() - start_time)
+            pipeline_duration = time.time() - start_time
+            self.metrics_manager.record_execution('pipeline_execution', pipeline_duration)
             
             logger.info(
                 f"✓ Scores calculés pour {user_id}: {len(scores)} scores en {format_execution_time(result['execution_time_seconds'])}"
@@ -268,7 +276,7 @@ class ScoringPipeline:
             return result
             
         except Exception as e:
-            self.error_metrics['pipeline_errors'] += 1
+            self.metrics_manager.increment_error('pipeline_errors')
             logger.error(f"✗ Erreur dans le pipeline de scoring: {str(e)}", exc_info=True)
             
             return {
@@ -454,7 +462,7 @@ class ScoringPipeline:
                 self._cache_single_score(user_id, scorer_name, score)
         
         # Mise à jour des métriques
-        self._update_metrics(f'{scorer_name}_execution', execution_time)
+        self.metrics_manager.record_execution(f'{scorer_name}_execution', execution_time)
         
         logger.debug(f"✓ {scorer_name} calculé: {score:.4f} (temps d'execution:{format_execution_time(execution_time)})")
         
@@ -511,6 +519,7 @@ class ScoringPipeline:
                             user = futures[future]
                             user_id = user.id or user.name
                             logger.error(f"✗ Erreur traitement utilisateur {user_id}: {str(e)}")
+                            self.metrics_manager.increment_error('batch_user_errors')
                             results.append({
                                 'user_id': user_id,
                                 'username': user.name,
@@ -594,6 +603,7 @@ class ScoringPipeline:
                     logger.error(
                         f"❌ {scorer_name}: dépendances manquantes {missing_deps}"
                     )
+                    self.metrics_manager.increment_error(f'{scorer_name}_dependency_errors')
                     metadata[scorer_name] = {
                         'execution_time': time.time() - start_time,
                         'success': False,
@@ -619,6 +629,7 @@ class ScoringPipeline:
                     'dependencies_injected': len(dependencies) > 0
                 }
                 logger.debug(f"✓ {scorer_name}: {score:.4f} ({execution_time:.3f}s)")
+                self.metrics_manager.record_execution(f'{scorer_name}_execution', execution_time)
             else:
                 metadata[scorer_name] = {
                     'execution_time': execution_time,
@@ -627,11 +638,8 @@ class ScoringPipeline:
                     'requires_posts': scorer.REQUIRES_POSTS,
                     'posts_provided': len(posts) if posts else 0
                 }
-                self.error_metrics[f'{scorer_name}_errors'] += 1
-                logger.warning(f"⚠ {scorer_name} a retourné None")
-            
-            self._update_metrics(f'{scorer_name}_execution', execution_time)
-        
+                self.metrics_manager.increment_error(f'{scorer_name}_errors')
+                logger.warning(f"⚠ {scorer_name} a retourné None")  
         return scores, metadata
     
 
@@ -728,6 +736,7 @@ class ScoringPipeline:
                                 **scorer_info
                             }
                             logger.debug(f"✓ {scorer_name}: {score:.4f} (parallèle)")
+                            self.metrics_manager.record_execution(f'{scorer_name}_execution', exec_time)
                         else:
                             metadata[scorer_name] = {
                                 'execution_time': exec_time,
@@ -735,6 +744,7 @@ class ScoringPipeline:
                                 'error': 'Returned None',
                                 **scorer_info
                             }
+                            self.metrics_manager.increment_error(f'{scorer_name}_errors')
                     except Exception as e:
                         logger.error(f"✗ Erreur exécution parallèle {scorer_name}: {str(e)}")
                         metadata[scorer_name] = {
@@ -742,7 +752,7 @@ class ScoringPipeline:
                             'success': False,
                             'error': str(e)
                         }
-                        self.error_metrics[f'{scorer_name}_errors'] += 1
+                        self.metrics_manager.increment_error(f'{scorer_name}_errors')
         
         # ✅ FIX CRITIQUE: Exécution séquentielle des scorers avec dépendances
         # MAINTENANT avec injection explicite des scores
@@ -771,6 +781,7 @@ class ScoringPipeline:
                     f"❌ {scorer_name}: dépendances manquantes {missing_deps}. "
                     f"Scores disponibles: {list(scores.keys())}"
                 )
+                self.metrics_manager.increment_error(f'{scorer_name}_dependency_errors')
                 metadata[scorer_name] = {
                     'execution_time': 0,
                     'success': False,
@@ -801,6 +812,7 @@ class ScoringPipeline:
                     **scorer_info
                 }
                 logger.debug(f"✓ {scorer_name}: {score:.4f} (séquentiel avec deps)")
+                self.metrics_manager.record_execution(f'{scorer_name}_execution', exec_time)
             else:
                 metadata[scorer_name] = {
                     'execution_time': exec_time,
@@ -808,6 +820,7 @@ class ScoringPipeline:
                     'error': 'Returned None after dependency injection',
                     **scorer_info
                 }
+                self.metrics_manager.increment_error(f'{scorer_name}_errors')
         
         return scores, metadata
     
@@ -1036,13 +1049,6 @@ class ScoringPipeline:
         except Exception as e:
             logger.warning(f"⚠ Erreur cache score {scorer_name} pour {user_id}: {str(e)}")
     
-    def _update_metrics(self, metric_name: str, value: float):
-        """Met à jour les métriques de performance."""
-        self.execution_metrics[metric_name].append(value)
-        
-        # Limitation de l'historique des métriques
-        if len(self.execution_metrics[metric_name]) > 1000:
-            self.execution_metrics[metric_name] = self.execution_metrics[metric_name][-500:]
     
     def get_performance_metrics(self) -> Dict[str, Any]:
         """
@@ -1051,36 +1057,23 @@ class ScoringPipeline:
         Returns:
             Dictionnaire avec toutes les métriques
         """
-        metrics = {
-            'execution_metrics': {},
-            'error_metrics': dict(self.error_metrics),
+        all_metrics = self.metrics_manager.get_all_metrics()
+        return {
+            'execution_metrics': all_metrics.get('execution_metrics', {}),
+            'error_metrics': all_metrics.get('error_metrics', {}),
             'configuration': {
                 'cache_enabled': self.cache_enabled,
                 'parallel_enabled': self.parallel_enabled,
                 'max_workers': self.max_workers,
                 'timeout_seconds': self.timeout_seconds
-            }
+            },
+            'timestamp': all_metrics.get('timestamp')
         }
         
-        # Calcul des statistiques pour chaque métrique
-        for metric_name, values in self.execution_metrics.items():
-            if values:
-                import statistics
-                metrics['execution_metrics'][metric_name] = {
-                    'count': len(values),
-                    'mean': statistics.mean(values),
-                    'median': statistics.median(values),
-                    'min': min(values),
-                    'max': max(values),
-                    'p95': sorted(values)[int(len(values) * 0.95)] if len(values) > 20 else max(values)
-                }
-        
-        return metrics
     
     def reset_metrics(self):
         """Remet à zéro toutes les métriques."""
-        self.execution_metrics.clear()
-        self.error_metrics.clear()
+        self.metrics_manager.clear_all_metrics()
         logger.info("📊 Métriques du pipeline remises à zéro")
     
     def health_check(self) -> Dict[str, Any]:
@@ -1105,6 +1098,14 @@ class ScoringPipeline:
                 'dependency_errors': registry_summary['dependency_errors']
             }
             
+            # ✅ NOUVEAU : Check MetricsManager (Redis)
+            metrics_health = self.metrics_manager.health_check()
+            health_status['checks']['metrics_manager'] = {
+                'status': 'ok' if metrics_health['healthy'] else 'error',
+                'redis_connected': metrics_health['healthy'],
+                'metrics_count': metrics_health.get('metrics_count', {})
+            }
+
             # Vérification de la configuration
             config_summary = config_manager.get_config_summary()
             validation_errors = config_summary.get('validation_errors', {})

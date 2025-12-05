@@ -80,11 +80,30 @@ export const routes: Routes = [
     title: 'Synthèse Batch - Instagram Scoring',
   },
   {
-    path: 'monitoring',
+    path: 'systeme',
+    redirectTo: 'systeme/monitoring',
+    pathMatch: 'full',
+  },
+  {
+    path: 'systeme/monitoring',
     loadComponent: () =>
       import('./features/monitoring/monitoring.component').then((m) => m.MonitoringComponent),
     canActivate: [MaintenanceGuard, AuthGuard, AdminGuard],
     title: 'Monitoring - Instagram Scoring',
+  },
+  {
+    path: 'systeme/metric',
+    loadComponent: () =>
+      import('./features/monitoring/scorer-recent-metrics.component').then((m) => m.ScorerRecentMetricsComponent),
+    canActivate: [MaintenanceGuard, AuthGuard, AdminGuard],
+    title: 'Metriques - Instagram Scoring',
+  },
+  {
+    path: 'systeme/redis',
+    loadComponent: () =>
+      import('./features/monitoring/app-redis-health.component').then((m) => m.RedisHealthComponent),
+    canActivate: [MaintenanceGuard, AuthGuard, AdminGuard],
+    title: 'Redis - Instagram Scoring',
   },
   
   // ===== ADMIN (pas de MaintenanceGuard) =====
