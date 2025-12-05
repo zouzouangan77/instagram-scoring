@@ -43,7 +43,7 @@ export class App implements OnInit {
     const user = this.authService.getCurrentUser();
     
     // 👑 Les admins ne sont pas concernés
-    if (user?.role === 'admin') {
+    if (user?.roles?.includes('ADMIN')) {
       console.log('👑 Admin - pas de vérification maintenance au startup');
       return;
     }

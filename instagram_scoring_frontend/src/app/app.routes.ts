@@ -19,13 +19,6 @@ export const routes: Routes = [
     canActivate: [GuestGuard],
     title: 'Connexion - Instagram Scoring',
   },
-  {
-    path: 'register',
-    loadComponent: () =>
-      import('./components/register/register.component').then((m) => m.RegisterComponent),
-    canActivate: [GuestGuard],
-    title: 'Inscription - Instagram Scoring',
-  },
 
   // ===== ROUTES PROTÉGÉES (bloquées en maintenance sauf admin) =====
   {

@@ -12,6 +12,8 @@ from datetime import datetime
 import uvicorn
 from pathlib import Path
 import sys
+import os
+import json
 
 # ✅ CONFIGURATION DES CHEMINS AVANT TOUT IMPORT
 PROJECT_ROOT = Path(__file__).parent.parent
@@ -48,7 +50,6 @@ async def lifespan(app: FastAPI):
     try:
         # 🎯 ÉTAPE 0: Initialisation de l'AuthService
         logger.info("🔐 Initialisation de l'authentification...")
-        import os
         from api.service.auth_service import initialize_auth_service
         
         secret_key = os.getenv("AUTH_SECRET_KEY", "your-secret-key-change-in-production-min-32-chars")
@@ -99,10 +100,9 @@ async def lifespan(app: FastAPI):
             from db_data.models.user.user_entity_dto import UserEntityDTO
             from db_data.models.post.post_entity_dto import PostEntityDTO
             
-            # Dans le lifespan de main.py
             sample_user = UserEntityDTO(
-                id="999999",  # ✅ STRING
-                name="Test User",  # ✅ 'name' au lieu de 'username'
+                id="999999",
+                name="Test User",
                 biography="Test biography for warmup 🙏",
                 nbFollowers=10000,
                 nbFollowings=500,
@@ -112,16 +112,16 @@ async def lifespan(app: FastAPI):
 
             sample_posts = [
                 PostEntityDTO(
-                    id=999991,  # ✅ INTEGER
+                    id=999991,
                     caption="Test post for warmup faith blessed",
                     hashtags=["test", "warmup"],
                     likesCount=100,
                     commentsCount=10,
                     posted_at=datetime.now(),
-                    userId="999999",  # ✅ STRING
+                    userId="999999",
                     createdAt=datetime.now()
                 )
-]
+            ]
             
             logger.info("🔥 Réchauffement du pipeline...")
             warmup_result = scoring_pipeline.warm_up(
@@ -192,24 +192,65 @@ app = FastAPI(
     lifespan=lifespan
 )
 
-# Configuration CORS
+# ==================== CONFIGURATION CORS DEPUIS .ENV ====================
+
+# Récupérer les origines depuis .env
+cors_origins_str = os.getenv("CORS_ORIGINS", '["*"]')
+try:
+    cors_origins = json.loads(cors_origins_str)
+except json.JSONDecodeError:
+    logger.warning("⚠️ CORS_ORIGINS invalide dans .env, utilisation de ['*']")
+    cors_origins = ["*"]
+
+cors_credentials = os.getenv("CORS_CREDENTIALS", "true").lower() == "true"
+
+cors_methods_str = os.getenv("CORS_METHODS", '["*"]')
+try:
+    cors_methods = json.loads(cors_methods_str)
+except json.JSONDecodeError:
+    cors_methods = ["*"]
+
+cors_headers_str = os.getenv("CORS_HEADERS", '["*"]')
+try:
+    cors_headers = json.loads(cors_headers_str)
+except json.JSONDecodeError:
+    cors_headers = ["*"]
+
+logger.info(f"🌐 CORS configuré - Origins: {cors_origins}")
+
+# ==================== ORDRE CRITIQUE DES MIDDLEWARES ====================
+# ⚠️ L'ORDRE EST IMPORTANT !
+# Les middlewares sont exécutés de BAS EN HAUT (dernier ajouté = premier exécuté)
+
+# 1️⃣ CORS EN PREMIER - Doit traiter les requêtes OPTIONS avant tout
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=cors_origins,
+    allow_credentials=cors_credentials,
+    allow_methods=cors_methods,
+    allow_headers=cors_headers,
+    expose_headers=["*"],
 )
 
-# Ajouter le middleware d'authentification
+# 2️⃣ MAINTENANCE - Vérifie le mode maintenance
+from api.middleware.maintenance_middleware import MaintenanceMiddleware
+app.add_middleware(MaintenanceMiddleware)
+
+# 3️⃣ AUTHENTIFICATION - Vérifie les tokens (mais pas pour OPTIONS)
 from api.middleware.auth_middleware import AuthMiddleware
 app.add_middleware(AuthMiddleware)
 
-# Inclusion des routers
-from api.routers import scoring_router, scorers_router, monitoring_router, admin_router, data_router, auth_router
-from api.middleware.maintenance_middleware import MaintenanceMiddleware
+# ==================== INCLUSION DES ROUTERS ====================
 
-app.add_middleware(MaintenanceMiddleware)
+from api.routers import (
+    scoring_router,
+    scorers_router,
+    monitoring_router,
+    admin_router,
+    data_router,
+    auth_router
+)
+
 app.include_router(auth_router.router, prefix="/api/instagram_scoring/auth", tags=["Authentication"])
 app.include_router(scoring_router.router, prefix="/api/instagram_scoring/scoring", tags=["Scoring"])
 app.include_router(scorers_router.router, prefix="/api/instagram_scoring/scorers", tags=["Scorers"])
@@ -332,8 +373,6 @@ async def general_exception_handler(request, exc):
 # ==================== POINT D'ENTRÉE ====================
 
 if __name__ == "__main__":
-    import os
-    
     host = os.getenv("API_HOST", "0.0.0.0")
     port = int(os.getenv("API_PORT", "8081"))
     reload = os.getenv("API_RELOAD", "True").lower() == "true"

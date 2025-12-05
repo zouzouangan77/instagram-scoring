@@ -142,7 +142,7 @@ export class SidebarComponent {
   private authService = inject(AuthService);
   isAdmin = computed(() => {
     const user = this.authService.getCurrentUser();
-    return user?.role === 'admin';
+    return user?.roles?.includes('ADMIN') || false;
   });
   navItems = signal<NavItem[]>([
     {

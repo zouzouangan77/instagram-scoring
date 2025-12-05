@@ -136,9 +136,10 @@ export class RegisterComponent implements OnInit {
     this.loading = true;
     const request: RegisterRequest = {
       email: this.f['email'].value,
-      username: this.f['username'].value,
+      firstname: this.f['firstname'].value,
       password: this.f['password'].value,
-      full_name: this.f['full_name'].value
+      lastname: this.f['lastname'].value,
+      roles: ['USER']
     };
 
     this.authService.register(request).subscribe({

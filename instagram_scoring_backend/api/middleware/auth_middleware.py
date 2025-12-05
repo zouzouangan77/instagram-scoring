@@ -1,5 +1,6 @@
 """
 Middleware d'authentification pour protéger les endpoints FastAPI.
+CORRECTION: Ajoute les en-têtes CORS aux réponses d'erreur
 """
 
 from fastapi import HTTPException, status
@@ -8,6 +9,8 @@ from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware
 from datetime import datetime
 import logging
+import os
+import json
 
 from api.service.auth_service import get_auth_service
 
@@ -33,6 +36,80 @@ class AuthMiddleware(BaseHTTPMiddleware):
     Middleware pour gérer l'authentification JWT sur les routes protégées.
     """
 
+    def __init__(self, app):
+        super().__init__(app)
+        # Charger la config CORS depuis .env
+        cors_origins_str = os.getenv("CORS_ORIGINS", '["*"]')
+        try:
+            self.cors_origins = json.loads(cors_origins_str)
+        except json.JSONDecodeError:
+            self.cors_origins = ["*"]
+
+    def _get_cors_headers(self, request: Request) -> dict:
+        """
+        Génère les en-têtes CORS pour une réponse.
+        
+        Args:
+            request: Requête HTTP
+            
+        Returns:
+            Dictionnaire des en-têtes CORS
+        """
+        origin = request.headers.get("origin", "*")
+        
+        # Si CORS_ORIGINS = ["*"], accepter toutes les origines
+        if "*" in self.cors_origins:
+            allowed_origin = "*"
+        # Sinon, vérifier si l'origine est autorisée
+        elif origin in self.cors_origins:
+            allowed_origin = origin
+        else:
+            allowed_origin = self.cors_origins[0] if self.cors_origins else "*"
+
+        return {
+            "Access-Control-Allow-Origin": allowed_origin,
+            "Access-Control-Allow-Credentials": "true",
+            "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS, PATCH",
+            "Access-Control-Allow-Headers": "Content-Type, Authorization, Accept, Origin, X-Requested-With",
+            "Access-Control-Max-Age": "3600",
+        }
+
+    def _create_cors_error_response(
+        self, 
+        request: Request, 
+        status_code: int, 
+        message: str,
+        extra_headers: dict = None
+    ) -> JSONResponse:
+        """
+        Crée une réponse d'erreur avec les en-têtes CORS.
+        
+        Args:
+            request: Requête HTTP
+            status_code: Code HTTP
+            message: Message d'erreur
+            extra_headers: En-têtes supplémentaires
+            
+        Returns:
+            JSONResponse avec CORS
+        """
+        headers = self._get_cors_headers(request)
+        
+        if extra_headers:
+            headers.update(extra_headers)
+
+        return JSONResponse(
+            status_code=status_code,
+            content={
+                "error": {
+                    "code": status_code,
+                    "message": message,
+                    "timestamp": datetime.now().isoformat()
+                }
+            },
+            headers=headers,
+        )
+
     async def dispatch(self, request: Request, call_next):
         """
         Traite chaque requête.
@@ -44,6 +121,10 @@ class AuthMiddleware(BaseHTTPMiddleware):
         Returns:
             Réponse HTTP
         """
+        # ✅ TOUJOURS permettre les requêtes OPTIONS (CORS preflight)
+        if request.method == "OPTIONS":
+            return await call_next(request)
+        
         # Vérifier si la route est publique
         if request.url.path in PUBLIC_ROUTES or request.url.path.startswith("/api/docs"):
             return await call_next(request)
@@ -52,19 +133,14 @@ class AuthMiddleware(BaseHTTPMiddleware):
         auth_header = request.headers.get("Authorization")
         
         # Les routes protégées nécessitent un token
-        if request.url.path.startswith("/api/") and request.method != "OPTIONS":
+        if request.url.path.startswith("/api/"):
             if not auth_header:
                 logger.warning(f"❌ Accès sans token à {request.url.path}")
-                return JSONResponse(
-                    status_code=status.HTTP_401_UNAUTHORIZED,
-                    content={
-                        "error": {
-                            "code": 401,
-                            "message": "Authentification requise",
-                            "timestamp": datetime.now().isoformat()
-                        }
-                    },
-                    headers={"WWW-Authenticate": "Bearer"},
+                return self._create_cors_error_response(
+                    request,
+                    status.HTTP_401_UNAUTHORIZED,
+                    "Authentification requise",
+                    extra_headers={"WWW-Authenticate": "Bearer"}
                 )
 
             # Vérifier le format du header
@@ -74,16 +150,11 @@ class AuthMiddleware(BaseHTTPMiddleware):
                     raise ValueError("Invalid scheme")
             except ValueError:
                 logger.warning(f"❌ Format Authorization invalide")
-                return JSONResponse(
-                    status_code=status.HTTP_401_UNAUTHORIZED,
-                    content={
-                        "error": {
-                            "code": 401,
-                            "message": "Format d'authentification invalide",
-                            "timestamp": datetime.now().isoformat()
-                        }
-                    },
-                    headers={"WWW-Authenticate": "Bearer"},
+                return self._create_cors_error_response(
+                    request,
+                    status.HTTP_401_UNAUTHORIZED,
+                    "Format d'authentification invalide",
+                    extra_headers={"WWW-Authenticate": "Bearer"}
                 )
 
             # Vérifier le token
@@ -93,38 +164,29 @@ class AuthMiddleware(BaseHTTPMiddleware):
                 
                 if not payload:
                     logger.warning(f"❌ Token invalide/expiré pour {request.url.path}")
-                    return JSONResponse(
-                        status_code=status.HTTP_401_UNAUTHORIZED,
-                        content={
-                            "error": {
-                                "code": 401,
-                                "message": "Token invalide ou expiré",
-                                "timestamp": datetime.now().isoformat()
-                            }
-                        },
-                        headers={"WWW-Authenticate": "Bearer"},
+                    return self._create_cors_error_response(
+                        request,
+                        status.HTTP_401_UNAUTHORIZED,
+                        "Token invalide ou expiré",
+                        extra_headers={"WWW-Authenticate": "Bearer"}
                     )
 
                 # Ajouter les infos utilisateur à la requête
-                request.state.user_id = payload.get("sub")
+                request.state.id = payload.get("sub")
                 request.state.email = payload.get("email")
-                request.state.username = payload.get("username")
-                request.state.role = payload.get("role", "user")
+                request.state.firstname = payload.get("firstname")
+                request.state.lastname = payload.get("lastname")
+                request.state.roles = payload.get("roles")
 
-                logger.debug(f"✅ Token valide pour {request.state.username}")
+                logger.debug(f"✅ Token valide pour {request.state.email}")
 
             except Exception as e:
                 logger.error(f"❌ Erreur vérification token: {str(e)}")
-                return JSONResponse(
-                    status_code=status.HTTP_401_UNAUTHORIZED,
-                    content={
-                        "error": {
-                            "code": 401,
-                            "message": "Erreur d'authentification",
-                            "timestamp": datetime.now().isoformat()
-                        }
-                    },
-                    headers={"WWW-Authenticate": "Bearer"},
+                return self._create_cors_error_response(
+                    request,
+                    status.HTTP_401_UNAUTHORIZED,
+                    "Erreur d'authentification",
+                    extra_headers={"WWW-Authenticate": "Bearer"}
                 )
 
         return await call_next(request)
@@ -200,10 +262,11 @@ async def get_current_user_from_request(request: Request) -> dict:
         )
 
     return {
-        "id": request.state.user_id,
+        "id": request.state.id,
         "email": request.state.email,
-        "username": request.state.username,
-        "role": request.state.role,
+        "firstname": request.state.firstname,
+        "lastname": request.state.lastname,
+        "roles": request.state.roles,
     }
 
 
@@ -230,8 +293,8 @@ async def require_role(required_role: str):
     async def check_role(request: Request):
         user = await get_current_user_from_request(request)
         
-        if user["role"] != required_role:
-            logger.warning(f"❌ Rôle insuffisant: {user['role']} != {required_role}")
+        if required_role not in user.roles:
+            logger.warning(f"❌ Rôle insuffisant: {user.roles} ne contient pas {required_role}")
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail=f"Rôle '{required_role}' requis",

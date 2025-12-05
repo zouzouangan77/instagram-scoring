@@ -1,6 +1,7 @@
 import { Injectable, inject } from '@angular/core';
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { Observable } from 'rxjs';
+import { defaultConfig } from '../config/app-config';
 
 // Extend Window interface to include __env
 declare global {
@@ -16,9 +17,23 @@ declare global {
 })
 export class ApiBaseService {
   protected http = inject(HttpClient);
-  // Lire depuis window.__env (injecté par docker-entrypoint.sh) avec fallback
-  //protected baseUrl = (window as any).__env?.apiBaseUrl || 'https://instagram-scraping-scoring.qxy.fr/api/instagram_scoring';
-  protected baseUrl = 'http://localhost:8081/api/instagram_scoring';
+  
+  // Correction : mieux gérer le fallback
+  protected baseUrl: string;
+
+  constructor() {
+    // Vérifier d'abord window.__env
+    const envUrl = window.__env?.apiBaseUrl;
+    
+    // Si la variable n'est pas remplacée (contient encore %), utiliser localhost
+    if (envUrl && !envUrl.includes('%')) {
+      this.baseUrl = envUrl;
+      console.log('🔧 Using environment URL:', this.baseUrl);
+    } else {
+      this.baseUrl = 'http://localhost:8081/api/instagram_scoring';
+      console.log('🔧 Using default URL:', this.baseUrl);
+    }
+  }
 
   protected get<T>(endpoint: string, params?: HttpParams): Observable<T> {
     return this.http.get<T>(`${this.baseUrl}${endpoint}`, { params });

@@ -7,7 +7,7 @@ import { UserEntityDTO, PostEntityDTO } from '../models/api.models';
   providedIn: 'root',
 })
 export class DataService extends ApiBaseService {
-  protected override baseUrl = 'http://localhost:8000';
+  
 
   /**
    * Get all users

@@ -12,8 +12,8 @@ except ImportError:
     PostService = None
 
 try:
-    from .user_auth_service import UserAuthService
+    from .account_service import AccountService
 except ImportError:
-    PostService = None
+    AccountService = None
 
-__all__ = ['UserService', 'PostService', 'UserAuthService']
+__all__ = ['UserService', 'PostService', 'AccountService']

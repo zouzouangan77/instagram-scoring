@@ -1,10 +1,13 @@
 """
 Middleware pour gérer le mode maintenance.
+CORRECTION: Ajoute les en-têtes CORS aux réponses 503
 """
-from fastapi import Request, HTTPException
+from fastapi import Request
 from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware
 import logging
+import os
+import json
 
 logger = logging.getLogger(__name__)
 
@@ -25,9 +28,51 @@ class MaintenanceMiddleware(BaseHTTPMiddleware):
         "/openapi.json",
         "/redoc"
     ]
+
+    def __init__(self, app):
+        super().__init__(app)
+        # Charger la config CORS depuis .env
+        cors_origins_str = os.getenv("CORS_ORIGINS", '["*"]')
+        try:
+            self.cors_origins = json.loads(cors_origins_str)
+        except json.JSONDecodeError:
+            self.cors_origins = ["*"]
+
+    def _get_cors_headers(self, request: Request) -> dict:
+        """
+        Génère les en-têtes CORS pour une réponse.
+        
+        Args:
+            request: Requête HTTP
+            
+        Returns:
+            Dictionnaire des en-têtes CORS
+        """
+        origin = request.headers.get("origin", "*")
+        
+        # Si CORS_ORIGINS = ["*"], accepter toutes les origines
+        if "*" in self.cors_origins:
+            allowed_origin = "*"
+        # Sinon, vérifier si l'origine est autorisée
+        elif origin in self.cors_origins:
+            allowed_origin = origin
+        else:
+            allowed_origin = self.cors_origins[0] if self.cors_origins else "*"
+
+        return {
+            "Access-Control-Allow-Origin": allowed_origin,
+            "Access-Control-Allow-Credentials": "true",
+            "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS, PATCH",
+            "Access-Control-Allow-Headers": "Content-Type, Authorization, Accept, Origin, X-Requested-With",
+            "Access-Control-Max-Age": "3600",
+        }
     
     async def dispatch(self, request: Request, call_next):
         from src.utils.maintenance_manager import maintenance_manager
+        
+        # ✅ TOUJOURS permettre les requêtes OPTIONS (CORS preflight)
+        if request.method == "OPTIONS":
+            return await call_next(request)
         
         # 1) Vérifier si la maintenance est active
         if not maintenance_manager.is_enabled():
@@ -41,19 +86,18 @@ class MaintenanceMiddleware(BaseHTTPMiddleware):
         user = self._get_authenticated_user(request)
 
         # 4) Les admins ont un accès complet
-        if user and user.role == "admin":
+        if user and "ADMIN" in user.roles:
             logger.info(f"👑 Admin bypass: {request.method} {request.url.path}")
             return await call_next(request)
 
-        # 5) Bloquer la requête
+        # 5) Bloquer la requête avec CORS
         return self._create_maintenance_response(request, maintenance_manager)
-
 
     def _get_authenticated_user(self, request: Request):
         """Extrait l'utilisateur depuis le JWT."""
         try:
             from api.service.auth_service import get_auth_service
-            from db_data.repositories.user_auth_repository import UserAuthRepository
+            from db_data.repositories.account_repository import AccountRepository
 
             # Extraire le token Authorization
             authorization: str = request.headers.get("Authorization", "")
@@ -76,23 +120,26 @@ class MaintenanceMiddleware(BaseHTTPMiddleware):
 
             # Récupérer l'utilisateur depuis la base
             user_id = payload.get("sub")
-            repository = UserAuthRepository()
+            repository = AccountRepository()
             user = repository.get_user_by_id(user_id)
             
             if not user or not user.is_active:
                 return None
 
-            logger.debug(f"Utilisateur authentifié: {user.email} (role: {user.role})")
+            logger.debug(f"Utilisateur authentifié: {user.email} (role: {user.roles})")
             return user
 
         except Exception as e:
             logger.debug(f"Extraction utilisateur échouée: {e}")
             return None
         
-
     def _create_maintenance_response(self, request: Request, maintenance_manager) -> JSONResponse:
-        """Crée la réponse 503."""
+        """Crée la réponse 503 avec en-têtes CORS."""
         status = maintenance_manager.get_status()
+
+        # ✅ Ajouter les en-têtes CORS
+        cors_headers = self._get_cors_headers(request)
+        cors_headers["Retry-After"] = str(status.get("duration_seconds", 3600))
 
         return JSONResponse(
             status_code=503,
@@ -108,7 +155,7 @@ class MaintenanceMiddleware(BaseHTTPMiddleware):
                     },
                 }
             },
-            headers={"Retry-After": str(status.get("duration_seconds", 3600))}
+            headers=cors_headers
         )
     
     def _is_path_allowed(self, path: str) -> bool:

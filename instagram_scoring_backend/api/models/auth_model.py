@@ -2,6 +2,7 @@
 Modèles pour l'authentification et la gestion des utilisateurs.
 """
 
+from ast import List
 from pydantic import BaseModel, EmailStr, Field
 from typing import Optional
 from datetime import datetime
@@ -10,16 +11,16 @@ from datetime import datetime
 class UserRegister(BaseModel):
     """Modèle pour l'enregistrement d'un nouvel utilisateur."""
     email: EmailStr = Field(..., description="Email de l'utilisateur")
-    username: str = Field(..., min_length=3, max_length=50, description="Nom d'utilisateur")
     password: str = Field(..., min_length=8, description="Mot de passe (min 8 caractères)")
-    full_name: Optional[str] = Field(None, description="Nom complet")
-
+    firstname: Optional[str] = Field(None, min_length=2, max_length=50)
+    lastname: Optional[str] = Field(None, min_length=2, max_length=50)
+    
     class Config:
         example = {
             "email": "user@example.com",
-            "username": "john_doe",
-            "password": "SecurePassword123!",
-            "full_name": "John Doe"
+            "password": "SecurePassword123",
+            "firstname": "John!",
+            "lastname": " Doe"
         }
 
 
@@ -37,26 +38,27 @@ class UserLogin(BaseModel):
 
 class UserResponse(BaseModel):
     """Modèle de réponse utilisateur (sans mot de passe)."""
-    id: str
+    id: int
     email: str
-    username: str
-    full_name: Optional[str]
-    is_active: bool
-    created_at: datetime
-    updated_at: datetime
-    role: str = "user"
+    firstname: Optional[str]
+    lastname: Optional[str]
+    roles: list[str] = Field(default_factory=lambda: ["USER"])
+    created_at: Optional[datetime]
+    updated_at: Optional[datetime]
 
     class Config:
-        example = {
-            "id": "550e8400-e29b-41d4-a716-446655440000",
-            "email": "user@example.com",
-            "username": "john_doe",
-            "full_name": "John Doe",
-            "is_active": True,
-            "created_at": "2024-12-04T10:30:00",
-            "updated_at": "2024-12-04T10:30:00",
-            "role": "user"
+        schema_extra = {
+            "example": {
+                "id": 1,
+                "email": "user@example.com",
+                "firstname": "John",
+                "lastname": "Doe",
+                "roles": ["USER"],
+                "created_at": "2024-12-04T10:30:00",
+                "updated_at": "2024-12-04T10:30:00"
+            }
         }
+
 
 
 class TokenResponse(BaseModel):
@@ -104,23 +106,29 @@ class AuthResponse(BaseModel):
     timestamp: datetime = Field(default_factory=datetime.now)
 
     class Config:
-        example = {
-            "success": True,
-            "message": "Connexion réussie",
-            "data": {
-                "user": {
-                    "id": "550e8400-e29b-41d4-a716-446655440000",
-                    "email": "user@example.com",
-                    "username": "john_doe"
+        schema_extra = {
+            "example": {
+                "success": True,
+                "message": "Connexion réussie",
+                "data": {
+                    "user": {
+                        "id": 1,
+                        "email": "user@example.com",
+                        "firstname": "John",
+                        "lastname": "Doe",
+                        "roles": ["user"],
+                        "created_at": "2024-12-04T10:30:00",
+                        "updated_at": "2024-12-04T10:30:00"
+                    },
+                    "tokens": {
+                        "access_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
+                        "refresh_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
+                        "token_type": "bearer",
+                        "expires_in": 3600
+                    }
                 },
-                "tokens": {
-                    "access_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
-                    "refresh_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
-                    "token_type": "bearer",
-                    "expires_in": 3600
-                }
-            },
-            "timestamp": "2024-12-04T10:30:00"
+                "timestamp": "2024-12-04T10:30:00"
+            }
         }
 
 

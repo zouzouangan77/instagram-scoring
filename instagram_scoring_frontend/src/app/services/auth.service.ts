@@ -1,9 +1,9 @@
 import { Injectable } from '@angular/core';
-import { HttpClient, HttpHeaders } from '@angular/common/http';
+import { HttpHeaders } from '@angular/common/http';
 import { Router } from '@angular/router';
-import { BehaviorSubject, Observable, throwError } from 'rxjs';
+import { BehaviorSubject, Observable, of } from 'rxjs';
 import { tap, catchError } from 'rxjs/operators';
-import { of } from 'rxjs';
+import { ApiBaseService } from './api-base.service';
 
 export interface LoginRequest {
   email: string;
@@ -12,24 +12,28 @@ export interface LoginRequest {
 
 export interface RegisterRequest {
   email: string;
-  username: string;
+  firstname?: string;
+  lastname?: string;
+  roles: string[];
   password: string;
-  full_name: string;
 }
 
-// ✅ NOUVELLE STRUCTURE qui correspond au backend
+export interface User {
+  id: string;
+  email: string;
+  firstname?: string;
+  lastname?: string;
+  roles: string[];
+  created_at?: string;
+  updated_at?: string;
+}
+
 export interface AuthResponse {
   success: boolean;
   message: string;
-  data: {
-    user: {
-      id: string;
-      email: string;
-      username: string;
-      full_name: string;
-      role: string;
-    };
-    tokens: {
+  data?: {
+    user?: User;
+    tokens?: {
       access_token: string;
       refresh_token: string;
       token_type: string;
@@ -39,94 +43,88 @@ export interface AuthResponse {
   timestamp: string;
 }
 
-export interface User {
-  id: string;
-  email: string;
-  username: string;
-  full_name: string;
-  role: string;
-  is_active?: boolean;
-  created_at?: string;
-}
-
 @Injectable({
   providedIn: 'root'
 })
-export class AuthService {
-  private apiUrl = 'http://localhost:8081/api/instagram_scoring/auth'; 
+export class AuthService extends ApiBaseService {
   private currentUserSubject = new BehaviorSubject<User | null>(this.getUserFromStorage());
   public currentUser$ = this.currentUserSubject.asObservable();
-
   private isAuthenticatedSubject = new BehaviorSubject<boolean>(!!this.getAccessToken());
   public isAuthenticated$ = this.isAuthenticatedSubject.asObservable();
 
-  constructor(private http: HttpClient, private router: Router) {
-  const token = this.getAccessToken();
-  if (token) {
-    this.getProfile().subscribe({
-      next: user => {
-        if (user) this.currentUserSubject.next(user);
-      },
-      error: () => {
-        console.warn("⚠️ Le token est invalide → logout()");
-        this.logout();
-      }
-    });
+  constructor(private router: Router) {
+    super();
+    console.log('🔧 AuthService initialized with baseUrl:', this.baseUrl);
+    
+    // Vérifier si l'utilisateur est déjà connecté au chargement
+    if (this.getAccessToken()) {
+      this.getProfile().subscribe({
+        next: user => this.currentUserSubject.next(user),
+        error: () => this.logout()
+      });
+    }
   }
-}
-
 
   /**
    * Enregistrer un nouvel utilisateur
    */
   register(request: RegisterRequest): Observable<AuthResponse> {
-    return this.http.post<AuthResponse>(`${this.apiUrl}/register`, request)
-      .pipe(
-        tap(response => {
-          console.log('✅ Register response:', response);
-          this.handleAuthResponse(response);
-        }),
-        catchError(error => {
-          console.error('❌ Erreur enregistrement:', error);
-          throw error;
-        })
-      );
+    console.log('📝 Register request to:', `${this.baseUrl}/auth/register`);
+    return this.post<AuthResponse>('/auth/register', request).pipe(
+      tap(response => {
+        console.log('✅ Register response:', response);
+        this.handleAuthResponse(response);
+      }),
+      catchError(error => {
+        console.error('❌ Erreur enregistrement:', error);
+        throw error;
+      })
+    );
   }
 
   /**
    * Se connecter avec email/password
    */
   login(request: LoginRequest): Observable<AuthResponse> {
-    return this.http.post<AuthResponse>(`${this.apiUrl}/login`, request)
-      .pipe(
-        tap(response => {
-          console.log('✅ Login response:', response);
-          this.handleAuthResponse(response);
-        }),
-        catchError(error => {
-          console.error('❌ Erreur connexion:', error);
-          throw error;
-        })
-      );
+    console.log('🔐 Login request to:', `${this.baseUrl}/auth/login`);
+    console.log('🔐 Credentials:', { email: request.email, password: '***' });
+    
+    return this.post<AuthResponse>('/auth/login', request).pipe(
+      tap(response => {
+        console.log('✅ Login response:', response);
+        this.handleAuthResponse(response);
+      }),
+      catchError(error => {
+        console.error('❌ Erreur connexion:', error);
+        console.error('❌ Error details:', {
+          status: error.status,
+          statusText: error.statusText,
+          url: error.url,
+          message: error.message,
+          error: error.error
+        });
+        throw error;
+      })
+    );
   }
 
   /**
    * Récupérer le profil de l'utilisateur actuel
    */
   getProfile(): Observable<User> {
-    return this.http.get<any>(`${this.apiUrl}/me`)
-      .pipe(
-        tap(response => {
-          console.log('✅ Profile response:', response);
-          const user = response.data?.user || response;
-          this.currentUserSubject.next(user);
-          this.saveUserToStorage(user);
-        }),
-        catchError(error => {
-          console.error('❌ Erreur récupération profil:', error);
-          return throwError(() => error); 
-        })
-      );
+    console.log('👤 Profile request to:', `${this.baseUrl}/auth/me`);
+    return this.get<any>('/auth/me').pipe(
+      tap(response => {
+        console.log('✅ Profile response:', response);
+        const user = response.data?.user || response;
+        this.currentUserSubject.next(user);
+        this.saveUserToStorage(user);
+      }),
+      catchError(error => {
+        console.error('❌ Erreur récupération profil:', error);
+        return of(null as any);
+      })
+    );
   }
 
   /**
@@ -138,65 +136,62 @@ export class AuthService {
       return of(null as any);
     }
 
-    return this.http.post<AuthResponse>(`${this.apiUrl}/refresh`, {
+    console.log('🔄 Refresh token request to:', `${this.baseUrl}/auth/refresh`);
+    return this.post<AuthResponse>('/auth/refresh', {
       refresh_token: refreshToken
-    })
-      .pipe(
-        tap(response => {
-          console.log('✅ Refresh response:', response);
-          this.handleAuthResponse(response);
-        }),
-        catchError(error => {
-          console.error('❌ Erreur refresh token:', error);
-          this.logout();
-          return of(null as any);
-        })
-      );
+    }).pipe(
+      tap(response => {
+        console.log('✅ Refresh response:', response);
+        this.handleAuthResponse(response);
+      }),
+      catchError(error => {
+        console.error('❌ Erreur refresh token:', error);
+        this.logout();
+        return of(null as any);
+      })
+    );
   }
 
   /**
    * Changer le mot de passe
    */
   changePassword(oldPassword: string, newPassword: string): Observable<any> {
-    return this.http.post(`${this.apiUrl}/change-password`, {
+    return this.post('/auth/change-password', {
       old_password: oldPassword,
       new_password: newPassword
-    })
-      .pipe(
-        catchError(error => {
-          console.error('❌ Erreur changement password:', error);
-          throw error;
-        })
-      );
+    }).pipe(
+      catchError(error => {
+        console.error('❌ Erreur changement password:', error);
+        throw error;
+      })
+    );
   }
 
   /**
    * Demander une réinitialisation de mot de passe
    */
   requestPasswordReset(email: string): Observable<any> {
-    return this.http.post(`${this.apiUrl}/password-reset`, { email })
-      .pipe(
-        catchError(error => {
-          console.error('❌ Erreur demande reset password:', error);
-          throw error;
-        })
-      );
+    return this.post('/auth/password-reset', { email }).pipe(
+      catchError(error => {
+        console.error('❌ Erreur demande reset password:', error);
+        throw error;
+      })
+    );
   }
 
   /**
    * Confirmer la réinitialisation de mot de passe
    */
   confirmPasswordReset(token: string, newPassword: string): Observable<any> {
-    return this.http.post(`${this.apiUrl}/password-reset-confirm`, {
+    return this.post('/auth/password-reset-confirm', {
       token,
       new_password: newPassword
-    })
-      .pipe(
-        catchError(error => {
-          console.error('❌ Erreur confirmation reset password:', error);
-          throw error;
-        })
-      );
+    }).pipe(
+      catchError(error => {
+        console.error('❌ Erreur confirmation reset password:', error);
+        throw error;
+      })
+    );
   }
 
   /**
@@ -259,7 +254,6 @@ export class AuthService {
   private handleAuthResponse(response: AuthResponse): void {
     console.log('🔍 handleAuthResponse appelé avec:', response);
     
-    // ✅ NOUVELLE LOGIQUE qui correspond à la structure backend
     if (response && response.data && response.data.tokens) {
       const { access_token, refresh_token } = response.data.tokens;
       const user = response.data.user;

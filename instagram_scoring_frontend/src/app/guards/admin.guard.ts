@@ -16,7 +16,7 @@ export class AdminGuard implements CanActivate {
     const user = this.authService.getCurrentUser();
     
     // Vérifier si l'utilisateur est connecté ET a le rôle admin
-    if (user && user.role === 'admin') {
+    if (user?.roles?.includes('ADMIN')) {
       return true;
     }
     

@@ -17,15 +17,15 @@ from api.models.auth_model import (
     PasswordResetConfirm,
 )
 from api.service.auth_service import get_auth_service, AuthService
-from db_data.services.user_auth_service import UserAuthService
-from db_data.repositories.user_auth_repository import UserAuthRepository
+from db_data.services.account_service import AccountService
+from db_data.repositories.account_repository import AccountRepository
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["Authentication"])
 
 # Initialiser le service d'authentification
-user_auth_service = UserAuthService(repository=UserAuthRepository())
+account_service = AccountService(repository=AccountRepository())
 
 
 @router.post(
@@ -40,18 +40,19 @@ async def register(user_data: UserRegister) -> AuthResponse:
     Enregistre un nouvel utilisateur.
     
     - **email**: Adresse email unique
-    - **username**: Nom d'utilisateur unique (3-50 caractères)
     - **password**: Mot de passe (min 8 caractères)
-    - **full_name**: Nom complet (optionnel)
+    - **firstname**: Prénom (optionnel)
+    - **lastname**: Nom (optionnel)
     """
     auth_service = get_auth_service()
 
     # Enregistrer l'utilisateur via le service
-    success, user_dto, message = user_auth_service.register_user(
+    success, user_response_dto, message = account_service.register_user(
         email=user_data.email,
-        username=user_data.username,
         password=user_data.password,
-        full_name=user_data.full_name,
+        firstname=user_data.firstname,
+        lastname=user_data.lastname,
+        roles=["USER"],
     )
 
     if not success:
@@ -63,16 +64,16 @@ async def register(user_data: UserRegister) -> AuthResponse:
     try:
         # Créer les tokens
         access_token = auth_service.create_access_token(
-            user_id=user_dto.id,
-            email=user_dto.email,
-            username=user_dto.username,
-            role=user_dto.role,
+            user_id=str(user_response_dto.id),
+            email=user_response_dto.email,
+            username=user_response_dto.email,  # Utiliser email comme username
+            role=user_response_dto.roles[0] if user_response_dto.roles else "user",
         )
 
         refresh_token = auth_service.create_refresh_token(
-            user_id=user_dto.id,
-            email=user_dto.email,
-            username=user_dto.username,
+            user_id=str(user_response_dto.id),
+            email=user_response_dto.email,
+            username=user_response_dto.email,
         )
 
         return AuthResponse(
@@ -80,10 +81,11 @@ async def register(user_data: UserRegister) -> AuthResponse:
             message="Utilisateur enregistré avec succès",
             data={
                 "user": {
-                    "id": user_dto.id,
-                    "email": user_dto.email,
-                    "username": user_dto.username,
-                    "full_name": user_dto.full_name,
+                    "id": user_response_dto.id,
+                    "email": user_response_dto.email,
+                    "firstname": user_response_dto.firstname,
+                    "lastname": user_response_dto.lastname,
+                    "roles": user_response_dto.roles,
                 },
                 "tokens": {
                     "access_token": access_token,
@@ -117,16 +119,15 @@ async def login(credentials: UserLogin) -> AuthResponse:
     - **password**: Mot de passe
     """
     logger.info(f"🔍 Tentative de login pour: {credentials.email}")
-    logger.info(f"🔍 Password length: {len(credentials.password)}")
 
     auth_service = get_auth_service()
 
     # Authentifier via le service
-    success, user_dto, message = user_auth_service.login_user(
+    success, user_response_dto, message = account_service.login_user(
         email=credentials.email,
         password=credentials.password,
     )
-    logger.info(f"🔍 Résultat login - Success: {success}, Message: {message}")
+    
     if not success:
         logger.error(f"❌ Échec login pour {credentials.email}: {message}")
         raise HTTPException(
@@ -138,16 +139,16 @@ async def login(credentials: UserLogin) -> AuthResponse:
 
     # Créer les tokens
     access_token = auth_service.create_access_token(
-        user_id=user_dto.id,
-        email=user_dto.email,
-        username=user_dto.username,
-        role=user_dto.role,
+        user_id=str(user_response_dto.id),
+        email=user_response_dto.email,
+        username=user_response_dto.email,
+        role=user_response_dto.roles[0] if user_response_dto.roles else "user",
     )
 
     refresh_token = auth_service.create_refresh_token(
-        user_id=user_dto.id,
-        email=user_dto.email,
-        username=user_dto.username,
+        user_id=str(user_response_dto.id),
+        email=user_response_dto.email,
+        username=user_response_dto.email,
     )
 
     return AuthResponse(
@@ -155,11 +156,11 @@ async def login(credentials: UserLogin) -> AuthResponse:
         message="Connexion réussie",
         data={
             "user": {
-                "id": user_dto.id,
-                "email": user_dto.email,
-                "username": user_dto.username,
-                "full_name": user_dto.full_name,
-                "role": user_dto.role,
+                "id": user_response_dto.id,
+                "email": user_response_dto.email,
+                "firstname": user_response_dto.firstname,
+                "lastname": user_response_dto.lastname,
+                "roles": user_response_dto.roles,
             },
             "tokens": {
                 "access_token": access_token,
@@ -196,14 +197,14 @@ async def refresh(refresh_data: TokenRefresh) -> AuthResponse:
         )
 
     # Récupérer les infos utilisateur depuis le token
-    user_id = payload.get("sub")
+    user_id = int(payload.get("sub"))
     email = payload.get("email")
     username = payload.get("username")
 
-    # Chercher l'utilisateur en BD pour vérifier qu'il existe et est actif
-    user_dto = user_auth_service.get_user(user_id)
-    if not user_dto or not user_dto.is_active:
-        logger.warning(f"⚠️ Utilisateur inexistant ou inactif: {email}")
+    # Chercher l'utilisateur en BD pour vérifier qu'il existe
+    user_response_dto = account_service.get_user(user_id)
+    if not user_response_dto:
+        logger.warning(f"⚠️ Utilisateur inexistant: {email}")
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Utilisateur invalide",
@@ -211,10 +212,10 @@ async def refresh(refresh_data: TokenRefresh) -> AuthResponse:
 
     # Créer un nouveau access token
     new_access_token = auth_service.create_access_token(
-        user_id=user_id,
+        user_id=str(user_id),
         email=email,
         username=username,
-        role=user_dto.role,
+        role=user_response_dto.roles[0] if user_response_dto.roles else "user",
     )
 
     logger.info(f"✅ Token rafraîchi pour: {email}")
@@ -274,7 +275,7 @@ async def change_password(
             detail="Token invalide ou expiré",
         )
 
-    user_id = payload.get("sub")
+    user_id = int(payload.get("sub"))
 
     # Vérifier que les mots de passe correspondent
     if password_data.new_password != password_data.confirm_password:
@@ -284,7 +285,7 @@ async def change_password(
         )
 
     # Changer le mot de passe via le service
-    success, message = user_auth_service.change_password(
+    success, message = account_service.change_password(
         user_id=user_id,
         current_password=password_data.current_password,
         new_password=password_data.new_password,
@@ -318,12 +319,12 @@ async def password_reset_request(reset_data: PasswordReset) -> AuthResponse:
     auth_service = get_auth_service()
 
     # Chercher l'utilisateur (ne pas révéler si existe)
-    user_dto = user_auth_service.repository.get_user_by_email(reset_data.email)
+    user_dto = account_service.repository.get_user_by_email(reset_data.email)
 
     if user_dto:
         # Créer un token de reset
         reset_token = auth_service.create_password_reset_token(
-            user_id=user_dto.id,
+            user_id=str(user_dto.id),
             email=user_dto.email,
         )
 
@@ -376,7 +377,7 @@ async def password_reset_confirm(reset_confirm: PasswordResetConfirm) -> AuthRes
     email = payload.get("email")
     
     # Réinitialiser le mot de passe via le service
-    success, message = user_auth_service.reset_password(email, reset_confirm.new_password)
+    success, message = account_service.reset_password(email, reset_confirm.new_password)
 
     if not success:
         raise HTTPException(
@@ -427,10 +428,10 @@ async def get_current_user_info(authorization: str = Header(None)) -> AuthRespon
             detail="Token invalide ou expiré",
         )
 
-    user_id = payload.get("sub")
-    user_dto = user_auth_service.get_user(user_id)
+    user_id = int(payload.get("sub"))
+    user_response_dto = account_service.get_user(user_id)
 
-    if not user_dto:
+    if not user_response_dto:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Utilisateur non trouvé",
@@ -441,16 +442,13 @@ async def get_current_user_info(authorization: str = Header(None)) -> AuthRespon
         message="Profil récupéré",
         data={
             "user": {
-                "id": user_dto.id,
-                "email": user_dto.email,
-                "username": user_dto.username,
-                "full_name": user_dto.full_name,
-                "role": user_dto.role,
-                "is_active": user_dto.is_active,
-                "is_verified": user_dto.is_verified,
-                "created_at": user_dto.created_at.isoformat() if user_dto.created_at else None,
-                "updated_at": user_dto.updated_at.isoformat() if user_dto.updated_at else None,
-                "last_login_at": user_dto.last_login_at.isoformat() if user_dto.last_login_at else None,
+                "id": user_response_dto.id,
+                "email": user_response_dto.email,
+                "firstname": user_response_dto.firstname,
+                "lastname": user_response_dto.lastname,
+                "roles": user_response_dto.roles,
+                "created_at": user_response_dto.created_at.isoformat() if user_response_dto.created_at else None,
+                "updated_at": user_response_dto.updated_at.isoformat() if user_response_dto.updated_at else None,
             }
         },
     )
@@ -458,12 +456,9 @@ async def get_current_user_info(authorization: str = Header(None)) -> AuthRespon
 
 # ==================== DÉPENDANCES ====================
 
-
 async def get_current_user(authorization: str = Header(None)) -> dict:
     """
-    Dépendance pour extraire et vérifier l'utilisateur courant à partir du header Authorization.
-    
-    Utilisez cette dépendance dans vos endpoints pour les protéger.
+    Dépendance pour extraire et vérifier l'utilisateur courant.
     """
     if not authorization:
         raise HTTPException(
@@ -472,7 +467,6 @@ async def get_current_user(authorization: str = Header(None)) -> dict:
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    # Extraire le token du header "Bearer <token>"
     try:
         scheme, token = authorization.split()
         if scheme.lower() != "bearer":
@@ -485,8 +479,6 @@ async def get_current_user(authorization: str = Header(None)) -> dict:
         )
 
     auth_service = get_auth_service()
-
-    # Vérifier le token
     payload = auth_service.verify_token(token, expected_type="access")
     if not payload:
         raise HTTPException(
@@ -495,23 +487,20 @@ async def get_current_user(authorization: str = Header(None)) -> dict:
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    # Récupérer l'utilisateur
-    user_id = payload.get("sub")
-    user_dto = user_auth_service.get_user(user_id)
-    if not user_dto:
+    user_id = int(payload.get("sub"))
+    user_response_dto = account_service.get_user(user_id)
+    if not user_response_dto:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Utilisateur non trouvé",
         )
 
     return {
-        "id": user_dto.id,
-        "email": user_dto.email,
-        "username": user_dto.username,
-        "full_name": user_dto.full_name,
-        "role": user_dto.role,
-        "is_active": user_dto.is_active,
-        "is_verified": user_dto.is_verified,
-        "created_at": user_dto.created_at,
-        "updated_at": user_dto.updated_at,
+        "id": user_response_dto.id,
+        "email": user_response_dto.email,
+        "firstname": user_response_dto.firstname,
+        "lastname": user_response_dto.lastname,
+        "roles": user_response_dto.roles,
+        "created_at": user_response_dto.created_at,
+        "updated_at": user_response_dto.updated_at,
     }

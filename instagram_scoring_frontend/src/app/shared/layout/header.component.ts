@@ -52,8 +52,8 @@ import { Observable } from 'rxjs';
               </div>
               @if (currentUser()) {
                 <div class="user-info">
-                  <span class="user-name">{{ currentUser()?.username }}</span>
-                  <span class="user-role">{{ currentUser()?.role }}</span>
+                  <span class="user-name">{{ currentUser()?.firstname +' '+ currentUser()?.firstname  }}</span>
+                  <span class="user-role">{{ currentUser()?.roles }}</span>
                 </div>
               }
               <svg class="chevron-icon" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -66,7 +66,7 @@ import { Observable } from 'rxjs';
               <div class="dropdown-menu" [class.show]="showUserMenu()">
                 <div class="dropdown-header">
                   <div class="dropdown-user-info">
-                    <span class="dropdown-username">{{ currentUser()?.username }}</span>
+                    <span class="dropdown-username">{{ currentUser()?.firstname +' '+ currentUser()?.firstname  }}</span>
                     <span class="dropdown-email">{{ currentUser()?.email }}</span>
                   </div>
                 </div>
