@@ -1,7 +1,8 @@
 import { Component, signal, ChangeDetectionStrategy, inject, HostListener } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { MonitoringService } from '../../services/monitoring.service';
-import { AuthService } from '../../services/auth.service';
+import { AuthService, User } from '../../services/auth.service';
+import { Observable } from 'rxjs';
 
 
 @Component({
@@ -242,15 +243,13 @@ export class HeaderComponent {
   healthStatus = signal<'healthy' | 'warning' | 'error'>('healthy');
   healthStatusText = signal('System Healthy');
   showUserMenu = signal(false);
-  currentUser = signal(this.authService.getCurrentUser());
+  currentUser = signal<User | null>(this.authService.getCurrentUser());
+
 
   constructor() {
     this.checkHealth();
     
     // S'abonner aux changements d'utilisateur
-    this.authService.currentUser$.subscribe(user => {
-      this.currentUser.set(user);
-    });
   }
 
   toggleUserMenu() {

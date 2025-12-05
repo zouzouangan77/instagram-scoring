@@ -1,7 +1,7 @@
 import { Injectable } from '@angular/core';
 import { HttpClient, HttpHeaders } from '@angular/common/http';
 import { Router } from '@angular/router';
-import { BehaviorSubject, Observable } from 'rxjs';
+import { BehaviorSubject, Observable, throwError } from 'rxjs';
 import { tap, catchError } from 'rxjs/operators';
 import { of } from 'rxjs';
 
@@ -60,18 +60,21 @@ export class AuthService {
   private isAuthenticatedSubject = new BehaviorSubject<boolean>(!!this.getAccessToken());
   public isAuthenticated$ = this.isAuthenticatedSubject.asObservable();
 
-  constructor(
-    private http: HttpClient,
-    private router: Router
-  ) {
-    // Vérifier si l'utilisateur est déjà connecté au chargement
-    if (this.getAccessToken()) {
-      this.getProfile().subscribe({
-        next: user => this.currentUserSubject.next(user),
-        error: () => this.logout()
-      });
-    }
+  constructor(private http: HttpClient, private router: Router) {
+  const token = this.getAccessToken();
+  if (token) {
+    this.getProfile().subscribe({
+      next: user => {
+        if (user) this.currentUserSubject.next(user);
+      },
+      error: () => {
+        console.warn("⚠️ Le token est invalide → logout()");
+        this.logout();
+      }
+    });
   }
+}
+
 
   /**
    * Enregistrer un nouvel utilisateur
@@ -121,7 +124,7 @@ export class AuthService {
         }),
         catchError(error => {
           console.error('❌ Erreur récupération profil:', error);
-          return of(null as any);
+          return throwError(() => error); 
         })
       );
   }

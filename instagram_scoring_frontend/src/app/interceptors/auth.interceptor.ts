@@ -52,9 +52,12 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
               
               // Sauvegarder les nouveaux tokens
               const { access_token, refresh_token } = authResponse.data.tokens;
+              const user = authResponse.data.user;
               localStorage.setItem('access_token', access_token);
               localStorage.setItem('refresh_token', refresh_token);
-              
+              if (user) {
+                localStorage.setItem('user', JSON.stringify(user));
+              }
               console.log('Token rafraîchi avec succès');
 
               return access_token;
