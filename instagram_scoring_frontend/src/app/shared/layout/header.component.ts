@@ -1,7 +1,8 @@
-import { Component, signal, ChangeDetectionStrategy, inject } from '@angular/core';
+import { Component, signal, ChangeDetectionStrategy, inject, HostListener } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { MonitoringService } from '../../services/monitoring.service';
 import { AuthService } from '../../services/auth.service';
+
 
 @Component({
   selector: 'app-header',
@@ -255,6 +256,15 @@ export class HeaderComponent {
   toggleUserMenu() {
     this.showUserMenu.update(show => !show);
   }
+
+  @HostListener('document:click', ['$event'])
+  onClickOutside(event: Event) {
+    const clickedInside = (event.target as HTMLElement).closest('.user-menu-container');
+    if (!clickedInside) {
+      this.showUserMenu.set(false);
+    }
+  }
+
 
   logout() {
     this.showUserMenu.set(false);
