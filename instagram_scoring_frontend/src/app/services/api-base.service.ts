@@ -1,7 +1,7 @@
 import { Injectable, inject } from '@angular/core';
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { Observable } from 'rxjs';
-import { defaultConfig } from '../config/app-config';
+import { environment } from '../../environments/environment';
 
 // Extend Window interface to include __env
 declare global {
@@ -17,23 +17,22 @@ declare global {
 })
 export class ApiBaseService {
   protected http = inject(HttpClient);
-  
-  // Correction : mieux gérer le fallback
-  protected baseUrl: string;
 
-  constructor() {
-    // Vérifier d'abord window.__env
-    const envUrl = window.__env?.apiBaseUrl;
-    
-    // Si la variable n'est pas remplacée (contient encore %), utiliser localhost
-    if (envUrl && !envUrl.includes('%')) {
-      this.baseUrl = envUrl;
-      console.log('🔧 Using environment URL:', this.baseUrl);
-    } else {
-      this.baseUrl = 'http://localhost:8081/api/instagram_scoring';
-      console.log('🔧 Using default URL:', this.baseUrl);
+  // Lire depuis window.__env (injecté par docker-entrypoint.sh) avec fallback sur environment
+  protected baseUrl = (() => {
+    const envUrl = (window as any).__env?.apiBaseUrl;
+
+    // Si envUrl n'existe pas, est vide, ou contient le placeholder non remplacé
+    if (!envUrl || envUrl === '%NG_APP_API_BASE_URL%') {
+      // Utiliser la configuration de l'environnement (dev/prod)
+      console.log('🔧 Using environment API URL:', environment.apiBaseUrl);
+      return environment.apiBaseUrl;
     }
-  }
+
+    // Utiliser l'URL injectée par Docker (production avec variable d'environnement)
+    console.log('🔧 Using Docker-injected API URL:', envUrl);
+    return envUrl;
+  })();
 
   protected get<T>(endpoint: string, params?: HttpParams): Observable<T> {
     return this.http.get<T>(`${this.baseUrl}${endpoint}`, { params });
