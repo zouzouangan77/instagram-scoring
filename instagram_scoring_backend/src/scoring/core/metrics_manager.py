@@ -55,27 +55,40 @@ class MetricsManager:
         logger.info(f"✅ MetricsManager initialisé (prefix={prefix})")
     
     def _create_redis_client(self):
-        """Crée un client Redis avec la configuration par défaut."""
         try:
             import redis
             
+            # 1. Récupérer le password
+            redis_password = os.getenv('REDIS_PASSWORD')
+            
+            # 2. Config de base SANS password
             redis_config = {
                 'host': os.getenv('REDIS_HOST', 'redis'),
                 'port': int(os.getenv('REDIS_PORT', '6379')),
                 'db': int(os.getenv('REDIS_METRICS_DB', '3')),
-                'password': os.getenv('REDIS_PASSWORD'),
                 'decode_responses': False,
                 'socket_connect_timeout': 5,
                 'socket_timeout': 5,
                 'retry_on_timeout': True
             }
             
+            # 3. Ajouter password SEULEMENT s'il existe
+            if redis_password and redis_password.strip():
+                redis_config['password'] = redis_password
+                logger.info("🔐 MetricsManager: Connexion Redis avec authentification")
+            else:
+                logger.info("🔓 MetricsManager: Connexion Redis SANS authentification")
+            
+            # 4. Créer et tester
             client = redis.Redis(**redis_config)
             client.ping()
             
-            logger.info(f"✅ Redis connecté pour métriques: {redis_config['host']}:{redis_config['port']}")
+            logger.info(f"✅ Redis connecté pour métriques: ...")
             return client
             
+        except redis.exceptions.AuthenticationError as e:
+            logger.error(f"❌ Erreur authentification Redis métriques: {str(e)}")
+            raise
         except Exception as e:
             logger.error(f"❌ Erreur connexion Redis métriques: {str(e)}")
             raise

@@ -857,7 +857,7 @@ class ScoringPipeline:
             'required_fields': scorer.REQUIRED_USER_FIELDS
         }
         
-        self._update_metrics(f'{scorer_name}_execution', execution_time)
+        self.metrics_manager.record_execution(f'{scorer_name}_execution', execution_time)
         
         return score, execution_time, scorer_info
     
