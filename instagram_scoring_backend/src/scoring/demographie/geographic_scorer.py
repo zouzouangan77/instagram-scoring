@@ -761,7 +761,7 @@ class GeographicScorer(BaseScorer):
     def _assess_geographic_probability(self, score: float) -> Dict[str, str]:
         """Évaluation de la probabilité géographique."""
         
-        city_name = self.city_config['name']
+        city_name = self.target_city.capitalize()
         
         # Classification par seuils
         if score < 0.2:
