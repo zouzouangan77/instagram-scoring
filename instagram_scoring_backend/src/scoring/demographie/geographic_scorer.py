@@ -44,11 +44,24 @@ class GeographicScorer(BaseScorer):
     REQUIRES_POSTS = True
     OUTPUT_RANGE = (0.0, 1.0)
     
-    def __init__(self, config: Dict[str, Any]):
+    def __init__(self, config: Optional[Dict[str, Any]] = None, target_city: Optional[str] = None):
+        
+        """
+        Initialise le scorer géographique.
+        
+        ✅ FIX: target_city peut être passé dynamiquement
+        
+        Args:
+            config: Configuration optionnelle
+            target_city: Ville cible (override la config)
+        """
         super().__init__(config)
         
         # ✅ Ville cible
-        self.target_city = config.get('target_city', 'rouen').lower()
+        self.target_city = target_city or self.config.get('target_city', 'rouen')
+        self.target_city = self.target_city.lower().strip()
+        
+        logger.info(f"🌍 GeographicScorer initialisé pour: {self.target_city}")
         
         # ✅ RÉCUPÉRATION DEPUIS KEYWORD_MANAGER (déjà initialisé)
         self.city_pattern = keyword_manager.get_city_patterns(self.target_city)
@@ -199,16 +212,102 @@ class GeographicScorer(BaseScorer):
         )
 
 
-
+    def set_target_city(self, target_city: str):
+        """
+        Change dynamiquement la ville cible du scorer.
+        
+        ✅ NOUVEAU : Permet de réutiliser le même scorer pour différentes villes
+        
+        Args:
+            target_city: Nouvelle ville cible
+        """
+        if target_city == self.target_city:
+            # Ville déjà configurée, rien à faire
+            return
+        
+        logger.info(f"🔄 GeographicScorer: Changement de ville {self.target_city} → {target_city}")
+        
+        # Mise à jour de la ville
+        old_city = self.target_city
+        self.target_city = target_city.lower().strip()
+        
+        # ✅ RÉCUPÉRATION des patterns pour la nouvelle ville
+        self.city_pattern = keyword_manager.get_city_patterns(self.target_city)
+        
+        if not self.city_pattern:
+            # Ville non configurée, rollback
+            self.target_city = old_city
+            available_cities = keyword_manager.get_all_cities()
+            raise ValueError(
+                f"Ville '{target_city}' non configurée. "
+                f"Villes disponibles: {', '.join(available_cities)}"
+            )
+        
+        # ✅ MISE À JOUR des patterns pré-compilés
+        self.city_name_patterns = self.city_pattern.get('aliases', [])
+        self.landmark_patterns = self.city_pattern.get('landmarks', [])
+        self.hashtag_patterns = self.city_pattern.get('hashtags', [])
+        
+        # ✅ MISE À JOUR des hashtags
+        city_hashtags_raw = keyword_manager.get_city_hashtags(self.target_city)
+        if isinstance(city_hashtags_raw, set):
+            self.city_hashtags_set = city_hashtags_raw
+        elif isinstance(city_hashtags_raw, (list, tuple)):
+            self.city_hashtags_set = set(city_hashtags_raw)
+        else:
+            self.city_hashtags_set = set()
+        
+        # ✅ MISE À JOUR de la config complète de la ville
+        from ..core.keywords import CityIndicators
+        city_config = CityIndicators.CITIES_CONFIG.get(self.target_city)
+        
+        if not city_config:
+            # Config manquante, rollback
+            self.target_city = old_city
+            raise ValueError(f"Configuration manquante pour {target_city}")
+        
+        self.city_config = city_config
+        
+        # ✅ MISE À JOUR des sets pour matching O(1)
+        def safe_set_conversion(data: Any, field_name: str) -> Set[str]:
+            """Convertit de manière sécurisée n'importe quelle structure en set de strings."""
+            try:
+                if isinstance(data, set):
+                    return {str(item).lower() for item in data}
+                elif isinstance(data, (list, tuple)):
+                    return {str(item).lower() for item in data}
+                elif isinstance(data, dict):
+                    return {str(key).lower() for key in data.keys()}
+                else:
+                    return set()
+            except Exception:
+                return set()
+        
+        self.landmarks_set = safe_set_conversion(city_config.get('landmarks', []), 'landmarks')
+        self.universities_set = safe_set_conversion(city_config.get('universities', []), 'universities')
+        self.neighborhoods_set = safe_set_conversion(city_config.get('neighborhoods', []), 'neighborhoods')
+        self.transport_set = safe_set_conversion(city_config.get('transport', []), 'transport')
+        self.events_set = safe_set_conversion(city_config.get('events', []), 'events')
+        self.local_expr_set = safe_set_conversion(city_config.get('local_expressions', []), 'local_expressions')
+        
+        # ✅ VIDAGE du cache LRU (les localisations matchent maintenant une autre ville)
+        self._match_location_cached.cache_clear()
+        
+        logger.info(
+            f"✅ GeographicScorer reconfiguré pour {city_config['name']}: "
+            f"landmarks={len(self.landmarks_set)}, "
+            f"universities={len(self.universities_set)}, "
+            f"hashtags={len(self.city_hashtags_set)}"
+        )
     
     def _preprocess_text_for_matching(self, text: str) -> str:
         """
-        🔧 FIX CRITIQUE: Preprocessing du texte pour améliorer la détection géographique.
+        🔧 FIX CRITIQUE: Preprocessing amélioré pour détecter les villes.
         
         Transformations :
-        - "_rencontrerouen_" → "rencontre rouen"
+        - "_rencontrerouen_" → "rencontre rouen"  
         - "RencontreRouen" → "rencontre rouen"  
-        - "user-name" → "user name"
+        - "user-name-city" → "user name city"
         
         Args:
             text: Texte brut contenant bio + name + username
@@ -220,18 +319,34 @@ class GeographicScorer(BaseScorer):
             return ''
         
         # 1. Remplace les underscores, tirets, points par des espaces
-        #    "_rencontrerouen_" → " rencontrerouen "
         text = re.sub(r'[_\-\.]+', ' ', text)
         
         # 2. Sépare les mots collés en CamelCase
-        #    "RencontreRouen" → "Rencontre Rouen"
-        text = re.sub(r'([a-z])([A-Z])', r'\1 \2', text)
+        text = re.sub(r'([a-z])([A-Z])', r'\\1 \\2', text)
         
-        # 3. Conversion en minuscules
+        # 3. ✅ NOUVEAU : Sépare les mots de villes collés aux autres mots
+        # Exemple : "rencontrerouen" → "rencontre rouen"
+        common_cities = [
+            'rouen', 'toulouse', 'paris', 'lyon', 'marseille', 
+            'lille', 'bordeaux', 'nantes', 'strasbourg', 'montpellier'
+        ]
+        
+        for city in common_cities:
+            # Pattern : [mot][ville] → [mot] [ville]
+            # Exemple : "rencontrerouen" → "rencontre rouen"
+            pattern = re.compile(r'(\\w+)(' + city + r')', re.IGNORECASE)
+            text = pattern.sub(r'\\1 \\2', text)
+            
+            # Pattern inverse : [ville][mot] → [ville] [mot]
+            # Exemple : "rouenrencontre" → "rouen rencontre"
+            pattern_inv = re.compile(r'(' + city + r')(\\w+)', re.IGNORECASE)
+            text = pattern_inv.sub(r'\\1 \\2', text)
+        
+        # 4. Conversion en minuscules
         text = text.lower()
         
-        # 4. Suppression des espaces multiples
-        text = re.sub(r'\s+', ' ', text)
+        # 5. Suppression des espaces multiples
+        text = re.sub(r'\\s+', ' ', text)
         
         return text.strip()
     
@@ -240,33 +355,58 @@ class GeographicScorer(BaseScorer):
                   posts: Optional[List[PostEntityDTO]] = None) -> float:
         """🚀 Calcul optimisé avec extraction unique et vectorisation."""
         try:
-
-            # ✅ FIX CRITIQUE: Inclusion du username (user.id) dans l'analyse
-            raw_text = f"{user.biography or ''} {user.name or ''} {user.id or ''}"
+            logger.info(f"🌍 Calcul geographic pour {user.id} - ville: {self.target_city}")
+            # ✅ FIX CRITIQUE: Séparation pour bonus spécifiques
+            username_raw = user.id or ''
+            name_raw = user.name or ''
+            bio_raw = user.biography or ''
             
-            # ✅ FIX CRITIQUE: Preprocessing pour améliorer la détection
-            bio = self._preprocess_text_for_matching(raw_text)
-            print(bio)
+            username_processed = self._preprocess_text_for_matching(username_raw)
+            name_processed = self._preprocess_text_for_matching(name_raw)
+            bio_processed = self._preprocess_text_for_matching(bio_raw)
+            
+            # Combiner pour analyse complète
+            combined_text = f"{bio_processed} {name_processed} {username_processed}"
+            
             posts = posts or []
             
-            # Debug log pour vérifier l'extraction
+            # Debug log
             if logger.isEnabledFor(logging.DEBUG):
                 logger.debug(
                     f"Géo {self.city_config['name']}: Analyse de '{user.id}' "
-                    f"(raw: '{raw_text[:100]}...', processed: '{bio[:100]}...')"
+                    f"(username: '{username_raw}', name: '{name_raw}')"
                 )
             
             # ✅ ANALYSE VECTORISÉE (une seule passe)
-            scores = self._analyze_all_components_vectorized(bio, posts)
+            scores = self._analyze_all_components_vectorized(combined_text, posts)
+            
+            # ✅ NOUVEAUX BONUS pour sources fiables
+            username_bonus = 0.0
+            name_bonus = 0.0
+            
+            # Bonus USERNAME (source ultra-fiable)
+            if self.target_city in username_processed:
+                username_bonus = 0.25
+                logger.debug(f"✓ BONUS USERNAME: '{self.target_city}' dans '{username_raw}'")
+            
+            # Bonus NAME/Display Name (source très fiable)
+            if self.target_city in name_processed:
+                name_bonus = 0.20
+                logger.debug(f"✓ BONUS NAME: '{self.target_city}' dans '{name_raw}'")
+            
+            # Appliquer les bonus au score bio
+            total_bonus = username_bonus + name_bonus
+            scores[1] = min(scores[1] + total_bonus, 1.0)
             
             # ✅ VECTORISATION: Produit scalaire pour score final
             geographic_score = float(np.dot(self.weights_vector, scores))
             
             logger.debug(
                 f"Géo {self.city_config['name']}: User '{user.id}' - "
-                f"loc={scores[0]:.3f}, bio={scores[1]:.3f}, "
+                f"loc={scores[0]:.3f}, bio={scores[1]:.3f} "
+                f"(username_bonus={username_bonus:.3f}, name_bonus={name_bonus:.3f}), "
                 f"content={scores[2]:.3f}, hashtags={scores[3]:.3f} "
-                f"-> {geographic_score:.3f}"
+                f"-> FINAL={geographic_score:.3f}"
             )
             
             return geographic_score
@@ -371,18 +511,32 @@ class GeographicScorer(BaseScorer):
     
     def _analyze_bio_optimized(self, bio_lower: str) -> float:
         """🚀 Analyse optimisée de la bio avec patterns et sets."""
-        if not bio_lower or len(bio_lower.strip()) < 2:
+        if not bio_lower or len(bio_lower.strip()) < 1:
             return 0.0
         
         total_score = 0.0
         bio_words = set(bio_lower.split())
         
-        # ✅ Matching rapide avec patterns pré-compilés
-        for pattern in self.city_name_patterns:
-            if pattern.search(bio_lower):
-                total_score += 0.3
-                break
+        # ✅ FIX 1 : MATCHING DIRECT avec bonus pour multiples occurrences
+        occurrences = bio_lower.count(self.target_city)
+        if occurrences > 0:
+            # Score de base pour première occurrence
+            total_score += 0.5
+            
+            # Bonus pour chaque occurrence supplémentaire
+            if occurrences > 1:
+                extra_bonus = min((occurrences - 1) * 0.2, 0.4)
+                total_score += extra_bonus
+                logger.debug(
+                    f"✓ Ville '{self.target_city}' trouvée {occurrences}x "
+                    f"(base: 0.5 + bonus: {extra_bonus:.2f})"
+                )
         
+        # ✅ FIX 2 : Matching avec patterns regex (seulement si pas de match direct)
+        elif any(pattern.search(bio_lower) for pattern in self.city_name_patterns):
+            total_score += 0.3
+            logger.debug(f"✓ Ville '{self.target_city}' trouvée via patterns regex")
+
         # ✅ INTERSECTION O(1) avec sets pré-calculés
         landmark_matches = len(bio_words & self.landmarks_set)
         total_score += min(landmark_matches * 0.15, 0.4)

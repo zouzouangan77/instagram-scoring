@@ -17,22 +17,25 @@ export class ScoringService extends ApiBaseService {
   /**
    * Calculate scores for a single user (ASYNC)
    */
-  calculateScores(request: ScoreCalculationRequest): Observable<{ task_id: string }> {
-    return this.post('/scoring/calculate', request);
+  calculateScores(request: ScoreCalculationRequest, targetCity?: string): Observable<{ task_id: string }> {
+    const params = targetCity ? this.buildParams({ target_city: targetCity }) : undefined;
+    return this.post('/scoring/calculate', request, params);
   }
 
   /**
    * Calculate scores in batch (ASYNC)
    */
-  calculateBatchScores(request: BatchScoreRequest): Observable<{ task_id: string }> {
-    return this.post('/scoring/calculate/batch', request);
+  calculateBatchScores(request: BatchScoreRequest,targetCity?: string): Observable<{ task_id: string }> {
+    const params = targetCity ? this.buildParams({ target_city: targetCity }) : undefined;
+    return this.post('/scoring/calculate/batch', request, params);
   }
 
   /**
    * Calculate batch scores from DB (ASYNC)
    */
-  calculateBatchScoresFromDB(request: BatchScoreFromDBRequest): Observable<{ task_id: string }> {
-    return this.post('/scoring/calculate/batch/from-db', request);
+  calculateBatchScoresFromDB(request: BatchScoreFromDBRequest, targetCity?: string): Observable<{ task_id: string }> {
+    const params = targetCity ? this.buildParams({ target_city: targetCity }) : undefined;
+    return this.post('/scoring/calculate/batch/from-db', request,params);
   }
 
   /**

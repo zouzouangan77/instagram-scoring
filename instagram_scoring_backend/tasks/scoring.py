@@ -53,7 +53,7 @@ def _convert_to_native_types(obj):
     max_retries=3,
     default_retry_delay=60
 )
-def calculate_user_score(self: Task, user_id: str, scorer_names: list = None):
+def calculate_user_score(self: Task, user_id: str, scorer_names: list = None,target_city: str = None):
     """
     Calcule les scores pour un utilisateur.
     
@@ -97,7 +97,8 @@ def calculate_user_score(self: Task, user_id: str, scorer_names: list = None):
             user=user,
             posts=posts,
             scorer_names=scorer_names,
-            use_cache=True
+            use_cache=True,
+            target_city=target_city 
         )
         
         # ✅ LOG APRÈS CALCUL (AVANT CONVERSION)

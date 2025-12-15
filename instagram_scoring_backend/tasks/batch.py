@@ -65,7 +65,7 @@ def collect_batch_results(self: Task, results: list, user_ids: list):
     bind=True,
     queue='scoring'
 )
-def calculate_batch_scores(self: Task, user_ids: list, scorer_names: list = None):
+def calculate_batch_scores(self: Task, user_ids: list, scorer_names: list = None,target_city: str = None ):
     """
     Lance le calcul de scores pour un batch d'utilisateurs.
     
@@ -74,6 +74,7 @@ def calculate_batch_scores(self: Task, user_ids: list, scorer_names: list = None
     Args:
         user_ids: Liste des IDs utilisateurs
         scorer_names: Scorers à exécuter
+        target_city: Ville cible (optionnel, pour geographic scorer)
     """
     try:
         from tasks.scoring import calculate_user_score
@@ -86,7 +87,7 @@ def calculate_batch_scores(self: Task, user_ids: list, scorer_names: list = None
         callback = collect_batch_results.s(user_ids=user_ids)
         
         job = chord(
-            (calculate_user_score.s(user_id, scorer_names) for user_id in user_ids),
+            (calculate_user_score.s(user_id, scorer_names,target_city) for user_id in user_ids),
             callback
         )
         
@@ -100,6 +101,7 @@ def calculate_batch_scores(self: Task, user_ids: list, scorer_names: list = None
             'batch_size': len(user_ids),
             'chord_id': result.id,  # ID de la tâche callback
             'user_ids': user_ids,
+            'target_city': target_city,
             'status': 'processing',
             'message': 'Batch en cours. Utilisez chord_id pour récupérer les résultats.'
         }
@@ -119,7 +121,8 @@ def process_batch_from_db(
     limit: int = 500, 
     offset: int = 0,
     scorer_names: list = None,
-    batch_size: int = 50
+    batch_size: int = 50,
+    target_city: str = None 
 ):
     """
     Traite un batch d'utilisateurs depuis la DB.
@@ -163,7 +166,7 @@ def process_batch_from_db(
         # Lancer les sous-batches
         batch_results = []
         for i, batch in enumerate(batches):
-            result = calculate_batch_scores.delay(batch, scorer_names)
+            result = calculate_batch_scores.delay(batch, scorer_names, target_city)
             batch_results.append({
                 'batch_index': i,
                 'batch_size': len(batch),

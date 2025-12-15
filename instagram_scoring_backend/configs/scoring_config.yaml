@@ -186,9 +186,9 @@ scorers:
      normalization: "minmax"
      target_city: "rouen"
      weights:
-       post_locations: 0.4
-       bio_indicators: 0.25
-       content_indicators: 0.25
+       post_locations: 0.35
+       bio_indicators: 0.35
+       content_indicators: 0.20
        hashtags: 0.1
      parameters:
        max_posts_analyze: 100

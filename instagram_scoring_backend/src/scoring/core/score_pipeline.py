@@ -77,6 +77,53 @@ class ScoringPipeline:
 
         logger.info(f"ScoringPipeline initialisé (cache={self.cache_enabled}, parallel={self.parallel_enabled})")
 
+    
+
+    def _generate_cache_key(self, 
+                       user_id: str,
+                       scorer_names: Optional[List[str]] = None,
+                       target_city: Optional[str] = None) -> str:
+        """
+        Génère une clé de cache unique basée sur user_id, scorers et target_city.
+        
+        ✅ FIX: Inclut target_city pour éviter conflit entre villes
+        
+        Args:
+            user_id: ID utilisateur
+            scorer_names: Liste des scorers (None = tous)
+            target_city: Ville cible pour geographic scorer
+            
+        Returns:
+            Clé de cache unique
+            
+        Examples:
+            scores:john_doe:all:rouen
+            scores:john_doe:geographic,student:toulouse
+            scores:john_doe:influence,activity
+        """
+        # Base key
+        key_parts = [f"scores:{user_id}"]
+        
+        # Ajouter les scorers (triés pour cohérence)
+        if scorer_names and len(scorer_names) > 0:
+            scorers_str = ','.join(sorted(scorer_names))
+            key_parts.append(scorers_str)
+        else:
+            key_parts.append('all')
+        
+        # ✅ CRITIQUE : Ajouter target_city si présente
+        if target_city:
+            # Normaliser la ville (lowercase, sans espaces)
+            normalized_city = target_city.lower().strip().replace(' ', '_')
+            key_parts.append(normalized_city)
+        
+        cache_key = ':'.join(key_parts)
+        
+        logger.debug(f"🔑 Cache key généré: {cache_key}")
+        
+        return cache_key
+    
+    
     def _init_synthesizer(self):
         """Initialise le synthesizer d'évangélisation."""
         try:
@@ -121,11 +168,13 @@ class ScoringPipeline:
                         scorer_names: Optional[List[str]] = None,
                         use_cache: Optional[bool] = None,
                         include_metadata: bool = False,
-                        generate_synthesis: bool = False) -> Dict[str, Any]:
+                        generate_synthesis: bool = False,
+                        target_city: Optional[str] = None) -> Dict[str, Any]:
         """
         Calcule tous les scores pour un utilisateur.
         
         ✅ CORRECTIF : Ajouter automatiquement les scorers composites requis
+        ✅ CORRECTIF : Prendre en compte target_city dans le cache
         
         Args:
             user: DTO de l'utilisateur
@@ -134,6 +183,7 @@ class ScoringPipeline:
             use_cache: Utiliser le cache (défaut: config)
             include_metadata: Inclure les métadonnées d'exécution
             generate_synthesis: Générer la synthèse d'évangélisation
+            target_city: Ville cible (pour geographic scorer et cache)
             
         Returns:
             Dictionnaire avec tous les scores calculés
@@ -165,12 +215,21 @@ class ScoringPipeline:
         if scorer_names is None or len(scorer_names) == 0:
             scorer_names = scorer_registry.get_available_scorers(enabled_only=True)
         
+        if target_city and 'geographic' in scorer_names:
+            geographic_scorer = scorer_registry.get_scorer('geographic')
+            if geographic_scorer and hasattr(geographic_scorer, 'set_target_city'):
+                try:
+                    geographic_scorer.set_target_city(target_city)
+                    logger.debug(f"🌍 GeographicScorer configuré pour: {target_city}")
+                except ValueError as e:
+                    logger.warning(f"⚠️ Impossible de configurer ville {target_city}: {e}")
+
         # Vérification du cache
         cached_scores = {}
         scorers_to_calculate = scorer_names.copy()
         
         if use_cache and user_id:
-            cached_result = self._get_cached_scores(user_id, scorer_names)
+            cached_result = self._get_cached_scores(user_id, scorer_names, target_city)
             if cached_result:
                 cached_scores = cached_result.get('scores', {})
                 scorers_missing = cached_result.get('_scorers_missing', [])
@@ -263,7 +322,12 @@ class ScoringPipeline:
             # ✅ FIX: Mise en cache thread-safe
             if use_cache and user_id and scores:
                 with self._cache_lock:
-                    self._cache_scores(user_id, result)
+                    self._cache_scores(
+                        user_id,
+                        result,
+                        scorer_names=scorer_names,
+                        target_city=target_city  
+                    )
             
             # Mise à jour des métriques
             pipeline_duration = time.time() - start_time
@@ -382,14 +446,17 @@ class ScoringPipeline:
     def generate_synthesis_only(self,
                                user: UserEntityDTO,
                                posts: Optional[List[PostEntityDTO]] = None,
-                               use_cache: bool = True) -> Dict[str, Any]:
+                               use_cache: bool = True,
+                               target_city: Optional[str] = None) -> Dict[str, Any]:
         """
         Génère uniquement la synthèse d'évangélisation (calcule les scores si nécessaire).
+        ✅ FIX: Passe target_city au calculate_scores pour le cache
         
         Args:
             user: DTO utilisateur
             posts: Liste des posts
             use_cache: Utiliser le cache pour les scores
+            target_city: Ville cible pour le geographic scorer
             
         Returns:
             Synthèse d'évangélisation complète
@@ -402,7 +469,8 @@ class ScoringPipeline:
             user=user,
             posts=posts,
             use_cache=use_cache,
-            generate_synthesis=False  # On génère manuellement après
+            generate_synthesis=False,  # On génère manuellement après
+            target_city=target_city
         )
         
         scores = result.get('scores', {})
@@ -950,17 +1018,19 @@ class ScoringPipeline:
     
     def _get_cached_scores(self, 
                        user_id: str, 
-                       scorer_names: Optional[List[str]]) -> Optional[Dict[str, Any]]:
+                       scorer_names: Optional[List[str]],
+                       target_city: Optional[str] = None) -> Optional[Dict[str, Any]]:
         """
         Récupère les scores mis en cache pour un utilisateur.
         
         ✅ FIX: Amélioration de la gestion du cache partiel
+        ✅ FIX: Prise en compte de target_city dans la clé
         """
         if not hasattr(get_cache_manager(), 'get'):
             return None
 
         try:
-            cache_key = f"scores:{user_id}"
+            cache_key = self._generate_cache_key(user_id, scorer_names, target_city)
             cached_data = get_cache_manager().get(cache_key)
             
             if not cached_data:
@@ -1019,21 +1089,36 @@ class ScoringPipeline:
             logger.warning(f"⚠ Erreur accès cache score {scorer_name} pour {user_id}: {str(e)}")
             return None
     
-    def _cache_scores(self, user_id: str, result: Dict[str, Any]):
-        """Met en cache les scores calculés."""
+    def _cache_scores(self, 
+                 user_id: str, 
+                 result: Dict[str, Any],
+                 scorer_names: Optional[List[str]] = None,    # ✅ AJOUT
+                 target_city: Optional[str] = None):           # ✅ AJOUT
+        """
+        Met en cache les scores calculés.
+        
+        ✅ FIX: Prise en compte de target_city dans la clé
+        """
         if not hasattr(get_cache_manager(), 'set'):
             return
             
         try:
-            cache_key = f"scores:{user_id}"
+            # ✅ NOUVELLE CLÉ avec target_city
+            cache_key = self._generate_cache_key(user_id, scorer_names, target_city)
+            
             get_cache_manager().set(cache_key, result, ttl=self.cache_ttl)
             
             # Cache également les scores individuels
             for scorer_name, score in result.get('scores', {}).items():
-                individual_key = f"score:{user_id}:{scorer_name}"
+                # ✅ Clé individuelle avec target_city
+                individual_key = self._generate_cache_key(
+                    user_id, 
+                    [scorer_name],
+                    target_city
+                )
                 get_cache_manager().set(individual_key, score, ttl=self.cache_ttl)
             
-            logger.debug(f"✓ Scores mis en cache pour {user_id}")
+            logger.debug(f"✓ Scores mis en cache: {cache_key}")
                 
         except Exception as e:
             logger.warning(f"⚠ Erreur mise en cache pour {user_id}: {str(e)}")
