@@ -327,8 +327,8 @@ class GeographicScorer(BaseScorer):
         # 3. ✅ NOUVEAU : Sépare les mots de villes collés aux autres mots
         # Exemple : "rencontrerouen" → "rencontre rouen"
         common_cities = [
-            'rouen', 'toulouse', 'paris', 'lyon', 'marseille', 
-            'lille', 'bordeaux', 'nantes', 'strasbourg', 'montpellier'
+            'rouen', 'toulouse', 'paris', 'lyon', 'marseille', 'lehavre',
+            'lille', 'bordeaux', 'nantes', 'strasbourg', 'montpellier','le_havre'
         ]
         
         for city in common_cities:

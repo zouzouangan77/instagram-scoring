@@ -84,36 +84,79 @@ class SentimentScorer(BaseScorer):
         )
     
     def calculate(self, 
-                  user: UserEntityDTO, 
-                  posts: Optional[List[PostEntityDTO]] = None) -> float:
+              user: UserEntityDTO, 
+              posts: Optional[List[PostEntityDTO]] = None) -> float:
         """Calcule le score de sentiment (ultra-optimisé)."""
         try:
             bio = user.biography or ''
             posts = posts or []
             
-            if not posts:
-                logger.warning("Aucun post fourni pour analyse sentiment")
-                return 0.5
-            
             # 🚀 EXTRACTION UNIQUE DE TOUTES LES MÉTRIQUES EN UNE PASSE
             combined_metrics = self._extract_all_metrics_once(bio, posts)
+            
+            # ✅ VÉRIFICATION DE LA DISPONIBILITÉ DES DONNÉES
+            has_posts = len(posts) > 0
+            has_bio = bio and len(bio.strip()) >= 5
+            
+            # Cas 3: Aucune donnée → score neutre par défaut
+            if not has_posts and not has_bio:
+                logger.warning(f"Aucune donnée disponible pour sentiment de {user.id}")
+                return 0.0
             
             # 🚀 CALCUL VECTORISÉ DE TOUS LES SCORES
             scores = self._calculate_all_scores_vectorized(combined_metrics, posts)
             
-            # Score composite
+            # ✅ RENORMALISATION ADAPTATIVE DES POIDS
+            if not has_posts and has_bio:
+                # Cas 1: Seulement bio disponible → focus sur scores statiques
+                effective_weights = {
+                    'global': 0.4,          # Sentiment bio
+                    'intensity': 0.25,      # Intensité bio
+                    'diversity': 0.0,       # Pas de diversité sans posts
+                    'temporal': 0.0,        # Pas d'évolution temporelle sans posts
+                    'spiritual': 0.2,       # Tonalité bio
+                    'authenticity': 0.15    # Authenticité bio
+                }
+                logger.debug("Renormalisation sentiment: bio seule (pas de posts)")
+                
+            elif has_posts and not has_bio:
+                # Cas 2: Seulement posts disponibles → focus sur contenu dynamique
+                effective_weights = {
+                    'global': 0.3,
+                    'intensity': 0.2,
+                    'diversity': 0.2,       # Diversité des posts
+                    'temporal': 0.15,       # Évolution temporelle
+                    'spiritual': 0.1,
+                    'authenticity': 0.05
+                }
+                logger.debug("Renormalisation sentiment: posts seuls (pas de bio)")
+                
+            else:
+                # Cas 4: Bio + Posts → poids normaux configurés
+                effective_weights = {
+                    'global': self.weight_global_sentiment,
+                    'intensity': self.weight_emotional_intensity,
+                    'diversity': self.weight_emotional_diversity,
+                    'temporal': self.weight_temporal_evolution,
+                    'spiritual': self.weight_spiritual_tone,
+                    'authenticity': self.weight_emotional_authenticity
+                }
+            
+            # Score composite avec poids effectifs
             sentiment_score = (
-                self.weight_global_sentiment * scores['global'] +
-                self.weight_emotional_intensity * scores['intensity'] +
-                self.weight_emotional_diversity * scores['diversity'] +
-                self.weight_temporal_evolution * scores['temporal'] +
-                self.weight_spiritual_tone * scores['spiritual'] +
-                self.weight_emotional_authenticity * scores['authenticity']
+                effective_weights['global'] * scores['global'] +
+                effective_weights['intensity'] * scores['intensity'] +
+                effective_weights['diversity'] * scores['diversity'] +
+                effective_weights['temporal'] * scores['temporal'] +
+                effective_weights['spiritual'] * scores['spiritual'] +
+                effective_weights['authenticity'] * scores['authenticity']
             )
             
             logger.debug(
-                f"Sentiment: global={scores['global']:.3f}, "
-                f"intensity={scores['intensity']:.3f} -> {sentiment_score:.3f}"
+                f"Sentiment: global={scores['global']:.3f}×{effective_weights['global']:.2f}, "
+                f"intensity={scores['intensity']:.3f}×{effective_weights['intensity']:.2f}, "
+                f"diversity={scores['diversity']:.3f}×{effective_weights['diversity']:.2f} "
+                f"→ {sentiment_score:.3f}"
             )
             
             return sentiment_score

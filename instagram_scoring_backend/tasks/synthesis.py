@@ -16,7 +16,7 @@ logger = logging.getLogger(__name__)
 def generate_evangelization_synthesis(
     self: Task,
     user_id: str,
-    target_city: str = 'rouen'
+    target_city: str
 ):
     """
     Génère la synthèse d'évangélisation pour un utilisateur.

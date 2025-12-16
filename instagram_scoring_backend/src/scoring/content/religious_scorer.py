@@ -65,24 +65,172 @@ class ReligiousScorer(BaseScorer):
         
         logger.info(f"✓ ReligiousScorerOptimized initialisé (parallel={self.use_parallel})")
     
+    def _preprocess_text_for_matching(self, text: str) -> str:
+        """
+        🔧 Preprocessing pour détecter les mots religieux collés.
+        
+        Transformations :
+        - "agn_eaudedieu" → "agn eau de dieu"
+        - "JesusChrist" → "Jesus Christ"
+        - "user-god-name" → "user god name"
+        
+        Args:
+            text: Texte brut (username, name ou bio)
+            
+        Returns:
+            Texte nettoyé et normalisé
+        """
+        if not text:
+            return ''
+        
+        # 1. Remplace underscores, tirets, points par espaces
+        text = re.sub(r'[_\-\.]+', ' ', text)
+        
+        # 2. Sépare CamelCase (JesusChrist → Jesus Christ)
+        text = re.sub(r'([a-z])([A-Z])', r'\1 \2', text)
+        
+        # ✅ 3. NOUVEAU : Sépare mots religieux collés depuis KeywordManager
+        # Utilise uniquement les mots core + hiérarchie (plus fiables pour splitting)
+        common_religious_words = set(
+            keyword_manager.get_religious_keywords()[:50]  # Top 50 mots les plus courants
+        )
+        
+        # Optimisation : trier par longueur décroissante pour éviter les conflits
+        # Ex: "jesus" doit être traité avant "je" sinon ça split mal
+        sorted_words = sorted(common_religious_words, key=len, reverse=True)
+        
+        text_lower = text.lower()
+        for word in sorted_words:
+            word = word.replace('#', '').strip()
+            if len(word) < 3:  # Ignore mots trop courts (évite faux positifs)
+                continue
+            
+            # Pattern : [mot][religiousword] → [mot] [religiousword]
+            pattern = re.compile(r'(\w+)(' + re.escape(word) + r')', re.IGNORECASE)
+            text = pattern.sub(r'\1 \2', text)
+            
+            # Pattern inverse : [religiousword][mot] → [religiousword] [mot]
+            pattern_inv = re.compile(r'(' + re.escape(word) + r')(\w+)', re.IGNORECASE)
+            text = pattern_inv.sub(r'\1 \2', text)
+        
+        # 4. Conversion en minuscules
+        text = text.lower()
+        
+        # 5. Suppression espaces multiples
+        text = re.sub(r'\s+', ' ', text)
+        
+        return text.strip()
+    
     def calculate(self, 
-                  user: UserEntityDTO, 
-                  posts: Optional[List[PostEntityDTO]] = None) -> float:
+              user: UserEntityDTO, 
+              posts: Optional[List[PostEntityDTO]] = None) -> float:
         """Calcule le score religieux optimisé."""
         try:
-            bio = user.biography or ''
+            logger.info(f"✝️ Calcul religieux pour {user.id}")
+            
+            # ✅ FIX CRITIQUE: Séparation pour bonus spécifiques
+            username_raw = user.id or ''
+            name_raw = user.name or ''
+            bio_raw = user.biography or ''
+            
+            # Preprocessing pour chaque source
+            username_processed = self._preprocess_text_for_matching(username_raw)
+            name_processed = self._preprocess_text_for_matching(name_raw)
+            bio_processed = self._preprocess_text_for_matching(bio_raw)
+            
+            # Combiner pour analyse complète
+            combined_text = f"{bio_processed} {name_processed} {username_processed}"
+            
             posts = posts or []
             
-            # Analyse combinée ultra-optimisée
-            combined_scores = self._analyze_combined_content_optimized(bio, posts)
+            # Debug log
+            if logger.isEnabledFor(logging.DEBUG):
+                logger.debug(
+                    f"Religieux: Analyse de '{user.id}' "
+                    f"(username: '{username_raw}', name: '{name_raw}')"
+                )
             
+            # Analyse combinée ultra-optimisée
+            combined_scores = self._analyze_combined_content_optimized(combined_text, posts)
+            
+            # ✅ NOUVEAUX BONUS pour sources fiables
+            username_bonus = 0.0
+            name_bonus = 0.0
+            
+            # Bonus USERNAME (source ultra-fiable)
+            username_religious_score = self._calculate_text_religiosity(username_processed)
+            if username_religious_score > 0.3:
+                username_bonus = min(username_religious_score * 0.3, 0.30)
+                logger.debug(
+                    f"✓ BONUS USERNAME: '{username_raw}' → score={username_religious_score:.2f}, "
+                    f"bonus={username_bonus:.2f}"
+                )
+            
+            # Bonus NAME/Display Name (source très fiable)
+            name_religious_score = self._calculate_text_religiosity(name_processed)
+            if name_religious_score > 0.3:
+                name_bonus = min(name_religious_score * 0.25, 0.25)
+                logger.debug(
+                    f"✓ BONUS NAME: '{name_raw}' → score={name_religious_score:.2f}, "
+                    f"bonus={name_bonus:.2f}"
+                )
+            
+            # Appliquer les bonus au score bio
+            total_bonus = username_bonus + name_bonus
+            combined_scores['bio'] = min(combined_scores['bio'] + total_bonus, 1.0)
+            
+            # ✅ RENORMALISATION ADAPTATIVE DES POIDS
+            has_posts = len(posts) > 0
+            has_bio = combined_text and len(combined_text.strip()) > 5
+            
+            # Calcul des poids effectifs
+            if not has_posts and has_bio:
+                # Cas 1: Seulement bio disponible → 100% bio
+                effective_weights = {
+                    'bio': 1.0,
+                    'content': 0.0,
+                    'hashtags': 0.0
+                }
+                logger.debug("Renormalisation: bio seule (pas de posts)")
+                
+            elif has_posts and not has_bio:
+                # Cas 2: Seulement posts disponibles → redistribution
+                total_remaining = self.weight_content_analysis + self.weight_hashtags
+                effective_weights = {
+                    'bio': 0.0,
+                    'content': self.weight_content_analysis / total_remaining,
+                    'hashtags': self.weight_hashtags / total_remaining
+                }
+                logger.debug("Renormalisation: posts seuls (pas de bio)")
+                
+            elif not has_posts and not has_bio:
+                # Cas 3: Aucune donnée → score 0
+                logger.warning("Aucune donnée disponible (ni bio ni posts)")
+                return 0.0
+                
+            else:
+                # Cas 4: Bio + Posts → poids normaux
+                effective_weights = {
+                    'bio': self.weight_bio_keywords,
+                    'content': self.weight_content_analysis,
+                    'hashtags': self.weight_hashtags
+                }
+            
+            # Calcul du score final avec poids effectifs
             religious_score = (
-                self.weight_bio_keywords * combined_scores['bio'] +
-                self.weight_content_analysis * combined_scores['content'] +
-                self.weight_hashtags * combined_scores['hashtags']
+                effective_weights['bio'] * combined_scores['bio'] +
+                effective_weights['content'] * combined_scores['content'] +
+                effective_weights['hashtags'] * combined_scores['hashtags']
             )
             
-            logger.debug(f"Score religieux: {religious_score:.3f}")
+            logger.debug(
+                f"Score religieux: {religious_score:.3f} "
+                f"(bio={combined_scores['bio']:.2f}×{effective_weights['bio']:.2f} "
+                f"[username_bonus={username_bonus:.2f}, name_bonus={name_bonus:.2f}], "
+                f"content={combined_scores['content']:.2f}×{effective_weights['content']:.2f}, "
+                f"hashtags={combined_scores['hashtags']:.2f}×{effective_weights['hashtags']:.2f})"
+            )
+            
             return religious_score
             
         except Exception as e:
@@ -143,16 +291,27 @@ class ReligiousScorer(BaseScorer):
         return total
     
     def _calculate_bio_score(self, bio_lower: str, religious_count: int, 
-                            non_religious_count: int) -> float:
+                        non_religious_count: int) -> float:
         """Calcule le score de bio (inchangé - déjà optimal)."""
         if not bio_lower or len(bio_lower.strip()) < 1:
             return 0.0
         
+        # Comptage des mots-clés religieux individuels
+        religious_keywords = keyword_manager.get_religious_keywords()
+        keyword_matches = 0
+        for keyword in religious_keywords:
+            keyword_lower = keyword.lower().replace('#', '')
+            if len(keyword_lower) > 0:
+                # Recherche mot complet
+                pattern = r'\b' + re.escape(keyword_lower) + r'\b'
+                keyword_matches += len(re.findall(pattern, bio_lower))
+        
+        # Modifier le calcul du total_religious :
         religious_pattern_matches = sum(
             len(p.findall(bio_lower)) for p in self.religious_patterns
         )
         
-        total_religious = religious_count + (religious_pattern_matches * 5.0)
+        total_religious = religious_count + (religious_pattern_matches * 5.0) + keyword_matches
         penalty = min(non_religious_count * 0.01, 0.1)
         
         bio_words = len(bio_lower.split())
@@ -168,20 +327,46 @@ class ReligiousScorer(BaseScorer):
         return density_score
     
     def _calculate_content_score_vectorized(self, captions: List[str]) -> float:
-        """🚀 Version 100% vectorisée avec NumPy - Zéro boucle Python."""
+        """🚀 Version corrigée avec détection complète."""
         if not captions:
             return 0.0
         
-        # ✅ PRÉ-CALCUL: Extraire toutes les métriques en une passe
+        # ✅ PRÉ-CALCUL CORRIGÉ avec mots-clés
+        religious_keywords = keyword_manager.get_religious_keywords()
+        non_religious_keywords = keyword_manager.get_non_religious_keywords()
+        
         post_data = []
         for caption in captions:
             if not caption or len(caption.strip()) < 1:
                 post_data.append((0, 0, 0, 0))
                 continue
             
-            # Comptage optimisé en une passe
-            rel = sum(1 for p in self.compiled_religious_patterns if p.search(caption))
-            non_rel = sum(1 for p in self.compiled_non_religious_patterns if p.search(caption))
+            caption_lower = caption.lower()
+            
+            # Comptage patterns compilés
+            rel_patterns = sum(1 for p in self.compiled_religious_patterns if p.search(caption))
+            non_rel_patterns = sum(1 for p in self.compiled_non_religious_patterns if p.search(caption))
+            
+            # ✅ AJOUTER : Comptage mots-clés individuels
+            rel_keywords = 0
+            for keyword in religious_keywords:
+                kw_lower = keyword.lower().replace('#', '')
+                if len(kw_lower) > 0:
+                    pattern = r'\b' + re.escape(kw_lower) + r'\b'
+                    rel_keywords += len(re.findall(pattern, caption_lower))
+            
+            non_rel_keywords = 0
+            for keyword in non_religious_keywords:
+                kw_lower = keyword.lower().replace('#', '')
+                if len(kw_lower) > 0:
+                    pattern = r'\b' + re.escape(kw_lower) + r'\b'
+                    non_rel_keywords += len(re.findall(pattern, caption_lower))
+            
+            # Total religieux combiné
+            rel = rel_patterns + (rel_keywords * 1.0)  # Poids égal aux patterns
+            non_rel = non_rel_patterns + (non_rel_keywords * 0.01)
+            
+            # Références bibliques
             bible = len(self.bible_ref_pattern.findall(caption))
             words = len(caption.split())
             
@@ -209,14 +394,19 @@ class ReligiousScorer(BaseScorer):
         )
         
         # Bonus biblique
-        bible_bonus = np.minimum(bible_counts * 0.9, 1.0)
-        post_scores = np.minimum(densities + bible_bonus, 1.0)
-        
-        # Statistiques finales vectorisées
+        bible_bonus = np.where(
+            bible_counts > 0,
+            np.minimum(bible_counts * 0.15, 0.3), 
+            0.0
+        )
+        post_scores = densities + bible_bonus
+        post_scores = np.minimum(post_scores, 1.0)
+
+        # Bonus de cohérence (ligne 238-239)
         avg_score = np.mean(post_scores)
         religious_posts_ratio = np.sum(post_scores > 0.1) / len(post_scores)
-        consistency_bonus = religious_posts_ratio * 0.9
-        
+        consistency_bonus = religious_posts_ratio * 0.9  # ✅ Comme dans l'original
+
         return float(min(avg_score + consistency_bonus, 1.0))
     
     def _calculate_hashtag_score(self, religious_count: int, total_count: int) -> float:
@@ -231,12 +421,75 @@ class ReligiousScorer(BaseScorer):
         
         return ratio
     
+    def _calculate_text_religiosity(self, text: str) -> float:
+        """
+        Calcule rapidement la religiosité d'un texte court (username, name).
+        
+        Args:
+            text: Texte preprocessé
+            
+        Returns:
+            Score de religiosité (0-1)
+        """
+        if not text or len(text.strip()) < 2:
+            return 0.0
+        
+        text_lower = text.lower()
+        text_words = set(text_lower.split())
+        
+        # Comptage mots-clés religieux
+        religious_keywords = keyword_manager.get_religious_keywords()
+        keyword_matches = 0
+        
+        for keyword in religious_keywords:
+            kw_lower = keyword.lower().replace('#', '')
+            if len(kw_lower) > 0:
+                # Match complet pour mots simples
+                if len(kw_lower.split()) == 1:
+                    if kw_lower in text_words:
+                        keyword_matches += 1
+                else:
+                    # Match substring pour expressions
+                    if kw_lower in text_lower:
+                        keyword_matches += 2  # Bonus pour expressions complètes
+        
+        # Comptage patterns religieux
+        pattern_matches = sum(
+            len(p.findall(text_lower)) for p in self.religious_patterns
+        )
+        
+        # Score total
+        total_religious = keyword_matches + (pattern_matches * 2.0)
+        
+        # Normalisation par longueur
+        text_words_count = len(text_lower.split())
+        if text_words_count == 0:
+            return 0.0
+        
+        # Densité
+        density_score = min(total_religious / text_words_count, 1.0)
+        
+        # Bonus si très dense
+        if density_score > 0.5:
+            density_score = min(density_score * 1.2, 1.0)
+        
+        return density_score
+    
     def get_religiosity_breakdown(self, 
                                   user: UserEntityDTO, 
                                   posts: Optional[List[PostEntityDTO]] = None) -> Dict[str, Any]:
         """Décomposition détaillée du score (optimisée)."""
+        # ✅ APRÈS
         posts = posts or []
-        bio = user.biography or ''
+        username_raw = user.id or ''
+        name_raw = user.name or ''
+        bio_raw = user.biography or ''
+
+        # Preprocessing
+        username_processed = self._preprocess_text_for_matching(username_raw)
+        name_processed = self._preprocess_text_for_matching(name_raw)
+        bio_processed = self._preprocess_text_for_matching(bio_raw)
+        bio = f"{bio_processed} {name_processed} {username_processed}"
         
         combined_scores = self._analyze_combined_content_optimized(bio, posts)
         
@@ -282,8 +535,9 @@ class ReligiousScorer(BaseScorer):
             },
             'religiosity_assessment': self._assess_religiosity_level(final_score),
             'user_info': {
-                'username': user.name,
-                'bio_length': len(bio),
+                'username': user.id,  
+                'display_name': user.name,  
+                'bio_length': len(bio_raw),
                 'total_posts': len(posts)
             }
         }
