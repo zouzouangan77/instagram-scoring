@@ -102,7 +102,7 @@ export const routes: Routes = [
     title: 'Monitoring - Instagram Scoring',
   },
   {
-    path: 'systeme/metric',
+    path: 'systeme/metric/:scorerName',
     loadComponent: () =>
       import('./features/monitoring/scorer-recent-metrics.component').then((m) => m.ScorerRecentMetricsComponent),
     canActivate: [AuthGuard, AdminGuard, MaintenanceGuard],
