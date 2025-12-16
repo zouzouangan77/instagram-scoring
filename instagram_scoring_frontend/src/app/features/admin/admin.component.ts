@@ -339,7 +339,7 @@ export class AdminComponent implements OnInit {
   }
 
   enableMaintenance() {
-    console.log('🔴 enableMaintenance() called');
+    
     const message = this.maintenanceMessage.trim() || undefined;
     const durationSeconds = this.getTotalDurationSeconds() || undefined;
     
@@ -353,7 +353,7 @@ export class AdminComponent implements OnInit {
   }
 
   disableMaintenance() {
-    console.log('🟢 disableMaintenance() called');
+    
     
     this.adminService.toggleMaintenanceMode(false).subscribe({
       next: (res) => {

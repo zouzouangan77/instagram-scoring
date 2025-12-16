@@ -361,7 +361,7 @@ export class BatchScoringComponent {
       }, this.selectedCity)
       .subscribe({
         next: (res) => {
-          console.log('Batch scoring response:', res);
+        
           this.taskId.set(res.task_id);
           this.pollStatus(res.task_id);
         },
@@ -388,7 +388,7 @@ export class BatchScoringComponent {
       }, this.selectedCity)
       .subscribe({
         next: (res) => {
-          console.log('DB batch scoring response:', res);
+        
           this.taskId.set(res.task_id);
           this.pollStatus(res.task_id);
         },
@@ -417,13 +417,13 @@ export class BatchScoringComponent {
 
       this.scoringService.getTaskStatus(taskId).subscribe({
         next: (status: any) => {
-          console.log('Task status:', status);
+          
           this.taskStatus.set(status.status);
 
           if (status.status === 'SUCCESS') {
             
             if (status.chord_status === 'SUCCESS' && status.result?.results) {
-              console.log('Chord already completed, results available:', status.result.results.length);
+              
               if (status.batch_info?.chord_id) {
                 this.chordId.set(status.batch_info.chord_id);
               }
@@ -434,10 +434,10 @@ export class BatchScoringComponent {
             }
             
             if (status.result?.batches && Array.isArray(status.result.batches) && status.result.batches.length > 0) {
-              console.log('DB batch detected with', status.result.batches.length, 'batches');
+              
               const firstBatch = status.result.batches[0];
               if (firstBatch.chord_id) {
-                console.log('Polling first batch chord:', firstBatch.chord_id);
+              
                 this.chordId.set(firstBatch.chord_id);
                 clearInterval(this.pollingInterval);
                 this.pollChordStatus(firstBatch.chord_id);
@@ -446,7 +446,7 @@ export class BatchScoringComponent {
             }
             
             if (status.batch_info?.chord_id && status.chord_status !== 'SUCCESS') {
-              console.log('Chord detected in batch_info, polling:', status.batch_info.chord_id);
+              
               this.chordId.set(status.batch_info.chord_id);
               clearInterval(this.pollingInterval);
               this.pollChordStatus(status.batch_info.chord_id);
@@ -454,16 +454,16 @@ export class BatchScoringComponent {
             }
             
             if (Array.isArray(status.result)) {
-              console.log('Direct array result received:', status.result.length);
+              
               this.results.set(status.result);
             } else if (status.result?.results && Array.isArray(status.result.results)) {
-              console.log('Direct results in object:', status.result.results.length);
+             
               this.results.set(status.result.results);
             } else if (status.result?.scores) {
-              console.log('Single result with scores');
+             
               this.results.set([status.result]);
             } else {
-              console.warn('Unexpected result format:', status.result);
+              
               this.error.set('Format de résultat inattendu. Vérifiez la console pour plus de détails.');
             }
             
@@ -501,20 +501,20 @@ export class BatchScoringComponent {
 
       this.scoringService.getTaskStatus(chordId).subscribe({
         next: (chordStatus: any) => {
-          console.log('Chord status:', chordStatus);
+        
           this.taskStatus.set(chordStatus.status);
           
           if (chordStatus.status === 'SUCCESS') {
-            console.log('Chord result:', JSON.stringify(chordStatus, null, 2));
+            
             
             if (chordStatus.result?.results && Array.isArray(chordStatus.result.results)) {
-              console.log('Chord results found:', chordStatus.result.results.length);
+         
               this.results.set(chordStatus.result.results);
             } else if (Array.isArray(chordStatus.result)) {
-              console.log('Chord array result:', chordStatus.result.length);
+             
               this.results.set(chordStatus.result);
             } else {
-              console.warn('Unexpected chord result:', chordStatus.result);
+             
               this.error.set('Format de résultat chord inattendu');
             }
             

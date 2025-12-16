@@ -54,7 +54,7 @@ export class AuthService extends ApiBaseService {
 
   constructor(private router: Router) {
     super();
-    console.log('🔧 AuthService initialized with baseUrl:', this.baseUrl);
+   
     
     // Vérifier si l'utilisateur est déjà connecté au chargement
     if (this.getAccessToken()) {
@@ -69,14 +69,14 @@ export class AuthService extends ApiBaseService {
    * Enregistrer un nouvel utilisateur
    */
   register(request: RegisterRequest): Observable<AuthResponse> {
-    console.log('📝 Register request to:', `${this.baseUrl}/auth/register`);
+    
     return this.post<AuthResponse>('/auth/register', request).pipe(
       tap(response => {
-        console.log('✅ Register response:', response);
+        
         this.handleAuthResponse(response);
       }),
       catchError(error => {
-        console.error('❌ Erreur enregistrement:', error);
+        
         throw error;
       })
     );
@@ -86,12 +86,11 @@ export class AuthService extends ApiBaseService {
    * Se connecter avec email/password
    */
   login(request: LoginRequest): Observable<AuthResponse> {
-    console.log('🔐 Login request to:', `${this.baseUrl}/auth/login`);
-    console.log('🔐 Credentials:', { email: request.email, password: '***' });
+ 
     
     return this.post<AuthResponse>('/auth/login', request).pipe(
       tap(response => {
-        console.log('✅ Login response:', response);
+      
         this.handleAuthResponse(response);
       }),
       catchError(error => {
@@ -112,10 +111,10 @@ export class AuthService extends ApiBaseService {
    * Récupérer le profil de l'utilisateur actuel
    */
   getProfile(): Observable<User> {
-    console.log('👤 Profile request to:', `${this.baseUrl}/auth/me`);
+  
     return this.get<any>('/auth/me').pipe(
       tap(response => {
-        console.log('✅ Profile response:', response);
+      
         const user = response.data?.user || response;
         this.currentUserSubject.next(user);
         this.saveUserToStorage(user);
@@ -136,12 +135,12 @@ export class AuthService extends ApiBaseService {
       return of(null as any);
     }
 
-    console.log('🔄 Refresh token request to:', `${this.baseUrl}/auth/refresh`);
+    
     return this.post<AuthResponse>('/auth/refresh', {
       refresh_token: refreshToken
     }).pipe(
       tap(response => {
-        console.log('✅ Refresh response:', response);
+       
         this.handleAuthResponse(response);
       }),
       catchError(error => {
@@ -198,7 +197,7 @@ export class AuthService extends ApiBaseService {
    * Se déconnecter
    */
   logout(): void {
-    console.log('🔓 Déconnexion...');
+    
     localStorage.removeItem('access_token');
     localStorage.removeItem('refresh_token');
     localStorage.removeItem('user');
@@ -226,7 +225,7 @@ export class AuthService extends ApiBaseService {
    */
   isAuthenticated(): boolean {
     const hasToken = !!this.getAccessToken();
-    console.log('🔍 isAuthenticated:', hasToken);
+    
     return hasToken;
   }
 
@@ -252,26 +251,26 @@ export class AuthService extends ApiBaseService {
    * Traiter la réponse d'authentification
    */
   private handleAuthResponse(response: AuthResponse): void {
-    console.log('🔍 handleAuthResponse appelé avec:', response);
+   
     
     if (response && response.data && response.data.tokens) {
       const { access_token, refresh_token } = response.data.tokens;
       const user = response.data.user;
       
-      console.log('✅ Stockage des tokens...');
+     
       localStorage.setItem('access_token', access_token);
       localStorage.setItem('refresh_token', refresh_token);
       
-      console.log('✅ Token stocké:', access_token.substring(0, 20) + '...');
+    
       
       if (user) {
-        console.log('✅ Stockage de l\'utilisateur:', user);
+     
         this.currentUserSubject.next(user);
         this.saveUserToStorage(user);
       }
       
       this.isAuthenticatedSubject.next(true);
-      console.log('✅ handleAuthResponse terminé');
+   
     } else {
       console.error('❌ Structure de réponse invalide:', response);
     }
@@ -282,7 +281,7 @@ export class AuthService extends ApiBaseService {
    */
   private saveUserToStorage(user: User): void {
     localStorage.setItem('user', JSON.stringify(user));
-    console.log('✅ Utilisateur sauvegardé dans localStorage');
+ 
   }
 
   /**

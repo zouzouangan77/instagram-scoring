@@ -415,12 +415,11 @@ export class IndividualSynthesisComponent {
       metadata: {}
     };
 
-    console.log('Sending user input:', JSON.stringify(userInput, null, 2));
-    console.log('Target city:', targetCity);
+    
 
     this.scoringService.generateEvangelizationSynthesis(userInput, targetCity).subscribe({
       next: (response) => {
-        console.log('Response received:', response);
+      
         this.taskId.set(response.task_id);
         this.pollTaskStatus(response.task_id);
       },

@@ -225,14 +225,14 @@ export class BatchSynthesisComponent {
       metadata: {}
     }));
 
-    console.log('Sending batch synthesis:', { users_input, target_city: this.targetCity });
+   
 
     this.scoringService.generateBatchSynthesis({
       users_input,
       target_city: this.targetCity
     }).subscribe({
       next: (res) => {
-        console.log('Batch synthesis response:', res);
+   
         this.taskId.set(res.task_id);
         this.pollStatus(res.task_id);
       },
@@ -257,11 +257,7 @@ export class BatchSynthesisComponent {
     this.chordId.set(null);
     this.taskStatus.set('PENDING');
 
-    console.log('Sending DB batch synthesis:', { 
-      limit: this.limit, 
-      offset: this.offset, 
-      target_city: this.targetCity 
-    });
+   
 
     this.scoringService.generateBatchSynthesisFromDB({
       limit: this.limit,
@@ -270,12 +266,12 @@ export class BatchSynthesisComponent {
       fetch_posts: true
     }, this.targetCity).subscribe({
       next: (res) => {
-        console.log('DB batch synthesis response:', res);
+        
         this.taskId.set(res.task_id);
         this.pollStatus(res.task_id);
       },
       error: (err) => {
-        console.error('DB batch synthesis error:', err);
+       
         const errorMsg = err?.error?.message || err?.message || 'Erreur inconnue';
         this.error.set('Erreur: ' + errorMsg);
         this.loading.set(false);
@@ -299,13 +295,13 @@ export class BatchSynthesisComponent {
 
       this.scoringService.getTaskStatus(taskId).subscribe({
         next: (status) => {
-          console.log('Task status:', status);
+          
           this.taskStatus.set(status.status);
 
           if (status.status === 'SUCCESS') {
             // Vérifier s'il y a un chord_id
             if (status.result && status.result.chord_id) {
-              console.log('Chord detected:', status.result.chord_id);
+              
               this.chordId.set(status.result.chord_id);
               this.pollChordStatus(status.result.chord_id);
             } else {
@@ -346,7 +342,7 @@ export class BatchSynthesisComponent {
 
       this.scoringService.getTaskStatus(chordId).subscribe({
         next: (chordStatus) => {
-          console.log('Chord status:', chordStatus);
+          
           this.taskStatus.set(chordStatus.status);
           
           if (chordStatus.status === 'SUCCESS') {

@@ -221,7 +221,7 @@ export class MaintenanceComponent implements OnInit, OnDestroy {
         this.checking.set(false);
         
         if (!response?.maintenance?.enabled) {
-          console.log('✅ Maintenance terminée !');
+         
           this.router.navigate(['/dashboard']);
         } else {
           // Mise à jour des informations
@@ -243,7 +243,7 @@ export class MaintenanceComponent implements OnInit, OnDestroy {
     ).subscribe({
       next: (response) => {
         if (!response?.maintenance?.enabled) {
-          console.log('✅ Maintenance terminée (auto-check)');
+        
           this.router.navigate(['/dashboard']);
         }
       },
@@ -262,7 +262,7 @@ export class MaintenanceComponent implements OnInit, OnDestroy {
   }
 
   logout() {
-    console.log('🔓 Déconnexion depuis la page maintenance');
+    
     this.authService.logout();
   }
 

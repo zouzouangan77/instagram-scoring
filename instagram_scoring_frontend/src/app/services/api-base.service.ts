@@ -25,12 +25,12 @@ export class ApiBaseService {
     // Si envUrl n'existe pas, est vide, ou contient le placeholder non remplacé
     if (!envUrl || envUrl === '%NG_APP_API_BASE_URL%') {
       // Utiliser la configuration de l'environnement (dev/prod)
-      console.log('🔧 Using environment API URL:', environment.apiBaseUrl);
+      
       return environment.apiBaseUrl;
     }
 
     // Utiliser l'URL injectée par Docker (production avec variable d'environnement)
-    console.log('🔧 Using Docker-injected API URL:', envUrl);
+   
     return envUrl;
   })();
 

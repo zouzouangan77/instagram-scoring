@@ -32,14 +32,15 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
 
   // Ajouter le token si disponible et si ce n'est pas une route d'auth
   if (token && !req.url.includes('/auth/login') && !req.url.includes('/auth/register')) {
-    console.log('🔑 Ajout du token pour:', req.url);
+   
     authReq = req.clone({
       setHeaders: {
         Authorization: `Bearer ${token}`
       }
     });
   } else {
-    console.log('⚠️ Pas de token pour:', req.url);
+    // Optionnel: Log si pas de token
+  
   }
 
   // 🔥 IMPORTANT: Passer authReq (pas req) à next()
@@ -49,7 +50,7 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
 
       // Gérer l'erreur 401 - Token expiré
       if (error.status === 401 && !isRefreshing && !req.url.includes('/auth/')) {
-        console.log('🔄 Tentative de refresh du token...');
+   
         isRefreshing = true;
 
         const refreshToken = localStorage.getItem('refresh_token');
@@ -88,7 +89,7 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
               if (user) {
                 localStorage.setItem('user', JSON.stringify(user));
               }
-              console.log('✅ Token rafraîchi avec succès');
+           
 
               return access_token;
             })
@@ -100,7 +101,7 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
             })
         ).pipe(
           switchMap((newToken) => {
-            console.log('🔄 Réessai de la requête avec le nouveau token');
+            
             // Réessayer la requête originale avec le nouveau token
             const clonedReq = req.clone({
               setHeaders: {
@@ -126,7 +127,7 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
  * Fonction helper pour gérer la déconnexion
  */
 function handleLogout(router: Router) {
-  console.log('🔒 Session expirée - Déconnexion');
+ 
   localStorage.removeItem('access_token');
   localStorage.removeItem('refresh_token');
   localStorage.removeItem('user');
