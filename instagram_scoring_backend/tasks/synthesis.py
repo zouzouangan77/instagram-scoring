@@ -16,10 +16,11 @@ logger = logging.getLogger(__name__)
 def generate_evangelization_synthesis(
     self: Task,
     user_id: str,
-    target_city: str = 'rouen'
+    target_city: str
 ):
     """
     Génère la synthèse d'évangélisation pour un utilisateur.
+    ✅ FIX: Passe target_city au pipeline pour le cache
     """
     try:
         from db_data.services.user_service import UserService
@@ -53,7 +54,8 @@ def generate_evangelization_synthesis(
         synthesis = scoring_pipeline.generate_synthesis_only(
             user=user,
             posts=posts,
-            use_cache=True
+            use_cache=True,
+            target_city=target_city
         )
         
         # Mise à jour ville

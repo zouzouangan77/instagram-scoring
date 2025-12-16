@@ -1,5 +1,6 @@
-import { Component, signal, inject, OnInit, Input } from '@angular/core';
+import { Component, signal, inject, OnInit } from '@angular/core';
 import { CommonModule } from '@angular/common';
+import { ActivatedRoute } from '@angular/router';
 import { MonitoringService } from '../../services/monitoring.service';
 
 @Component({
@@ -8,7 +9,7 @@ import { MonitoringService } from '../../services/monitoring.service';
   template: `
     <div class="recent-metrics">
       <div class="header">
-        <h3 class="title">Exécutions récentes : {{ scorerName() }}</h3>
+        <h3 class="title">Exécutions récentes : {{ getScorerName() }}</h3>
         <button class="btn-refresh" (click)="loadRecent()" [disabled]="loading()">
           <svg fill="none" viewBox="0 0 24 24" stroke="currentColor" 
                class="w-4 h-4" [class.animate-spin]="loading()">
@@ -167,9 +168,11 @@ import { MonitoringService } from '../../services/monitoring.service';
 })
 export class ScorerRecentMetricsComponent implements OnInit {
   private monitoringService = inject(MonitoringService);
+  private route = inject(ActivatedRoute);
 
-  @Input() scorerName = signal<string>('');
-  @Input() count = signal<number>(100);
+  // Signals pour stocker les données
+  private _scorerName = signal<string>('');
+  private _count = signal<number>(100);
 
   loading = signal(false);
   error = signal<string | null>(null);
@@ -178,27 +181,54 @@ export class ScorerRecentMetricsComponent implements OnInit {
   // Exposer Math pour le template
   Math = Math;
 
+  // Getters pour accéder aux valeurs des signals
+  getScorerName(): string {
+    return this._scorerName();
+  }
+
+  getCount(): number {
+    return this._count();
+  }
+
   ngOnInit() {
-    this.loadRecent();
+    // ✅ Récupération du paramètre de route
+    this.route.params.subscribe(params => {
+      const scorerName = params['scorerName'];
+      
+      if (scorerName) {
+        console.log('✅ Scorer reçu depuis la route:', scorerName);
+        this._scorerName.set(scorerName);
+        this.loadRecent();
+      } else {
+        console.error('❌ Aucun scorerName dans l\'URL');
+        this.error.set('Nom du scorer manquant dans l\'URL');
+      }
+    });
   }
 
   loadRecent() {
-    if (!this.scorerName()) {
+    const scorerNameValue = this.getScorerName();
+    
+    if (!scorerNameValue) {
       this.error.set('Nom du scorer manquant');
       return;
     }
 
+    console.log('🔄 Chargement des métriques pour:', scorerNameValue);
+    
     this.loading.set(true);
     this.error.set(null);
 
     this.monitoringService
-      .getRecentExecutions(this.scorerName(), this.count())
+      .getRecentExecutions(scorerNameValue, this.getCount())
       .subscribe({
         next: (res) => {
+          console.log('✅ Métriques chargées:', res);
           this.data.set(res);
           this.loading.set(false);
         },
         error: (err) => {
+          console.error('❌ Erreur chargement métriques:', err);
           this.error.set(err.error?.detail || 'Erreur lors du chargement');
           this.loading.set(false);
         },

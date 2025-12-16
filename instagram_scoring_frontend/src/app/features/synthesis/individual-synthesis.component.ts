@@ -77,6 +77,15 @@ import { IndividualSynthesisRequest, UserDataInput } from '../../models/api.mode
             <span class="overall-value">{{ (result().overall_score * 100) | number:'1.0-0' }}%</span>
           </div>
 
+          <!-- ✅ AJOUTER : Affichage de la ville cible -->
+          <div class="city-badge">
+            <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z" />
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z" />
+            </svg>
+            <span>Ville cible: {{ selectedCity() }}</span>
+          </div>
+
           <!-- Métriques principales -->
           <div class="metrics-grid">
             <!-- Réceptivité -->
@@ -270,6 +279,12 @@ import { IndividualSynthesisRequest, UserDataInput } from '../../models/api.mode
              w-full font-medium flex items-center justify-center gap-2;
     }
     .spinner { @apply animate-spin h-5 w-5; }
+    .overall-value { @apply text-3xl font-bold text-blue-600; }
+
+    
+    .city-badge { 
+      @apply flex items-center gap-2 px-4 py-2 bg-blue-50 text-blue-700 rounded-lg w-fit font-medium;
+    }
 
     .status-card { @apply bg-white rounded-xl p-6 shadow-md; }
     .status-header { @apply flex items-center justify-between mb-4; }
@@ -361,9 +376,16 @@ export class IndividualSynthesisComponent {
   taskStatus = signal<string>('PENDING');
   result = signal<any>(null);
   error = signal<string | null>(null);
+  selectedCity = signal<string>('Rouen');
 
   synthesisForm: FormGroup;
   private pollingInterval: any;
+
+  cities = [
+    { value: 'rouen', label: 'Rouen' },
+    { value: 'toulouse', label: 'Toulouse' },
+    { value: 'le_havre', label: 'Le Havre' },
+  ];
 
   constructor() {
     this.synthesisForm = this.fb.group({
@@ -380,6 +402,9 @@ export class IndividualSynthesisComponent {
     this.result.set(null);
 
     const { userId, targetCity } = this.synthesisForm.value;
+
+    const selectedCityObj = this.cities.find(c => c.value === targetCity);
+    this.selectedCity.set(selectedCityObj?.label || 'Rouen');
 
     // FastAPI expects UserDataInput fields at root level
     const userInput: UserDataInput = {

@@ -29,6 +29,16 @@ import { ScoringService } from '../../services/scoring.service';
           </div>
 
           <div class="form-group">
+            <label class="form-label">Ville cible</label>
+            <select formControlName="targetCity" class="form-select">
+              @for (city of cities; track city.value) {
+                <option [value]="city.value">{{ city.label }}</option>
+              }
+            </select>
+            <p class="form-hint">La ville utilisée pour le calcul du score géographique</p>
+          </div>
+
+          <div class="form-group">
             <label class="checkbox-label">
               <input type="checkbox" formControlName="fetchPosts" class="checkbox-input">
               <span>Récupérer automatiquement les posts depuis la base de données</span>
@@ -72,6 +82,14 @@ import { ScoringService } from '../../services/scoring.service';
           </div>
         </div>
       }
+
+      <div class="city-badge">
+        <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z" />
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z" />
+        </svg>
+        <span>Ville cible: {{ selectedCity() }}</span>
+      </div>
 
       @if (result()) {
         <div class="result-card">
@@ -120,6 +138,12 @@ import { ScoringService } from '../../services/scoring.service';
              transition-colors;
     }
     .form-error { @apply text-sm text-red-600 mt-1; }
+    .form-input, .form-select {  
+      @apply w-full px-4 py-3 border border-slate-300 rounded-lg
+            focus:ring-2 focus:ring-blue-500 focus:border-transparent
+            transition-colors;
+    }
+    .form-hint { @apply text-xs text-slate-500 mt-1; }  
 
     .checkbox-label { @apply flex items-center gap-3 cursor-pointer; }
     .checkbox-input { @apply w-5 h-5 text-blue-600 border-slate-300 rounded focus:ring-2 focus:ring-blue-500; }
@@ -148,6 +172,9 @@ import { ScoringService } from '../../services/scoring.service';
 
     .result-card { @apply bg-white rounded-xl p-8 shadow-md; }
     .result-title { @apply text-2xl font-bold text-slate-800 mb-6; }
+    .city-badge { 
+      @apply flex items-center gap-2 px-4 py-2 bg-blue-50 text-blue-700 rounded-lg mb-6 w-fit font-medium;
+    }
     .scores-grid { @apply grid grid-cols-1 md:grid-cols-2 gap-6; }
     .score-item { @apply p-4 bg-slate-50 rounded-lg; }
     .score-header { @apply flex items-center justify-between mb-2; }
@@ -169,13 +196,19 @@ import { ScoringService } from '../../services/scoring.service';
 export class IndividualScoringComponent {
   private fb = inject(FormBuilder);
   private scoringService = inject(ScoringService);
-
+  selectedCity = signal<string>('Rouen');
   loading = signal(false);
   taskId = signal<string | null>(null);
   taskStatus = signal<string>('PENDING');
   progress = signal<number | null>(null);
   result = signal<any>(null);
   error = signal<string | null>(null);
+
+  cities = [
+    { value: 'rouen', label: 'Rouen' },
+    { value: 'toulouse', label: 'Toulouse' },
+    { value: 'le_havre', label: 'Le Havre' },
+  ];
 
   scoringForm: FormGroup;
   private pollingInterval: any;
@@ -184,6 +217,7 @@ export class IndividualScoringComponent {
     this.scoringForm = this.fb.group({
       userId: ['', Validators.required],
       fetchPosts: [true],
+      targetCity: ['rouen'], 
     });
   }
 
@@ -193,11 +227,13 @@ export class IndividualScoringComponent {
       this.error.set(null);
       this.result.set(null);
 
-      const { userId, fetchPosts } = this.scoringForm.value;
+      const { userId, fetchPosts, targetCity } = this.scoringForm.value;
+      const selectedCityObj = this.cities.find(c => c.value === targetCity);
+      this.selectedCity.set(selectedCityObj?.label || 'Rouen');
 
       this.scoringService.calculateScores({
-        user_input: { user_id: userId, fetch_posts: fetchPosts },
-      }).subscribe({
+      user_input: { user_id: userId, fetch_posts: fetchPosts },
+      }, targetCity).subscribe({
         next: (response) => {
           this.taskId.set(response.task_id);
           this.pollTaskStatus(response.task_id);

@@ -1,12 +1,13 @@
 import { Component, signal, inject, OnInit, OnDestroy, ChangeDetectionStrategy } from '@angular/core';
 import { CommonModule } from '@angular/common';
+import { RouterLink } from '@angular/router';
 import { MonitoringService } from '../../services/monitoring.service';
 import { ScorersService } from '../../services/scorers.service';
 import { Subscription } from 'rxjs';
 
 @Component({
   selector: 'app-monitoring',
-  imports: [CommonModule],
+  imports: [CommonModule, RouterLink],  // ✅ Ajout de RouterLink
   template: `
     <div class="container">
       <div class="header">
@@ -89,13 +90,18 @@ import { Subscription } from 'rxjs';
         }
       </div>
 
-      <!-- Scorers Performance -->
+      <!-- ✅ NOUVEAU : Scorers Performance avec liens cliquables -->
       <div class="card">
-        <h2 class="card-title">Performance des Scorers</h2>
+        <div class="card-header">
+          <h2 class="card-title">Performance des Scorers</h2>
+          <p class="card-subtitle">Cliquez sur un scorer pour voir ses métriques détaillées</p>
+        </div>
         @if (getScorersMetrics().length > 0) {
           <div class="scorers-list">
             @for (scorer of getScorersMetrics(); track scorer.name) {
-              <div class="scorer-item">
+               @if (scorer.name !== 'pipeline') {
+              <!-- ✅ Lien cliquable vers les métriques détaillées -->
+              <a [routerLink]="['/systeme/metric', scorer.name]" class="scorer-item">
                 <div class="scorer-header">
                   <span class="scorer-name">{{ scorer.name }}</span>
                   <span class="scorer-time">{{ scorer.mean }}ms</span>
@@ -108,7 +114,16 @@ import { Subscription } from 'rxjs';
                   <span>Max: {{ scorer.max }}ms</span>
                   <span>Exécutions: {{ scorer.count }}</span>
                 </div>
-              </div>
+                <!-- ✅ Indicateur de lien -->
+                <div class="scorer-action">
+                  <span>Voir les métriques détaillées</span>
+                  <svg class="arrow-icon" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" 
+                          d="M13 7l5 5m0 0l-5 5m5-5H6" />
+                  </svg>
+                </div>
+              </a>
+            }
             }
           </div>
         } @else {
@@ -152,7 +167,9 @@ import { Subscription } from 'rxjs';
     .metric-label { @apply text-sm text-slate-500; }
 
     .card { @apply bg-white rounded-xl p-6 shadow-md; }
-    .card-title { @apply text-xl font-bold text-slate-800 mb-6; }
+    .card-header { @apply mb-6; }
+    .card-title { @apply text-xl font-bold text-slate-800; }
+    .card-subtitle { @apply text-sm text-slate-600 mt-1; }
     
     .config-grid { @apply grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4; }
     .config-item { @apply flex flex-col gap-1; }
@@ -160,13 +177,29 @@ import { Subscription } from 'rxjs';
     .config-value { @apply text-base font-semibold text-slate-900; }
     
     .scorers-list { @apply space-y-4; }
-    .scorer-item { @apply p-4 bg-slate-50 rounded-lg; }
+    
+    /* ✅ NOUVEAU : Styles pour les cartes cliquables */
+    .scorer-item { 
+      @apply p-4 bg-slate-50 rounded-lg cursor-pointer
+             transition-all duration-300 hover:bg-blue-50 hover:shadow-md
+             hover:scale-[1.02] border-2 border-transparent hover:border-blue-500
+             block; 
+    }
+    
     .scorer-header { @apply flex items-center justify-between mb-2; }
     .scorer-name { @apply font-medium text-slate-800; }
     .scorer-time { @apply text-blue-600 font-semibold; }
     .scorer-bar { @apply w-full h-2 bg-slate-200 rounded-full overflow-hidden mb-2; }
     .scorer-fill { @apply h-full bg-blue-600 transition-all duration-300; }
-    .scorer-stats { @apply flex gap-4 text-xs text-slate-600; }
+    .scorer-stats { @apply flex gap-4 text-xs text-slate-600 mb-3; }
+    
+    /* ✅ NOUVEAU : Action pour indiquer que c'est cliquable */
+    .scorer-action { 
+      @apply flex items-center justify-between text-sm font-medium text-blue-600
+             border-t border-slate-200 pt-3 mt-2; 
+    }
+    .arrow-icon { @apply w-4 h-4 transition-transform group-hover:translate-x-1; }
+    .scorer-item:hover .arrow-icon { @apply translate-x-1; }
     
     .empty-state { @apply p-12 text-center; }
     .empty-icon { @apply w-16 h-16 mx-auto text-slate-300 mb-4; }
@@ -191,30 +224,26 @@ export class MonitoringComponent implements OnInit, OnDestroy {
   }
 
   ngOnDestroy() {
-    // ✅ CRITIQUE : Nettoyer toutes les subscriptions
     this.subscriptions.forEach(sub => sub.unsubscribe());
   }
 
   refresh() {
-    if (this.loading()) return; // ✅ Empêcher les clics multiples
+    if (this.loading()) return;
     this.loadData();
   }
 
   private loadData() {
-    // ✅ Annuler les requêtes précédentes
     this.subscriptions.forEach(sub => sub.unsubscribe());
     this.subscriptions = [];
 
     this.loading.set(true);
 
-    // Health check
     const healthSub = this.monitoringService.healthCheck().subscribe({
       next: (res) => this.health.set(res),
       error: (err) => console.error('❌ Health check error:', err),
     });
     this.subscriptions.push(healthSub);
 
-    // Metrics
     const metricsSub = this.monitoringService.getPerformanceMetrics().subscribe({
       next: (res) => {
         this.metrics.set(res);
@@ -227,7 +256,6 @@ export class MonitoringComponent implements OnInit, OnDestroy {
     });
     this.subscriptions.push(metricsSub);
 
-    // Scorers
     const scorersSub = this.scorersService.listScorers().subscribe({
       next: (res) => this.scorersCount.set(res.total_scorers),
       error: (err) => console.error('❌ Scorers error:', err),
@@ -278,37 +306,36 @@ export class MonitoringComponent implements OnInit, OnDestroy {
   }
 
   getScorersMetrics(): any[] {
-  const m = this.metrics();
-  
-  // 🔍 DEBUG : Voir ce qui est retourné
-  console.log('📊 Metrics complets:', m);
-  console.log('📊 execution_metrics:', m?.execution_metrics);
-  
-  if (!m?.execution_metrics) return [];
-
-  const entries = Object.entries(m.execution_metrics);
-  console.log('📊 Entries:', entries);
-  
-  if (entries.length === 0) return [];
-
-  const metrics = entries.map(([name, stats]: [string, any]) => {
-    console.log(`📊 Processing: ${name}`, stats);
+    const m = this.metrics();
     
-    const meanMs = (stats.mean * 1000);
-    const minMs = (stats.min * 1000);
-    const maxMs = (stats.max * 1000);
+    console.log('📊 Metrics complets:', m);
+    console.log('📊 execution_metrics:', m?.execution_metrics);
     
-    return {
-      name: name.replace('_execution', ''),
-      mean: meanMs.toFixed(2),
-      min: minMs.toFixed(2),
-      max: maxMs.toFixed(2),
-      count: stats.count,
-      percentage: maxMs > 0 ? Math.min((meanMs / maxMs) * 100, 100) : 0,
-    };
-  });
+    if (!m?.execution_metrics) return [];
 
-  console.log('📊 Final metrics:', metrics);
-  return metrics.sort((a, b) => parseFloat(b.mean) - parseFloat(a.mean));
-}
+    const entries = Object.entries(m.execution_metrics);
+    console.log('📊 Entries:', entries);
+    
+    if (entries.length === 0) return [];
+
+    const metrics = entries.map(([name, stats]: [string, any]) => {
+      console.log(`📊 Processing: ${name}`, stats);
+      
+      const meanMs = (stats.mean * 1000);
+      const minMs = (stats.min * 1000);
+      const maxMs = (stats.max * 1000);
+      
+      return {
+        name: name.replace('_execution', ''),
+        mean: meanMs.toFixed(2),
+        min: minMs.toFixed(2),
+        max: maxMs.toFixed(2),
+        count: stats.count,
+        percentage: maxMs > 0 ? Math.min((meanMs / maxMs) * 100, 100) : 0,
+      };
+    });
+
+    console.log('📊 Final metrics:', metrics);
+    return metrics.sort((a, b) => parseFloat(b.mean) - parseFloat(a.mean));
+  }
 }

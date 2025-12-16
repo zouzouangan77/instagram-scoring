@@ -150,7 +150,10 @@ def resolve_user_and_posts(user_input: UserDataInput) -> tuple:
 
 @router.post("/calculate", response_model=dict,
              summary="Calculer les scores d'un utilisateur (ASYNC)")
-async def calculate_scores_async(request: ScoreCalculationRequest):
+async def calculate_scores_async(
+    request: ScoreCalculationRequest,
+    target_city: Optional[str] = Query(None, description="Ville cible (optionnel)")
+    ):
     """
     Lance le calcul de scores en mode **asynchrone via Celery**.
     
@@ -204,7 +207,8 @@ async def calculate_scores_async(request: ScoreCalculationRequest):
         # Lancer la tâche Celery
         task = calculate_user_score.delay(
             user_id=user.id,
-            scorer_names=scorer_names
+            scorer_names=scorer_names,
+            target_city=target_city 
         )
         
         logger.info(f"🚀 Tâche Celery lancée: {task.id} pour {user.id}")
@@ -214,6 +218,7 @@ async def calculate_scores_async(request: ScoreCalculationRequest):
             'user_id': user.id,
             'username': user.name,
             'scorer_names': scorer_names,
+            'target_city': target_city,
             'status': 'processing',
             'check_url': f'/api/instagram_scoring/scoring/task/{task.id}'
         }
@@ -227,7 +232,10 @@ async def calculate_scores_async(request: ScoreCalculationRequest):
 
 @router.post("/calculate/batch", response_model=dict,
              summary="Calculer les scores en batch (ASYNC)")
-async def calculate_batch_scores_async(request: BatchScoreRequest):
+async def calculate_batch_scores_async(
+    request: BatchScoreRequest,
+    target_city: Optional[str] = Query(None, description="Ville cible (optionnel)")
+    ):
     """
     Lance le calcul de scores pour **plusieurs utilisateurs** en mode asynchrone.
     
@@ -277,7 +285,8 @@ async def calculate_batch_scores_async(request: BatchScoreRequest):
         # Lancer la tâche Celery
         task = calculate_batch_scores.delay(
             user_ids=user_ids,
-            scorer_names=scorer_names
+            scorer_names=scorer_names,
+            target_city=target_city 
         )
         
         logger.info(
@@ -290,7 +299,8 @@ async def calculate_batch_scores_async(request: BatchScoreRequest):
             'batch_config': {
                 'total_users': len(user_ids),
                 'user_ids': user_ids,
-                'scorer_names': scorer_names
+                'scorer_names': scorer_names,
+                'target_city': target_city
             },
             'status': 'processing',
             'check_url': f'/api/instagram_scoring/scoring/task/{task.id}'
@@ -305,7 +315,10 @@ async def calculate_batch_scores_async(request: BatchScoreRequest):
 
 @router.post("/calculate/batch/from-db", response_model=dict,
              summary="Calculer les scores en batch depuis la DB (ASYNC)")
-async def calculate_batch_scores_from_db_async(request: BatchScoreFromDBRequest):
+async def calculate_batch_scores_from_db_async(
+    request: BatchScoreFromDBRequest,
+    target_city: Optional[str] = Query(None, description="Ville cible (optionnel)")
+    ):
     """
     Lance le calcul de scores pour plusieurs utilisateurs **récupérés depuis la DB**.
     
@@ -343,7 +356,8 @@ async def calculate_batch_scores_from_db_async(request: BatchScoreFromDBRequest)
             limit=request.limit,
             offset=request.offset,
             scorer_names=scorer_names,
-            batch_size=request.batch_size
+            batch_size=request.batch_size,
+            target_city=target_city
         )
         
         logger.info(
@@ -357,7 +371,8 @@ async def calculate_batch_scores_from_db_async(request: BatchScoreFromDBRequest)
                 'limit': request.limit,
                 'offset': request.offset,
                 'batch_size': request.batch_size,
-                'scorer_names': scorer_names
+                'scorer_names': scorer_names,
+                'target_city': target_city
             },
             'status': 'processing',
             'check_url': f'/api/instagram_scoring/scoring/task/{task.id}'

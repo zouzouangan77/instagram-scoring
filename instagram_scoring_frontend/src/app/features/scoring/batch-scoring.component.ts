@@ -23,6 +23,17 @@ import { ScoreDetailsDialogComponent } from './score-details-dialog.component';
           </button>
         </div>
 
+        <div class="city-selector">
+          <label class="label">Ville cible</label>
+          <select [(ngModel)]="selectedCity" class="select">
+            @for (city of cities; track city.value) {
+              <option [value]="city.value">{{ city.label }}</option>
+            }
+          </select>
+          <p class="hint">La ville utilisée pour le calcul du score géographique</p>
+        </div>
+        
+
         @if (mode() === 'manual') {
           <div class="form">
             <label class="label">Liste d'IDs utilisateurs (un par ligne)</label>
@@ -86,6 +97,12 @@ import { ScoreDetailsDialogComponent } from './score-details-dialog.component';
                 <code class="status-code">{{ chordId() }}</code>
               </div>
             }
+            <div class="city-info">
+              <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z" />
+              </svg>
+              <span>Ville: {{ getCityLabel(selectedCity) }}</span>
+            </div>
           </div>
         }
 
@@ -213,7 +230,10 @@ import { ScoreDetailsDialogComponent } from './score-details-dialog.component';
       stroke-dasharray: 50;
       stroke-dashoffset: 25;
     }
-    
+    .city-selector { @apply mb-6 p-4 bg-slate-50 rounded-lg border border-slate-200; }
+    .select { @apply w-full px-4 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500; }
+    .hint { @apply text-xs text-slate-500 mt-1; }
+    .city-info { @apply flex items-center gap-2 text-sm text-blue-700 bg-blue-50 px-3 py-2 rounded-lg w-fit; }
     .status { @apply mt-6 p-4 bg-slate-50 rounded-lg space-y-3; }
     .status-header { @apply flex items-center gap-2; }
     .status-badge-container { @apply flex items-center gap-2; }
@@ -297,9 +317,17 @@ export class BatchScoringComponent {
   
   selectedResult = signal<any>(null);
 
+  selectedCity = 'rouen';
+
   userIds = '';
   limit = 500;
   offset = 0;
+
+  cities = [
+    { value: 'rouen', label: 'Rouen' },
+    { value: 'toulouse', label: 'Toulouse' },
+    { value: 'le_havre', label: 'Le Havre' },
+  ];
 
   private pollingInterval: any;
 
@@ -330,7 +358,7 @@ export class BatchScoringComponent {
     this.scoringService
       .calculateBatchScores({
         users_input: ids.map((id) => ({ user_id: id.trim(), fetch_posts: true })),
-      })
+      }, this.selectedCity)
       .subscribe({
         next: (res) => {
           console.log('Batch scoring response:', res);
@@ -357,7 +385,7 @@ export class BatchScoringComponent {
       .calculateBatchScoresFromDB({
         limit: this.limit,
         offset: this.offset,
-      })
+      }, this.selectedCity)
       .subscribe({
         next: (res) => {
           console.log('DB batch scoring response:', res);
@@ -525,7 +553,11 @@ export class BatchScoringComponent {
       this.detailsDialog.open();
     }, 0);
   }
+   
 
+  getCityLabel(value: string): string {
+    return this.cities.find(c => c.value === value)?.label || 'Rouen';
+  } 
 
 
   private generateCSV(): string {

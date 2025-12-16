@@ -73,45 +73,164 @@ class StudentScorer(BaseScorer):
             f"et {len(self.student_patterns)} patterns"
         )
     
+    def _preprocess_text_for_matching(self, text: str) -> str:
+        """
+        🔧 Preprocessing pour détecter les mots étudiants collés.
+        
+        Transformations :
+        - "BigData_EngineeringSchool" → "BigData Engineering School"
+        - "StudentLife" → "Student Life"
+        - "user-university-name" → "user university name"
+        """
+        if not text:
+            return ''
+        
+        # 1. Remplace underscores, tirets, points par espaces
+        text = re.sub(r'[_\-\.]+', ' ', text)
+        
+        # 2. Sépare CamelCase (StudentLife → Student Life)
+        text = re.sub(r'([a-z])([A-Z])', r'\1 \2', text)
+        
+        # 3. Sépare mots étudiants collés (top 50 mots les plus courants)
+        common_student_words = sorted(
+            list(self.student_keywords)[:50],
+            key=len,
+            reverse=True
+        )
+        
+        text_lower = text.lower()
+        for word in common_student_words:
+            word = word.strip()
+            if len(word) < 3:  # Ignore mots trop courts
+                continue
+            
+            # Pattern : [mot][studentword] → [mot] [studentword]
+            pattern = re.compile(r'(\w+)(' + re.escape(word) + r')', re.IGNORECASE)
+            text = pattern.sub(r'\1 \2', text)
+            
+            # Pattern inverse : [studentword][mot] → [studentword] [mot]
+            pattern_inv = re.compile(r'(' + re.escape(word) + r')(\w+)', re.IGNORECASE)
+            text = pattern_inv.sub(r'\1 \2', text)
+        
+        # 4. Conversion en minuscules
+        text = text.lower()
+        
+        # 5. Suppression espaces multiples
+        text = re.sub(r'\s+', ' ', text)
+        
+        return text.strip()
+    
     def calculate(self, 
-                  user: UserEntityDTO, 
-                  posts: Optional[List[PostEntityDTO]] = None) -> float:
+              user: UserEntityDTO, 
+              posts: Optional[List[PostEntityDTO]] = None) -> float:
         """
         Calcule le score de probabilité qu'un utilisateur soit étudiant.
-        
-        Args:
-            user: DTO de l'utilisateur avec biography et name
-            posts: Liste des posts de l'utilisateur
-            
-        Returns:
-            Score étudiant brut (sera normalisé par BaseScorer)
-            
-        Raises:
-            ScoreCalculationError: Si erreur durant le calcul
         """
         try:
-            # Extraction des données
-            bio = user.biography or ''
-            username = user.name or ''
+            logger.info(f"📚 Calcul étudiant pour {user.id}")
             
-            if not posts:
-                posts = []
+            # ✅ FIX: Séparation pour bonus spécifiques
+            username_raw = user.id or ''
+            name_raw = user.name or ''
+            bio_raw = user.biography or ''
+            
+            # Preprocessing pour chaque source
+            username_processed = self._preprocess_text_for_matching(username_raw)
+            name_processed = self._preprocess_text_for_matching(name_raw)
+            bio_processed = self._preprocess_text_for_matching(bio_raw)
+            
+            # Combiner pour analyse complète
+            combined_text = f"{bio_processed} {name_processed} {username_processed}"
+            
+            posts = posts or []
+            
+            # Debug log
+            if logger.isEnabledFor(logging.DEBUG):
+                logger.debug(
+                    f"Étudiant: Analyse de '{user.id}' "
+                    f"(username: '{username_raw}', name: '{name_raw}')"
+                )
             
             # Calcul des scores composants
-            bio_score = self._analyze_bio_student_indicators(bio, username)
+            bio_score = self._analyze_bio_student_indicators(combined_text, username_processed)
             content_score = self._analyze_posts_student_indicators(posts)
-            pattern_score = self._analyze_student_patterns(bio, posts)
+            pattern_score = self._analyze_student_patterns(combined_text, posts)
             
-            # Score composite pondéré
+            # ✅ NOUVEAUX BONUS pour sources fiables
+            username_bonus = 0.0
+            name_bonus = 0.0
+            
+            # Bonus USERNAME (source ultra-fiable)
+            username_student_score = self._calculate_text_student_score(username_processed)
+            if username_student_score > 0.3:
+                username_bonus = min(username_student_score * 0.3, 0.30)
+                logger.debug(
+                    f"✓ BONUS USERNAME: '{username_raw}' → score={username_student_score:.2f}, "
+                    f"bonus={username_bonus:.2f}"
+                )
+            
+            # Bonus NAME/Display Name (source très fiable)
+            name_student_score = self._calculate_text_student_score(name_processed)
+            if name_student_score > 0.3:
+                name_bonus = min(name_student_score * 0.25, 0.25)
+                logger.debug(
+                    f"✓ BONUS NAME: '{name_raw}' → score={name_student_score:.2f}, "
+                    f"bonus={name_bonus:.2f}"
+                )
+            
+            # Appliquer les bonus au score bio
+            total_bonus = username_bonus + name_bonus
+            bio_score = min(bio_score + total_bonus, 1.0)
+            
+            # ✅ RENORMALISATION ADAPTATIVE DES POIDS
+            has_posts = len(posts) > 0
+            has_bio = combined_text and len(combined_text.strip()) > 5
+            
+            if not has_posts and has_bio:
+                # Cas 1: Seulement bio disponible → 100% bio
+                effective_weights = {
+                    'bio': 1.0,
+                    'content': 0.0,
+                    'patterns': 0.0
+                }
+                logger.debug("Renormalisation: bio seule (pas de posts)")
+                
+            elif has_posts and not has_bio:
+                # Cas 2: Seulement posts disponibles → redistribution
+                total_remaining = self.weight_content_analysis + self.weight_patterns
+                effective_weights = {
+                    'bio': 0.0,
+                    'content': self.weight_content_analysis / total_remaining,
+                    'patterns': self.weight_patterns / total_remaining
+                }
+                logger.debug("Renormalisation: posts seuls (pas de bio)")
+                
+            elif not has_posts and not has_bio:
+                # Cas 3: Aucune donnée → score 0
+                logger.warning("Aucune donnée disponible (ni bio ni posts)")
+                return 0.0
+                
+            else:
+                # Cas 4: Bio + Posts → poids normaux
+                effective_weights = {
+                    'bio': self.weight_bio_keywords,
+                    'content': self.weight_content_analysis,
+                    'patterns': self.weight_patterns
+                }
+            
+            # Score composite pondéré avec poids effectifs
             student_score = (
-                self.weight_bio_keywords * bio_score +
-                self.weight_content_analysis * content_score +
-                self.weight_patterns * pattern_score
+                effective_weights['bio'] * bio_score +
+                effective_weights['content'] * content_score +
+                effective_weights['patterns'] * pattern_score
             )
             
             logger.debug(
-                f"Étudiant: bio={bio_score:.3f}, content={content_score:.3f}, "
-                f"patterns={pattern_score:.3f} -> {student_score:.3f}"
+                f"Score étudiant: {student_score:.3f} "
+                f"(bio={bio_score:.2f}×{effective_weights['bio']:.2f} "
+                f"[username_bonus={username_bonus:.2f}, name_bonus={name_bonus:.2f}], "
+                f"content={content_score:.2f}×{effective_weights['content']:.2f}, "
+                f"patterns={pattern_score:.2f}×{effective_weights['patterns']:.2f})"
             )
             
             return student_score
@@ -297,6 +416,60 @@ class StudentScorer(BaseScorer):
             pattern_score = min(pattern_score * 1.2, 1.0)
         
         return pattern_score
+    
+    
+    def _calculate_text_student_score(self, text: str) -> float:
+        """
+        Calcule rapidement le score étudiant d'un texte court (username, name).
+        
+        Args:
+            text: Texte preprocessé
+            
+        Returns:
+            Score étudiant (0-1)
+        """
+        if not text or len(text.strip()) < 2:
+            return 0.0
+        
+        text_lower = text.lower()
+        text_words = set(text_lower.split())
+        
+        # Comptage mots-clés étudiants
+        keyword_matches = 0
+        
+        for keyword in self.student_keywords:
+            kw_lower = keyword.lower()
+            if len(kw_lower) > 0:
+                # Match complet pour mots simples
+                if len(kw_lower.split()) == 1:
+                    if kw_lower in text_words:
+                        keyword_matches += 1
+                else:
+                    # Match substring pour expressions
+                    if kw_lower in text_lower:
+                        keyword_matches += 2  # Bonus pour expressions complètes
+        
+        # Comptage patterns étudiants
+        pattern_matches = sum(
+            len(p.findall(text_lower)) for p in self.student_patterns
+        )
+        
+        # Score total
+        total_student = keyword_matches + (pattern_matches * 2.0)
+        
+        # Normalisation par longueur
+        text_words_count = len(text_lower.split())
+        if text_words_count == 0:
+            return 0.0
+        
+        # Densité
+        density_score = min(total_student / text_words_count, 1.0)
+        
+        # Bonus si très dense
+        if density_score > 0.5:
+            density_score = min(density_score * 1.2, 1.0)
+        
+        return density_score
     
     def _count_keyword_matches(self, text: str, keywords: Set[str]) -> int:
         """
