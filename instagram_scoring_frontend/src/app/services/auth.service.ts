@@ -94,14 +94,6 @@ export class AuthService extends ApiBaseService {
         this.handleAuthResponse(response);
       }),
       catchError(error => {
-        console.error('❌ Erreur connexion:', error);
-        console.error('❌ Error details:', {
-          status: error.status,
-          statusText: error.statusText,
-          url: error.url,
-          message: error.message,
-          error: error.error
-        });
         throw error;
       })
     );
@@ -120,7 +112,7 @@ export class AuthService extends ApiBaseService {
         this.saveUserToStorage(user);
       }),
       catchError(error => {
-        console.error('❌ Erreur récupération profil:', error);
+        
         return of(null as any);
       })
     );
@@ -144,7 +136,7 @@ export class AuthService extends ApiBaseService {
         this.handleAuthResponse(response);
       }),
       catchError(error => {
-        console.error('❌ Erreur refresh token:', error);
+        
         this.logout();
         return of(null as any);
       })
@@ -160,7 +152,7 @@ export class AuthService extends ApiBaseService {
       new_password: newPassword
     }).pipe(
       catchError(error => {
-        console.error('❌ Erreur changement password:', error);
+        
         throw error;
       })
     );
@@ -172,7 +164,7 @@ export class AuthService extends ApiBaseService {
   requestPasswordReset(email: string): Observable<any> {
     return this.post('/auth/password-reset', { email }).pipe(
       catchError(error => {
-        console.error('❌ Erreur demande reset password:', error);
+      
         throw error;
       })
     );
@@ -187,7 +179,6 @@ export class AuthService extends ApiBaseService {
       new_password: newPassword
     }).pipe(
       catchError(error => {
-        console.error('❌ Erreur confirmation reset password:', error);
         throw error;
       })
     );
@@ -272,7 +263,7 @@ export class AuthService extends ApiBaseService {
       this.isAuthenticatedSubject.next(true);
    
     } else {
-      console.error('❌ Structure de réponse invalide:', response);
+      // Si la réponse n'est pas valide, déconnecter l'utilisateur
     }
   }
 

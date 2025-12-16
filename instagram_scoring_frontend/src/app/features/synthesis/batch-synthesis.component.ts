@@ -426,7 +426,7 @@ submitManual() {
           }
         },
         error: (err) => {
-          console.error('Polling error:', err);
+          //console.error('Polling error:', err);
           this.error.set('Erreur polling: ' + (err?.message || err));
           this.loading.set(false);
           clearInterval(this.pollingInterval);
@@ -467,7 +467,7 @@ submitManual() {
           }
         },
         error: (err) => {
-          console.error('Chord polling error:', err);
+          //console.error('Chord polling error:', err);
           this.error.set('Erreur chord polling: ' + (err?.message || err));
           this.loading.set(false);
           clearInterval(this.pollingInterval);
@@ -492,7 +492,7 @@ submitManual() {
         window.URL.revokeObjectURL(url);
       },
       error: (err) => {
-        console.error('Download error:', err);
+        //console.error('Download error:', err);
         this.error.set('Erreur lors du téléchargement: ' + (err?.message || 'Erreur inconnue'));
       }
     });

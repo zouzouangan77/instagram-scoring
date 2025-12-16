@@ -372,7 +372,7 @@ export class DashboardComponent implements OnInit {
         stats[1].value = response.total_scorers.toString();
         this.statsCards.set([...stats]);
       },
-      error: (error) => console.error('Error loading scorers:', error),
+      
     });
 
     this.monitoringService.healthCheck().subscribe({
@@ -384,7 +384,7 @@ export class DashboardComponent implements OnInit {
         this.loading.set(false);
       },
       error: (error) => {
-        console.error('Error loading health:', error);
+       
         this.loading.set(false);
       },
     });

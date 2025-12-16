@@ -240,7 +240,7 @@ export class MonitoringComponent implements OnInit, OnDestroy {
 
     const healthSub = this.monitoringService.healthCheck().subscribe({
       next: (res) => this.health.set(res),
-      error: (err) => console.error('❌ Health check error:', err),
+      //error: (err) => console.error('❌ Health check error:', err),
     });
     this.subscriptions.push(healthSub);
 
@@ -250,7 +250,7 @@ export class MonitoringComponent implements OnInit, OnDestroy {
         this.loading.set(false);
       },
       error: (err) => {
-        console.error('❌ Metrics error:', err);
+       //console.error('❌ Metrics error:', err);
         this.loading.set(false);
       },
     });

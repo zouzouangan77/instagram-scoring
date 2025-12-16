@@ -89,7 +89,7 @@ export class AdminService extends ApiBaseService {
        // Log the maintenance status
       }),
       catchError(error => {
-        console.error('❌ Erreur getMaintenanceStatus:', error);
+      
         throw error;
       })
     );

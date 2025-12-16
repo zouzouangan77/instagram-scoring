@@ -67,7 +67,7 @@ export class App implements OnInit {
         }
       },
       error: (err) => {
-        console.error('❌ Erreur check maintenance startup:', err);
+        
         // En cas d'erreur, on laisse l'utilisateur continuer
       }
     });

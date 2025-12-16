@@ -46,7 +46,6 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
   // 🔥 IMPORTANT: Passer authReq (pas req) à next()
   return next(authReq).pipe(
     catchError((error: HttpErrorResponse) => {
-      console.error('❌ Erreur HTTP:', error.status, error.url);
 
       // Gérer l'erreur 401 - Token expiré
       if (error.status === 401 && !isRefreshing && !req.url.includes('/auth/')) {
@@ -56,7 +55,7 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
         const refreshToken = localStorage.getItem('refresh_token');
         
         if (!refreshToken) {
-          console.error('❌ Pas de refresh token');
+          
           isRefreshing = false;
           handleLogout(router);
           return throwError(() => error);
@@ -73,7 +72,7 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
           })
             .then(response => {
               if (!response.ok) {
-                console.error('❌ Refresh failed:', response.status);
+                
                 throw new Error('Refresh failed');
               }
               return response.json();
@@ -94,7 +93,7 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
               return access_token;
             })
             .catch((err) => {
-              console.error('❌ Erreur refresh:', err);
+              
               isRefreshing = false;
               handleLogout(router);
               throw error;

@@ -209,7 +209,7 @@ export class MaintenanceComponent implements OnInit, OnDestroy {
           }
         }
       },
-      error: (err) => console.error('❌ Erreur chargement maintenance:', err)
+      // error: (err) => { console.error('❌ Erreur lors du chargement des infos de maintenance:', err) }
     });
   }
 
@@ -247,7 +247,7 @@ export class MaintenanceComponent implements OnInit, OnDestroy {
           this.router.navigate(['/dashboard']);
         }
       },
-      error: (err) => console.error('❌ Erreur auto-check:', err)
+      //error: (err) => console.error('❌ Erreur auto-check:', err)
     });
   }
 
