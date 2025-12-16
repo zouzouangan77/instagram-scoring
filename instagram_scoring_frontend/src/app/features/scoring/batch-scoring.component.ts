@@ -191,12 +191,15 @@ import { ScoreDetailsDialogComponent } from './score-details-dialog.component';
           </div>
         }
 
+       <!-- Dans le template, remplace le bloc @if (error()) -->
         @if (error()) {
-          <div class="error">
+          <div class="error-detailed">
             <svg class="error-icon" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
             </svg>
-            <span>{{ error() }}</span>
+            <div class="error-content">
+              <pre class="error-text">{{ error() }}</pre>
+            </div>
           </div>
         }
       </div>
@@ -293,8 +296,14 @@ import { ScoreDetailsDialogComponent } from './score-details-dialog.component';
       @apply px-3 py-1 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500;
     }
     
-    .error { @apply mt-4 p-4 bg-red-50 border border-red-200 rounded-lg flex items-center gap-2 text-red-800; }
-    .error-icon { @apply w-5 h-5 flex-shrink-0; }
+    .error-icon { @apply w-6 h-6 text-red-600 flex-shrink-0; }
+    .error-detailed { 
+      @apply mt-4 p-4 bg-red-50 border border-red-200 rounded-lg flex items-start gap-3; 
+    }
+    .error-content { @apply flex-1; }
+    .error-text { 
+      @apply text-sm text-red-800 whitespace-pre-line font-mono; 
+    }
   `,
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
@@ -341,6 +350,7 @@ export class BatchScoringComponent {
     return this.results().slice(start, end);
   };
 
+
   submitManual() {
     const ids = this.userIds.split('\n').filter((id) => id.trim());
     if (ids.length === 0) {
@@ -361,18 +371,87 @@ export class BatchScoringComponent {
       }, this.selectedCity)
       .subscribe({
         next: (res) => {
-        
           this.taskId.set(res.task_id);
+          
+          // ✅ CORRECTION : Vérifier que batch_config existe
+          if (res.batch_config?.failed_users && res.batch_config.failed_users.length > 0) {
+            const failedList = res.batch_config.failed_users
+              .map((f: any) => `  • ${f.user_id}: ${f.error}`)
+              .join('\n');
+            
+            
+            
+            this.error.set(
+              `⚠️ Avertissement: ${res.batch_config.failed_users.length} utilisateur(s) ignoré(s)\n\n` +
+              failedList +
+              `\n\n✅ ${res.batch_config.total_users} utilisateur(s) traité(s) avec succès`
+            );
+          }
+          
           this.pollStatus(res.task_id);
         },
         error: (err) => {
-          console.error('Batch scoring error:', err);
-          const errorMsg = err?.error?.message || err?.message || 'Erreur inconnue';
-          this.error.set('Erreur: ' + errorMsg);
+          // ✅ CORRECTION : Gérer structure error.error.detail
+          if (err.status === 400) {
+            const errorDetail = err.error?.detail || err.error?.error?.message;
+            
+            if (errorDetail && typeof errorDetail === 'object') {
+              // Cas 1: NO_VALID_USERS avec failed_users
+              if (errorDetail.error_code === 'NO_VALID_USERS' && errorDetail.failed_users) {
+                const failedList = errorDetail.failed_users
+                  .map((f: any) => `  • ${f.user_id}: ${f.error}`)
+                  .join('\n');
+                
+                this.error.set(
+                  `❌ Aucun utilisateur valide\n\n` +
+                  `${errorDetail.total_attempted} utilisateur(s) tenté(s), ${errorDetail.total_failed} échec(s)\n\n` +
+                  `Détails des échecs:\n${failedList}\n\n` +
+                  `💡 Vérifiez que les noms d'utilisateurs sont corrects`
+                );
+              } 
+              // Cas 2: USER_NOT_FOUND
+              else if (errorDetail.error_code === 'USER_NOT_FOUND') {
+                this.error.set(
+                  `⚠️ Utilisateur introuvable\n\n${errorDetail.message}\n\n💡 ${errorDetail.suggestion}`
+                );
+              } 
+              // Cas 3: Autre erreur structurée
+              else {
+                this.error.set(errorDetail.message || JSON.stringify(errorDetail));
+              }
+            } else {
+              // Cas 4: Erreur simple (string)
+              this.error.set(errorDetail || 'Erreur inconnue');
+            }
+          } 
+          // 404 et autres erreurs
+          else if (err.status === 404) {
+            const errorDetail = err.error?.detail;
+            if (errorDetail && typeof errorDetail === 'object' && errorDetail.error_code === 'USER_NOT_FOUND') {
+              this.error.set(
+                `⚠️ Utilisateur introuvable\n\n${errorDetail.message}\n\n💡 ${errorDetail.suggestion}`
+              );
+            } else {
+              this.error.set('Utilisateur non trouvé');
+            }
+          } 
+          else {
+            // Erreur générique
+            const errorMsg = 
+              err?.error?.detail?.message ||
+              err?.error?.detail ||
+              err?.error?.message ||
+              err?.message ||
+              'Erreur inconnue';
+            this.error.set('Erreur: ' + errorMsg);
+          }
+          
           this.loading.set(false);
         },
       });
   }
+
+
 
   submitDB() {
     this.loading.set(true);
@@ -392,12 +471,25 @@ export class BatchScoringComponent {
           this.taskId.set(res.task_id);
           this.pollStatus(res.task_id);
         },
-        error: (err) => {
-          console.error('DB batch scoring error:', err);
-          const errorMsg = err?.error?.message || err?.message || 'Erreur inconnue';
-          this.error.set('Erreur: ' + errorMsg);
-          this.loading.set(false);
-        },
+        error: (error) => {
+        if (error.status === 404 && error.error?.error?.message?.error_code === 'USER_NOT_FOUND') {
+          const errorData = error.error.error.message;
+          this.error.set(
+            `⚠️ Utilisateur introuvable\n\n${errorData.message}\n\n💡 ${errorData.suggestion}`
+          );
+        } else {
+          // Erreur générique - essayer plusieurs chemins possibles
+          const errorMsg = 
+            error?.error?.error?.message?.message ||  // Structure wrappée
+            error?.error?.message ||                   // Structure simple
+            error?.error?.detail ||                    // FastAPI classique
+            error?.message ||                          // Erreur HTTP Angular
+            'Erreur inconnue';
+          this.error.set('Erreur lors du lancement de la synthèse: ' + errorMsg);
+        }
+        
+        this.loading.set(false);
+      },
       });
   }
 
@@ -464,7 +556,7 @@ export class BatchScoringComponent {
               this.results.set([status.result]);
             } else {
               
-              this.error.set('Format de résultat inattendu. Vérifiez la console pour plus de détails.');
+              // Format inattendu
             }
             
             this.loading.set(false);
@@ -476,7 +568,6 @@ export class BatchScoringComponent {
           }
         },
         error: (err) => {
-          console.error('Polling error:', err);
           this.error.set('Erreur polling: ' + (err?.message || err));
           this.loading.set(false);
           clearInterval(this.pollingInterval);
@@ -527,7 +618,6 @@ export class BatchScoringComponent {
           }
         },
         error: (err) => {
-          console.error('Chord polling error:', err);
           this.error.set('Erreur chord polling: ' + (err?.message || err));
           this.loading.set(false);
           clearInterval(chordInterval);

@@ -194,3 +194,60 @@ export interface SynthesisResult {
   scores: Record<string, number>;
   metadata?: Record<string, any>;
 }
+
+
+// ==================== RÉPONSES API ====================
+
+/**
+ * Réponse standard pour tâche async
+ */
+export interface AsyncTaskResponse {
+  task_id: string;
+  status: string;
+  check_url: string;
+}
+
+/**
+ * Détails d'un utilisateur en échec
+ */
+export interface FailedUser {
+  user_id: string;
+  error: string;
+  error_code: string;
+}
+
+/**
+ * Configuration du batch (succès partiel)
+ */
+export interface BatchConfig {
+  total_users: number;
+  user_ids?: string[];
+  scorer_names?: string[] | null;
+  target_city?: string;
+  failed_users?: FailedUser[];  // ✅ Liste des échecs
+}
+
+/**
+ * Réponse batch avec succès partiel
+ */
+export interface BatchScoreResponse extends AsyncTaskResponse {
+  batch_config?: BatchConfig;  // ✅ Optionnel car absent en cas de 100% succès
+  user_id?: string;
+  username?: string;
+  scorer_names?: string[] | null;
+  target_city?: string;
+}
+
+/**
+ * Détail d'erreur structurée
+ */
+export interface ApiErrorDetail {
+  error_code?: string;
+  message?: string;
+  user_id?: string;
+  suggestion?: string;
+  failed_users?: FailedUser[];
+  total_attempted?: number;
+  total_failed?: number;
+}
+

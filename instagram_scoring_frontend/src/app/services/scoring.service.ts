@@ -8,6 +8,8 @@ import {
   UserDataInput,
   BatchSynthesisRequest,
   TaskStatusResponse,
+  AsyncTaskResponse,  
+  BatchScoreResponse 
 } from '../models/api.models';
 
 @Injectable({
@@ -25,7 +27,7 @@ export class ScoringService extends ApiBaseService {
   /**
    * Calculate scores in batch (ASYNC)
    */
-  calculateBatchScores(request: BatchScoreRequest,targetCity?: string): Observable<{ task_id: string }> {
+  calculateBatchScores(request: BatchScoreRequest,targetCity?: string): Observable<BatchScoreResponse> {
     const params = targetCity ? this.buildParams({ target_city: targetCity }) : undefined;
     return this.post('/scoring/calculate/batch', request, params);
   }
@@ -59,7 +61,7 @@ export class ScoringService extends ApiBaseService {
   /**
    * Generate batch synthesis (ASYNC)
    */
-  generateBatchSynthesis(request: BatchSynthesisRequest): Observable<{ task_id: string }> {
+  generateBatchSynthesis(request: BatchSynthesisRequest): Observable<BatchScoreResponse> {
     return this.post('/scoring/calculate/evangelization-synthesis/batch', request);
   }
 

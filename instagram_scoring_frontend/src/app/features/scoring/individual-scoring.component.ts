@@ -115,9 +115,9 @@ import { ScoringService } from '../../services/scoring.service';
           <svg class="error-icon" fill="none" viewBox="0 0 24 24" stroke="currentColor">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
           </svg>
-          <div>
+          <div class="error-content">
             <h3 class="error-title">Erreur</h3>
-            <p class="error-message">{{ error() }}</p>
+            <div class="error-message" [innerHTML]="formatErrorMessage(error())"></div>
           </div>
         </div>
       }
@@ -188,8 +188,9 @@ import { ScoringService } from '../../services/scoring.service';
 
     .error-card { @apply bg-red-50 border border-red-200 rounded-xl p-6 flex items-start gap-4; }
     .error-icon { @apply w-6 h-6 text-red-600 flex-shrink-0; }
+    .error-content { @apply flex-1; }
     .error-title { @apply font-semibold text-red-800 mb-1; }
-    .error-message { @apply text-sm text-red-700; }
+    .error-message { @apply text-sm text-red-700 whitespace-pre-line; }
   `,
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
@@ -239,7 +240,22 @@ export class IndividualScoringComponent {
           this.pollTaskStatus(response.task_id);
         },
         error: (error) => {
-          this.error.set('Erreur lors du lancement du calcul: ' + error.message);
+            if (error.status === 404 && error.error?.error?.message?.error_code === 'USER_NOT_FOUND') {
+            const errorData = error.error.error.message;
+            this.error.set(
+              `⚠️ Utilisateur introuvable\n\n${errorData.message}\n\n💡 ${errorData.suggestion}`
+            );
+          } else {
+            // Erreur générique - essayer plusieurs chemins possibles
+            const errorMsg = 
+              error?.error?.error?.message?.message ||  // Structure wrappée
+              error?.error?.message ||                   // Structure simple
+              error?.error?.detail ||                    // FastAPI classique
+              error?.message ||                          // Erreur HTTP Angular
+              'Erreur inconnue';
+            this.error.set('Erreur lors du lancement du calcul: ' + errorMsg);
+          }
+          
           this.loading.set(false);
         },
       });
@@ -289,6 +305,12 @@ export class IndividualScoringComponent {
     if (value < 3) return 'score-low';
     if (value < 7) return 'score-medium';
     return 'score-high';
+  }
+
+  formatErrorMessage(message: string | null): string {
+  // Convertir les \n en <br> pour l'affichage HTML
+    if (!message) return '';
+    return message.replace(/\n/g, '<br>');
   }
 
   ngOnDestroy() {

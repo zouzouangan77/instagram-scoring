@@ -105,7 +105,12 @@ def resolve_user_and_posts(user_input: UserDataInput) -> tuple:
         if not user:
             raise HTTPException(
                 status_code=404,
-                detail=f"Utilisateur '{user_input.user_id}' non trouvé en base"
+                detail={
+                    "error_code": "USER_NOT_FOUND",
+                    "message": f"L'utilisateur '{user_input.user_id}' n'existe pas dans la base de données.",
+                    "user_id": user_input.user_id,
+                    "suggestion": "Vérifiez que le nom d'utilisateur est correct ou ajoutez-le d'abord à la base de données."
+                }
             )
         
         posts = []
@@ -263,18 +268,43 @@ async def calculate_batch_scores_async(
         
         # Résolution des user_ids
         user_ids = []
+        failed_users = []  # ✅ NOUVEAU : Collecter les échecs
+
         for user_input in request.users_input:
+            user_id_attempt = user_input.user_id or user_input.user_data.get('id', 'unknown')
+            
             try:
                 user, posts = resolve_user_and_posts(user_input)
                 user_ids.append(user.id)
             except HTTPException as e:
-                logger.warning(f"⚠️ Utilisateur ignoré: {e.detail}")
+                # ✅ NOUVEAU : Collecter les détails de l'erreur
+                error_detail = e.detail
+                if isinstance(error_detail, dict):
+                    failed_users.append({
+                        'user_id': user_id_attempt,
+                        'error': error_detail.get('message', str(error_detail)),
+                        'error_code': error_detail.get('error_code', 'UNKNOWN_ERROR')
+                    })
+                else:
+                    failed_users.append({
+                        'user_id': user_id_attempt,
+                        'error': str(error_detail),
+                        'error_code': 'UNKNOWN_ERROR'
+                    })
+                logger.warning(f"⚠️ Utilisateur ignoré: {user_id_attempt} - {e.detail}")
                 continue
-        
+
+        # ✅ NOUVEAU : Message détaillé avec liste des échecs
         if not user_ids:
             raise HTTPException(
                 status_code=400,
-                detail="Aucun utilisateur valide dans le batch"
+                detail={
+                    "error_code": "NO_VALID_USERS",
+                    "message": "Aucun utilisateur valide dans le batch",
+                    "failed_users": failed_users,
+                    "total_attempted": len(request.users_input),
+                    "total_failed": len(failed_users)
+                }
             )
         
         # Normaliser scorer_names
@@ -300,7 +330,8 @@ async def calculate_batch_scores_async(
                 'total_users': len(user_ids),
                 'user_ids': user_ids,
                 'scorer_names': scorer_names,
-                'target_city': target_city
+                'target_city': target_city,
+                'failed_users': failed_users  
             },
             'status': 'processing',
             'check_url': f'/api/instagram_scoring/scoring/task/{task.id}'
@@ -538,18 +569,43 @@ async def generate_batch_synthesis_async(request: BatchSynthesisRequest):
         
         # Résolution des user_ids
         user_ids = []
+        failed_users = []  # ✅ NOUVEAU : Collecter les échecs
+
         for user_input in request.users_input:
+            user_id_attempt = user_input.user_id or user_input.user_data.get('id', 'unknown')
+            
             try:
                 user, posts = resolve_user_and_posts(user_input)
                 user_ids.append(user.id)
             except HTTPException as e:
-                logger.warning(f"⚠️ Utilisateur ignoré: {e.detail}")
+                # ✅ NOUVEAU : Collecter les détails de l'erreur
+                error_detail = e.detail
+                if isinstance(error_detail, dict):
+                    failed_users.append({
+                        'user_id': user_id_attempt,
+                        'error': error_detail.get('message', str(error_detail)),
+                        'error_code': error_detail.get('error_code', 'UNKNOWN_ERROR')
+                    })
+                else:
+                    failed_users.append({
+                        'user_id': user_id_attempt,
+                        'error': str(error_detail),
+                        'error_code': 'UNKNOWN_ERROR'
+                    })
+                logger.warning(f"⚠️ Utilisateur ignoré: {user_id_attempt} - {e.detail}")
                 continue
-        
+
+        # ✅ NOUVEAU : Message détaillé avec liste des échecs
         if not user_ids:
             raise HTTPException(
                 status_code=400,
-                detail="Aucun utilisateur valide dans le batch"
+                detail={
+                    "error_code": "NO_VALID_USERS",
+                    "message": "Aucun utilisateur valide dans le batch",
+                    "failed_users": failed_users,
+                    "total_attempted": len(request.users_input),
+                    "total_failed": len(failed_users)
+                }
             )
         
         # Lancer tâche Celery

@@ -126,12 +126,14 @@ import { UserDataInput } from '../../models/api.models';
           </div>
         }
 
-        @if (error() && !taskId()) {
-          <div class="error">
+        @if (error()) {
+          <div class="error-detailed">
             <svg class="error-icon" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
             </svg>
-            <span>{{ error() }}</span>
+            <div class="error-content">
+              <pre class="error-text">{{ error() }}</pre>
+            </div>
           </div>
         }
       </div>
@@ -177,13 +179,20 @@ import { UserDataInput } from '../../models/api.models';
       @apply bg-blue-600 text-white px-6 py-3 rounded-lg hover:bg-blue-700
              flex items-center justify-center gap-2 font-medium w-full;
     }
-    .error { @apply mt-4 p-4 bg-red-50 border border-red-200 rounded-lg flex items-center gap-2 text-red-800; }
-    .error-icon { @apply w-5 h-5 flex-shrink-0; }
+    .error-icon { @apply w-6 h-6 text-red-600 flex-shrink-0; }
+    .error-detailed { 
+      @apply mt-4 p-4 bg-red-50 border border-red-200 rounded-lg flex items-start gap-3; 
+    }
+    .error-content { @apply flex-1; }
+    .error-text { 
+      @apply text-sm text-red-800 whitespace-pre-line font-mono; 
+    }
   `,
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class BatchSynthesisComponent {
   private scoringService = inject(ScoringService);
+  private readonly USERNAME_REGEX = /^[a-zA-Z0-9._]+$/;
 
   mode = signal<'manual' | 'db'>('manual');
   loading = signal(false);
@@ -199,51 +208,146 @@ export class BatchSynthesisComponent {
 
   private pollingInterval: any;
 
-  submitManual() {
-    const ids = this.userIds.split('\n').filter((id) => id.trim());
-    if (ids.length === 0) {
-      this.error.set('Veuillez saisir au moins un ID utilisateur');
-      return;
+submitManual() {
+  const rawLines = this.userIds.split('\n');
+
+  const validIds: string[] = [];
+  const invalidIds: { value: string; reason: string }[] = [];
+
+  // 🔎 Validation FRONT des usernames
+  for (const line of rawLines) {
+    const id = line.trim();
+    if (!id) continue;
+
+    if (!this.USERNAME_REGEX.test(id)) {
+      invalidIds.push({
+        value: id,
+        reason: id.includes(' ')
+          ? 'Les espaces sont interdits'
+          : 'Caractères non autorisés'
+      });
+      continue;
     }
 
-    if (!this.targetCity || !this.targetCity.trim()) {
-      this.error.set('Veuillez saisir une ville cible');
-      return;
-    }
-
-    this.loading.set(true);
-    this.error.set(null);
-    this.taskId.set(null);
-    this.chordId.set(null);
-    this.taskStatus.set('PENDING');
-
-    const users_input: UserDataInput[] = ids.map((id) => ({
-      user_id: id.trim(),
-      fetch_posts: true,
-      user_data: null,
-      posts: null,
-      metadata: {}
-    }));
-
-   
-
-    this.scoringService.generateBatchSynthesis({
-      users_input,
-      target_city: this.targetCity
-    }).subscribe({
-      next: (res) => {
-   
-        this.taskId.set(res.task_id);
-        this.pollStatus(res.task_id);
-      },
-      error: (err) => {
-        console.error('Batch synthesis error:', err);
-        const errorMsg = err?.error?.message || err?.message || 'Erreur inconnue';
-        this.error.set('Erreur: ' + errorMsg);
-        this.loading.set(false);
-      },
-    });
+    validIds.push(id);
   }
+
+  // ❌ Aucun utilisateur valide → ERREUR BLOQUANTE
+  if (validIds.length === 0) {
+    this.error.set(
+      `❌ Aucun utilisateur valide\n\n` +
+      `${invalidIds.length} entrée(s) invalide(s)\n\n` +
+      invalidIds.map(i => `• ${i.value}: ${i.reason}`).join('\n') +
+      `\n\n💡 Vérifiez le format des noms d'utilisateurs`
+    );
+    return;
+  }
+
+  // ⚠️ Avertissement non bloquant
+  if (invalidIds.length > 0) {
+    this.error.set(
+      `⚠️ Avertissement\n\n` +
+      `${invalidIds.length} entrée(s) invalide(s) ignorée(s)\n\n` +
+      invalidIds.map(i => `• ${i.value}: ${i.reason}`).join('\n') +
+      `\n\n✅ ${validIds.length} utilisateur(s) valide(s) seront traités`
+    );
+  }
+
+  // 🌍 Validation ville
+  if (!this.targetCity || !this.targetCity.trim()) {
+    this.error.set('Veuillez saisir une ville cible');
+    return;
+  }
+
+  // 🔄 Reset état
+  this.loading.set(true);
+  this.taskId.set(null);
+  this.chordId.set(null);
+  this.taskStatus.set('PENDING');
+
+  // ✅ UNIQUEMENT les IDs valides partent au backend
+  const users_input: UserDataInput[] = validIds.map((id) => ({
+    user_id: id,
+    fetch_posts: true,
+    user_data: null,
+    posts: null,
+    metadata: {}
+  }));
+
+  this.scoringService.generateBatchSynthesis({
+    users_input,
+    target_city: this.targetCity
+  }).subscribe({
+    next: (res) => {
+      this.taskId.set(res.task_id);
+
+      // ⚠️ Avertissement backend (complémentaire)
+      if (res.batch_config?.failed_users && res.batch_config.failed_users.length > 0) {
+        const failedList = res.batch_config.failed_users
+          .map((f: any) => `  • ${f.user_id}: ${f.error}`)
+          .join('\n');
+
+        this.error.set(
+          `⚠️ Avertissement backend\n\n` +
+          `${res.batch_config.failed_users.length} utilisateur(s) ignoré(s)\n\n` +
+          failedList +
+          `\n\n✅ ${res.batch_config.total_users} utilisateur(s) traité(s) avec succès`
+        );
+      }
+
+      this.pollStatus(res.task_id);
+    },
+    error: (err) => {
+      if (err.status === 400) {
+        const errorDetail = err.error?.detail || err.error?.error?.message;
+
+        if (errorDetail && typeof errorDetail === 'object') {
+          if (errorDetail.error_code === 'NO_VALID_USERS' && errorDetail.failed_users) {
+            const failedList = errorDetail.failed_users
+              .map((f: any) => `  • ${f.user_id}: ${f.error}`)
+              .join('\n');
+
+            this.error.set(
+              `❌ Aucun utilisateur valide\n\n` +
+              `${errorDetail.total_attempted} utilisateur(s) tenté(s), ${errorDetail.total_failed} échec(s)\n\n` +
+              `Détails des échecs:\n${failedList}\n\n` +
+              `💡 Vérifiez que les noms d'utilisateurs sont corrects`
+            );
+          } else if (errorDetail.error_code === 'USER_NOT_FOUND') {
+            this.error.set(
+              `⚠️ Utilisateur introuvable\n\n${errorDetail.message}\n\n💡 ${errorDetail.suggestion}`
+            );
+          } else {
+            this.error.set(errorDetail.message || JSON.stringify(errorDetail));
+          }
+        } else {
+          this.error.set(errorDetail || 'Erreur inconnue');
+        }
+      } else if (err.status === 404) {
+        const errorDetail = err.error?.detail;
+        if (errorDetail?.error_code === 'USER_NOT_FOUND') {
+          this.error.set(
+            `⚠️ Utilisateur introuvable\n\n${errorDetail.message}\n\n💡 ${errorDetail.suggestion}`
+          );
+        } else {
+          this.error.set('Utilisateur non trouvé');
+        }
+      } else {
+        const errorMsg =
+          err?.error?.detail?.message ||
+          err?.error?.detail ||
+          err?.error?.message ||
+          err?.message ||
+          'Erreur inconnue';
+
+        this.error.set('Erreur: ' + errorMsg);
+      }
+
+      this.loading.set(false);
+    }
+  });
+}
+
 
   submitDB() {
     if (!this.targetCity || !this.targetCity.trim()) {
@@ -272,8 +376,14 @@ export class BatchSynthesisComponent {
       },
       error: (err) => {
        
-        const errorMsg = err?.error?.message || err?.message || 'Erreur inconnue';
-        this.error.set('Erreur: ' + errorMsg);
+       if (err.status === 404 && err.error?.detail?.error_code === 'USER_NOT_FOUND') {
+          this.error.set(
+            `⚠️ ${err.error.detail.message}\n💡 ${err.error.detail.suggestion}`
+          );
+        } else {
+          const errorMsg = err?.error?.message || err?.message || 'Erreur inconnue';
+          this.error.set('Erreur: ' + errorMsg);
+        }
         this.loading.set(false);
       },
     });
