@@ -170,7 +170,7 @@ export interface ConfigUpdateResponse {
 
 export interface TaskStatusResponse {
   task_id: string;
-  status: 'PENDING' | 'STARTED' | 'SUCCESS' | 'FAILURE' | 'RETRY' | 'REVOKED';
+  status: 'PENDING' | 'STARTED' | 'SUCCESS' | 'FAILURE' | 'RETRY' | 'REVOKED' | 'TIMEOUT';
   result?: any;
   error?: string;
   progress?: number;

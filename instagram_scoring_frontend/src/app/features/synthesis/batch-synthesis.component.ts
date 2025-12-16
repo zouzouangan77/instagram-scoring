@@ -1,8 +1,9 @@
-import { Component, signal, inject, ChangeDetectionStrategy } from '@angular/core';
+import { Component, signal, inject, ChangeDetectionStrategy, OnDestroy } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ScoringService } from '../../services/scoring.service';
 import { UserDataInput } from '../../models/api.models';
+import { Subscription } from 'rxjs';
 
 @Component({
   selector: 'app-batch-synthesis',
@@ -193,6 +194,7 @@ import { UserDataInput } from '../../models/api.models';
 export class BatchSynthesisComponent {
   private scoringService = inject(ScoringService);
   private readonly USERNAME_REGEX = /^[a-zA-Z0-9._]+$/;
+  private sseSubscription?: Subscription;  
 
   mode = signal<'manual' | 'db'>('manual');
   loading = signal(false);
@@ -295,54 +297,10 @@ submitManual() {
         );
       }
 
-      this.pollStatus(res.task_id);
+      this.streamTaskStatus(res.task_id);
     },
     error: (err) => {
-      if (err.status === 400) {
-        const errorDetail = err.error?.detail || err.error?.error?.message;
-
-        if (errorDetail && typeof errorDetail === 'object') {
-          if (errorDetail.error_code === 'NO_VALID_USERS' && errorDetail.failed_users) {
-            const failedList = errorDetail.failed_users
-              .map((f: any) => `  • ${f.user_id}: ${f.error}`)
-              .join('\n');
-
-            this.error.set(
-              `❌ Aucun utilisateur valide\n\n` +
-              `${errorDetail.total_attempted} utilisateur(s) tenté(s), ${errorDetail.total_failed} échec(s)\n\n` +
-              `Détails des échecs:\n${failedList}\n\n` +
-              `💡 Vérifiez que les noms d'utilisateurs sont corrects`
-            );
-          } else if (errorDetail.error_code === 'USER_NOT_FOUND') {
-            this.error.set(
-              `⚠️ Utilisateur introuvable\n\n${errorDetail.message}\n\n💡 ${errorDetail.suggestion}`
-            );
-          } else {
-            this.error.set(errorDetail.message || JSON.stringify(errorDetail));
-          }
-        } else {
-          this.error.set(errorDetail || 'Erreur inconnue');
-        }
-      } else if (err.status === 404) {
-        const errorDetail = err.error?.detail;
-        if (errorDetail?.error_code === 'USER_NOT_FOUND') {
-          this.error.set(
-            `⚠️ Utilisateur introuvable\n\n${errorDetail.message}\n\n💡 ${errorDetail.suggestion}`
-          );
-        } else {
-          this.error.set('Utilisateur non trouvé');
-        }
-      } else {
-        const errorMsg =
-          err?.error?.detail?.message ||
-          err?.error?.detail ||
-          err?.error?.message ||
-          err?.message ||
-          'Erreur inconnue';
-
-        this.error.set('Erreur: ' + errorMsg);
-      }
-
+      this.handleSubmitError(err);
       this.loading.set(false);
     }
   });
@@ -372,110 +330,125 @@ submitManual() {
       next: (res) => {
         
         this.taskId.set(res.task_id);
-        this.pollStatus(res.task_id);
+        this.streamTaskStatus(res.task_id);
       },
       error: (err) => {
-       
-       if (err.status === 404 && err.error?.detail?.error_code === 'USER_NOT_FOUND') {
-          this.error.set(
-            `⚠️ ${err.error.detail.message}\n💡 ${err.error.detail.suggestion}`
-          );
-        } else {
-          const errorMsg = err?.error?.message || err?.message || 'Erreur inconnue';
-          this.error.set('Erreur: ' + errorMsg);
-        }
+       this.handleSubmitError(err);
         this.loading.set(false);
       },
     });
   }
 
-  private pollStatus(taskId: string) {
-    let pollCount = 0;
-    const maxPolls = 200; // 200 * 3s = 10 minutes max
+  private streamTaskStatus(taskId: string) {
+    // Annuler tout stream précédent
+    if (this.sseSubscription) {
+      this.sseSubscription.unsubscribe();
+    }
 
-    this.pollingInterval = setInterval(() => {
-      pollCount++;
-      
-      if (pollCount > maxPolls) {
-        this.error.set('Timeout: La tâche prend trop de temps');
-        this.loading.set(false);
-        clearInterval(this.pollingInterval);
-        return;
-      }
+    this.sseSubscription = this.scoringService.streamTaskStatus(taskId).subscribe({
+      next: (status) => {
+        console.log('📡 SSE Update:', status);
+        
+        this.taskStatus.set(status.status);
 
-      this.scoringService.getTaskStatus(taskId).subscribe({
-        next: (status) => {
-          
-          this.taskStatus.set(status.status);
-
-          if (status.status === 'SUCCESS') {
-            // Vérifier s'il y a un chord_id
-            if (status.result && status.result.chord_id) {
-              
-              this.chordId.set(status.result.chord_id);
-              this.pollChordStatus(status.result.chord_id);
-            } else {
-              // Succès direct sans chord
-              this.loading.set(false);
-              clearInterval(this.pollingInterval);
-            }
-          } else if (status.status === 'FAILURE') {
-            this.error.set('Échec: ' + (status.error || 'Erreur inconnue'));
-            this.loading.set(false);
-            clearInterval(this.pollingInterval);
-          }
-        },
-        error: (err) => {
-          //console.error('Polling error:', err);
-          this.error.set('Erreur polling: ' + (err?.message || err));
+        // ✅ Gestion SUCCESS
+        if (status.status === 'SUCCESS') {
+          this.handleTaskSuccess(status);
           this.loading.set(false);
-          clearInterval(this.pollingInterval);
-        },
-      });
-    }, 3000);
+        }
+        
+        // ✅ Gestion FAILURE
+        else if (status.status === 'FAILURE') {
+          this.error.set('Échec: ' + (status.error || 'Erreur inconnue'));
+          this.loading.set(false);
+        }
+        
+        // ✅ Gestion TIMEOUT
+        else if (status.status === 'TIMEOUT') {
+          this.error.set('Timeout: La tâche prend trop de temps');
+          this.loading.set(false);
+        }
+      },
+      error: (err) => {
+        console.error('❌ Erreur SSE:', err);
+        this.error.set('Erreur de connexion au serveur');
+        this.loading.set(false);
+      },
+      complete: () => {
+        console.log('✅ Stream SSE terminé');
+      }
+    });
   }
 
-  private pollChordStatus(chordId: string) {
-    let pollCount = 0;
-    const maxPolls = 200;
-
-    const chordInterval = setInterval(() => {
-      pollCount++;
-      
-      if (pollCount > maxPolls) {
-        this.error.set('Timeout: Le chord prend trop de temps');
-        this.loading.set(false);
-        clearInterval(this.pollingInterval);
-        clearInterval(chordInterval);
-        return;
-      }
-
-      this.scoringService.getTaskStatus(chordId).subscribe({
-        next: (chordStatus) => {
-          
-          this.taskStatus.set(chordStatus.status);
-          
-          if (chordStatus.status === 'SUCCESS') {
-            this.loading.set(false);
-            clearInterval(this.pollingInterval);
-            clearInterval(chordInterval);
-          } else if (chordStatus.status === 'FAILURE') {
-            this.error.set('Échec du chord: ' + (chordStatus.error || 'Erreur inconnue'));
-            this.loading.set(false);
-            clearInterval(this.pollingInterval);
-            clearInterval(chordInterval);
-          }
-        },
-        error: (err) => {
-          //console.error('Chord polling error:', err);
-          this.error.set('Erreur chord polling: ' + (err?.message || err));
-          this.loading.set(false);
-          clearInterval(this.pollingInterval);
-          clearInterval(chordInterval);
-        },
-      });
-    }, 3000);
+  private handleTaskSuccess(status: any) {
+    // Cas 1: Vérifier s'il y a un chord_id dans result
+    if (status.result?.chord_id) {
+      this.chordId.set(status.result.chord_id);
+      // ✅ Stream récursif pour le chord
+      this.streamTaskStatus(status.result.chord_id);
+      return;
+    }
+    
+    // Cas 2: Vérifier s'il y a un chord_id dans batch_info
+    if (status.batch_info?.chord_id && status.chord_status !== 'SUCCESS') {
+      this.chordId.set(status.batch_info.chord_id);
+      this.streamTaskStatus(status.batch_info.chord_id);
+      return;
+    }
+    
+    // Cas 3: Succès direct (pas de chord ou chord déjà complété)
+    // La tâche est terminée, on peut télécharger
   }
+
+  private handleSubmitError(err: any) {
+    if (err.status === 400) {
+      const errorDetail = err.error?.detail || err.error?.error?.message;
+      
+      if (errorDetail && typeof errorDetail === 'object') {
+        if (errorDetail.error_code === 'NO_VALID_USERS' && errorDetail.failed_users) {
+          const failedList = errorDetail.failed_users
+            .map((f: any) => `  • ${f.user_id}: ${f.error}`)
+            .join('\n');
+          
+          this.error.set(
+            `❌ Aucun utilisateur valide\n\n` +
+            `${errorDetail.total_attempted} utilisateur(s) tenté(s), ${errorDetail.total_failed} échec(s)\n\n` +
+            `Détails des échecs:\n${failedList}\n\n` +
+            `💡 Vérifiez que les noms d'utilisateurs sont corrects`
+          );
+        } else if (errorDetail.error_code === 'USER_NOT_FOUND') {
+          this.error.set(
+            `⚠️ Utilisateur introuvable\n\n${errorDetail.message}\n\n💡 ${errorDetail.suggestion}`
+          );
+        } else {
+          this.error.set(errorDetail.message || JSON.stringify(errorDetail));
+        }
+      } else {
+        this.error.set(errorDetail || 'Erreur inconnue');
+      }
+    } else if (err.status === 404) {
+      const errorDetail = err.error?.detail;
+      if (errorDetail?.error_code === 'USER_NOT_FOUND') {
+        this.error.set(
+          `⚠️ Utilisateur introuvable\n\n${errorDetail.message}\n\n💡 ${errorDetail.suggestion}`
+        );
+      } else {
+        this.error.set('Utilisateur non trouvé');
+      }
+    } else {
+      const errorMsg =
+        err?.error?.detail?.message ||
+        err?.error?.detail ||
+        err?.error?.message ||
+        err?.message ||
+        'Erreur inconnue';
+
+      this.error.set('Erreur: ' + errorMsg);
+    }
+  }
+
+
+
 
   download() {
     const tid = this.taskId();
@@ -499,8 +472,8 @@ submitManual() {
   }
 
   ngOnDestroy() {
-    if (this.pollingInterval) {
-      clearInterval(this.pollingInterval);
+    if (this.sseSubscription) {
+      this.sseSubscription.unsubscribe();
     }
   }
 }

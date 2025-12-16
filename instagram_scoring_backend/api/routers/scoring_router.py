@@ -19,6 +19,11 @@ import logging
 from datetime import datetime
 from tasks.celery_scoring_manager import celery_scoring_manager
 
+from fastapi.responses import StreamingResponse
+from celery.result import AsyncResult
+import asyncio
+import json
+
 from datetime import datetime
 
 from db_data.database import get_database_config
@@ -473,6 +478,132 @@ def get_task_status(task_id: str):
     return response
 
 
+@router.get("/task/{task_id}/stream",
+            summary="Stream du statut d'une tâche en temps réel")
+async def stream_task_status(
+    task_id: str,
+    token: Optional[str] = Query(None, description="Token d'authentification")):
+    """
+    **Stream SSE (Server-Sent Events)** pour suivre une tâche en temps réel.
+    
+    Au lieu de faire du polling toutes les 3 secondes, le serveur envoie
+    automatiquement les mises à jour au client.
+    
+    **Réduction d'appels : ~95%** (2-3 appels vs 40+ avec polling)
+    
+    Usage côté client :
+```typescript
+    const eventSource = new EventSource('/api/scoring/task/xxx/stream');
+    eventSource.onmessage = (event) => {
+      const status = JSON.parse(event.data);
+      // Traiter le status
+    };
+```
+    
+    Args:
+        task_id: ID de la tâche Celery
+    
+    Returns:
+        Stream SSE avec mises à jour en temps réel
+    """
+    if token:
+        try:
+            from api.service.auth_service import get_auth_service
+            
+            auth_service = get_auth_service()
+            payload = auth_service.verify_token(token, expected_type="access")
+            
+            if not payload:
+                logger.warning(f"❌ Token invalide pour stream {task_id}")
+                return StreamingResponse(
+                    iter([f"data: {json.dumps({'error': 'Token invalide', 'status': 'ERROR'})}\n\n"]),
+                    media_type="text/event-stream"
+                )
+            
+            logger.info(f"✅ Stream authentifié pour {payload.get('email')}")
+            
+        except Exception as e:
+            logger.error(f"❌ Erreur validation token: {str(e)}")
+            return StreamingResponse(
+                iter([f"data: {json.dumps({'error': 'Authentification échouée', 'status': 'ERROR'})}\n\n"]),
+                media_type="text/event-stream"
+            )
+    async def event_generator():
+        """Générateur d'événements SSE."""
+        try:
+            last_status = None
+            poll_count = 0
+            max_polls = 100  # Sécurité : arrêter après 100 vérifications (5 minutes)
+            
+            while poll_count < max_polls:
+                poll_count += 1
+                
+                # Récupérer le statut de la tâche
+                result = AsyncResult(task_id, app=celery_scoring_manager)
+                
+                current_response = {
+                    "task_id": task_id,
+                    "status": result.status,
+                    "ready": result.ready(),
+                    "poll_count": poll_count
+                }
+                
+                # Gérer les résultats
+                if result.ready():
+                    if result.successful():
+                        task_result = result.result
+                        
+                        # Si batch avec chord
+                        if isinstance(task_result, dict) and 'chord_id' in task_result:
+                            chord_id = task_result['chord_id']
+                            chord_result = AsyncResult(chord_id, app=celery_scoring_manager)
+                            
+                            current_response['batch_info'] = task_result
+                            current_response['chord_status'] = chord_result.status
+                            current_response['chord_ready'] = chord_result.ready()
+                            
+                            if chord_result.ready() and chord_result.successful():
+                                current_response['result'] = chord_result.result
+                                current_response['status'] = 'SUCCESS'
+                            elif chord_result.failed():
+                                current_response['error'] = str(chord_result.result)
+                                current_response['status'] = 'FAILURE'
+                        else:
+                            current_response['result'] = task_result
+                            
+                    elif result.failed():
+                        current_response['error'] = str(result.result)
+                
+                # ✅ Envoyer SEULEMENT si le statut a changé (évite spam)
+                if current_response != last_status:
+                    yield f"data: {json.dumps(current_response)}\n\n"
+                    last_status = current_response
+                    
+                    # ✅ Si terminé (SUCCESS ou FAILURE), arrêter le stream
+                    if current_response['status'] in ['SUCCESS', 'FAILURE']:
+                        logger.info(f"✅ Stream terminé pour {task_id}: {current_response['status']}")
+                        break
+                
+                # ⏱️ Attendre 3 secondes avant la prochaine vérification
+                await asyncio.sleep(3)
+            
+            # Timeout
+            if poll_count >= max_polls:
+                yield f"data: {json.dumps({'error': 'Timeout', 'status': 'TIMEOUT'})}\n\n"
+                
+        except Exception as e:
+            logger.error(f"❌ Erreur stream {task_id}: {str(e)}")
+            yield f"data: {json.dumps({'error': str(e), 'status': 'ERROR'})}\n\n"
+    
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no"  # Important pour Nginx
+        }
+    )
 # ============================================================================
 # ENDPOINTS SPÉCIALISÉS - VERSION CELERY
 # ============================================================================

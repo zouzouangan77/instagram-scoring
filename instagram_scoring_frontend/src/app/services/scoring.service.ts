@@ -1,5 +1,5 @@
 import { Injectable } from '@angular/core';
-import { Observable } from 'rxjs';
+import { Observable, Observer } from 'rxjs';
 import { ApiBaseService } from './api-base.service';
 import {
   ScoreCalculationRequest,
@@ -109,6 +109,46 @@ export class ScoringService extends ApiBaseService {
     return this.http.get(`${this.baseUrl}/scoring/task/${taskId}/download`, {
       params,
       responseType: 'blob',
+    });
+  }
+
+  /**
+   * ✅ NOUVEAU : Stream SSE pour suivre une tâche en temps réel
+   */
+  streamTaskStatus(taskId: string): Observable<TaskStatusResponse> {
+    return new Observable((observer) => {
+      // ✅ Récupérer le token (adapter selon votre système d'auth)
+      const token = localStorage.getItem('access_token'); // ou votre méthode
+      
+      // ✅ Construire l'URL avec le token
+      const url = token 
+        ? `${this.baseUrl}/scoring/task/${taskId}/stream?token=${encodeURIComponent(token)}`
+        : `${this.baseUrl}/scoring/task/${taskId}/stream`;
+      
+      const eventSource = new EventSource(url);
+
+      eventSource.onmessage = (event) => {
+        try {
+          const status = JSON.parse(event.data);
+          observer.next(status);
+
+          if (status.status === 'SUCCESS' || status.status === 'FAILURE' || status.status === 'TIMEOUT') {
+            eventSource.close();
+            observer.complete();
+          }
+        } catch (error) {
+          observer.error(error);
+          eventSource.close();
+        }
+      };
+
+      eventSource.onerror = (error) => {
+        console.error('❌ Erreur SSE:', error);
+        observer.error(error);
+        eventSource.close();
+      };
+
+      return () => eventSource.close();
     });
   }
 }
