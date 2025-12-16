@@ -40,7 +40,6 @@ class GeographicScorer(BaseScorer):
     - Extraction unique des données (une seule passe)
     """
     
-    REQUIRED_USER_FIELDS = ['name', 'biography', 'id']
     REQUIRES_POSTS = True
     OUTPUT_RANGE = (0.0, 1.0)
     

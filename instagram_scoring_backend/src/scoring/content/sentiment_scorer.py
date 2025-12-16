@@ -30,7 +30,6 @@ class SentimentScorer(BaseScorer):
     🚀 Élimination des boucles redondantes
     """
     
-    REQUIRED_USER_FIELDS = ['biography']
     REQUIRES_POSTS = True
     OUTPUT_RANGE = (0.0, 1.0)
     
