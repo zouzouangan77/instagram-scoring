@@ -254,9 +254,9 @@ import { IndividualSynthesisRequest, UserDataInput } from '../../models/api.mode
           <svg class="error-icon" fill="none" viewBox="0 0 24 24" stroke="currentColor">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
           </svg>
-          <div>
+          <div class="error-content">
             <h3 class="error-title">Erreur</h3>
-            <p class="error-message">{{ error() }}</p>
+            <div class="error-message" [innerHTML]="formatErrorMessage(error())"></div>
           </div>
         </div>
       }
@@ -415,19 +415,30 @@ export class IndividualSynthesisComponent {
       metadata: {}
     };
 
-    console.log('Sending user input:', JSON.stringify(userInput, null, 2));
-    console.log('Target city:', targetCity);
 
     this.scoringService.generateEvangelizationSynthesis(userInput, targetCity).subscribe({
       next: (response) => {
-        console.log('Response received:', response);
+      
         this.taskId.set(response.task_id);
         this.pollTaskStatus(response.task_id);
       },
-      error: (err) => {
-        console.error('Full error:', err);
-        const errorMsg = err?.error?.message || err?.message || 'Erreur inconnue';
-        this.error.set('Erreur lors du lancement de la synthèse: ' + errorMsg);
+      error: (error) => {
+        if (error.status === 404 && error.error?.error?.message?.error_code === 'USER_NOT_FOUND') {
+          const errorData = error.error.error.message;
+          this.error.set(
+            `⚠️ Utilisateur introuvable\n\n${errorData.message}\n\n💡 ${errorData.suggestion}`
+          );
+        } else {
+          // Erreur générique - essayer plusieurs chemins possibles
+          const errorMsg = 
+            error?.error?.error?.message?.message ||  // Structure wrappée
+            error?.error?.message ||                   // Structure simple
+            error?.error?.detail ||                    // FastAPI classique
+            error?.message ||                          // Erreur HTTP Angular
+            'Erreur inconnue';
+          this.error.set('Erreur lors du lancement de la synthèse: ' + errorMsg);
+        }
+        
         this.loading.set(false);
       },
     });
@@ -470,6 +481,12 @@ export class IndividualSynthesisComponent {
       return 'low';
     }
     return normalized.replace(/[^a-z0-9]/g, '-');
+  }
+  
+  formatErrorMessage(message: string | null): string {
+  // Convertir les \n en <br> pour l'affichage HTML
+    if (!message) return '';
+    return message.replace(/\n/g, '<br>');
   }
 
   ngOnDestroy() {

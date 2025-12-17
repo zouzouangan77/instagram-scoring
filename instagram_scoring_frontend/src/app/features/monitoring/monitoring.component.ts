@@ -240,7 +240,7 @@ export class MonitoringComponent implements OnInit, OnDestroy {
 
     const healthSub = this.monitoringService.healthCheck().subscribe({
       next: (res) => this.health.set(res),
-      error: (err) => console.error('❌ Health check error:', err),
+      //error: (err) => console.error('❌ Health check error:', err),
     });
     this.subscriptions.push(healthSub);
 
@@ -250,7 +250,7 @@ export class MonitoringComponent implements OnInit, OnDestroy {
         this.loading.set(false);
       },
       error: (err) => {
-        console.error('❌ Metrics error:', err);
+       //console.error('❌ Metrics error:', err);
         this.loading.set(false);
       },
     });
@@ -308,18 +308,17 @@ export class MonitoringComponent implements OnInit, OnDestroy {
   getScorersMetrics(): any[] {
     const m = this.metrics();
     
-    console.log('📊 Metrics complets:', m);
-    console.log('📊 execution_metrics:', m?.execution_metrics);
+   
     
     if (!m?.execution_metrics) return [];
 
     const entries = Object.entries(m.execution_metrics);
-    console.log('📊 Entries:', entries);
+    
     
     if (entries.length === 0) return [];
 
     const metrics = entries.map(([name, stats]: [string, any]) => {
-      console.log(`📊 Processing: ${name}`, stats);
+      
       
       const meanMs = (stats.mean * 1000);
       const minMs = (stats.min * 1000);
@@ -335,7 +334,7 @@ export class MonitoringComponent implements OnInit, OnDestroy {
       };
     });
 
-    console.log('📊 Final metrics:', metrics);
+    
     return metrics.sort((a, b) => parseFloat(b.mean) - parseFloat(a.mean));
   }
 }

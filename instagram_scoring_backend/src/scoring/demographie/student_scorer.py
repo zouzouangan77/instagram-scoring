@@ -32,7 +32,6 @@ class StudentScorer(BaseScorer):
     """
     
     # Champs requis du DTO
-    REQUIRED_USER_FIELDS = ['biography', 'name']
     REQUIRES_POSTS = True
     OUTPUT_RANGE = (0.0, 1.0)
     

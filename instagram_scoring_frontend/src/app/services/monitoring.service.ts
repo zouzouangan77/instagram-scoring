@@ -1,5 +1,6 @@
 import { Injectable } from '@angular/core';
-import { Observable } from 'rxjs';
+import { Observable, of, shareReplay } from 'rxjs';
+import { tap } from 'rxjs/operators';
 import { ApiBaseService } from './api-base.service';
 import { PipelineMetrics, HealthCheckResponse } from '../models/api.models';
 import { HttpParams } from '@angular/common/http';
@@ -8,57 +9,87 @@ import { HttpParams } from '@angular/common/http';
   providedIn: 'root',
 })
 export class MonitoringService extends ApiBaseService {
+  // ✅ Cache simple
+  private healthCache$?: Observable<HealthCheckResponse>;
+  private healthCacheTime = 0;
+  private redisHealthCache$?: Observable<any>;
+  private redisHealthCacheTime = 0;
+  private metricsCache$?: Observable<PipelineMetrics>;
+  private metricsCacheTime = 0;
+  
+  private readonly CACHE_DURATION = 60000; // 60 secondes
+
   /**
-   * Get performance metrics
-   * ✅ Lecture depuis Redis via MetricsManager
+   * Health check avec cache
+   */
+  healthCheck(): Observable<HealthCheckResponse> {
+    const now = Date.now();
+    
+    if (this.healthCache$ && (now - this.healthCacheTime) < this.CACHE_DURATION) {
+      return this.healthCache$;
+    }
+
+    this.healthCacheTime = now;
+    this.healthCache$ = this.get<HealthCheckResponse>('/monitoring/health').pipe(
+      shareReplay(1)
+    );
+
+    return this.healthCache$;
+  }
+
+  /**
+   * Redis health check avec cache
+   */
+  redisHealthCheck(): Observable<any> {
+    const now = Date.now();
+    
+    if (this.redisHealthCache$ && (now - this.redisHealthCacheTime) < this.CACHE_DURATION) {
+      return this.redisHealthCache$;
+    }
+
+    this.redisHealthCacheTime = now;
+    this.redisHealthCache$ = this.get('/monitoring/redis/health').pipe(
+      shareReplay(1)
+    );
+
+    return this.redisHealthCache$;
+  }
+
+  /**
+   * Get performance metrics avec cache
    */
   getPerformanceMetrics(): Observable<PipelineMetrics> {
-    return this.get('/monitoring/metrics');
+    const now = Date.now();
+    
+    if (this.metricsCache$ && (now - this.metricsCacheTime) < this.CACHE_DURATION) {
+      return this.metricsCache$;
+    }
+
+    this.metricsCacheTime = now;
+    this.metricsCache$ = this.get<PipelineMetrics>('/monitoring/metrics').pipe(
+      shareReplay(1)
+    );
+
+    return this.metricsCache$;
   }
 
   /**
    * Get scorer metrics
-   * ✅ Statistiques persistantes depuis Redis
    */
   getScorerMetrics(scorerName: string): Observable<any> {
     return this.get(`/monitoring/metrics/${scorerName}`);
   }
 
   /**
-   * ✅ NOUVEAU : Get recent executions for a scorer
-   * Récupère les N dernières exécutions d'un scorer depuis Redis
-   * 
-   * @param scorerName - Nom du scorer
-   * @param count - Nombre d'exécutions à récupérer (1-1000, défaut: 100)
-   * @returns Liste des temps d'exécution récents + stats
+   * Get recent executions for a scorer
    */
   getRecentExecutions(scorerName: string, count: number = 100): Observable<any> {
-  const params = this.buildParams({ count: count });
-
-  return this.get(`/monitoring/metrics/recent/${scorerName}`, params );
-  }
-
-  /**
-   * Health check
-   * ✅ Inclut maintenant la vérification de Redis/MetricsManager
-   */
-  healthCheck(): Observable<HealthCheckResponse> {
-    return this.get('/monitoring/health');
-  }
-
-  /**
-   * ✅ NOUVEAU : Redis-specific health check
-   * Health check dédié pour Redis et MetricsManager
-   * 
-   * @returns État de santé détaillé de Redis/MetricsManager
-   */
-  redisHealthCheck(): Observable<any> {
-    return this.get('/monitoring/redis/health');
+    const params = this.buildParams({ count: count });
+    return this.get(`/monitoring/metrics/recent/${scorerName}`, params);
   }
 
   /**
    * Reset metrics
-   * ⚠️ Affecte TOUS les workers (métriques partagées dans Redis)
    */
   resetMetrics(): Observable<any> {
     return this.post('/monitoring/metrics/reset', {});
@@ -66,7 +97,6 @@ export class MonitoringService extends ApiBaseService {
 
   /**
    * Get pipeline info
-   * ✅ Inclut les métriques Redis
    */
   getPipelineInfo(): Observable<any> {
     return this.get('/monitoring/pipeline/info');
@@ -74,7 +104,6 @@ export class MonitoringService extends ApiBaseService {
 
   /**
    * Get stats summary
-   * ✅ Toutes les stats depuis Redis
    */
   getStatsSummary(): Observable<any> {
     return this.get('/monitoring/stats/summary');
@@ -82,17 +111,13 @@ export class MonitoringService extends ApiBaseService {
 
   /**
    * Compare scorer performance
-   * ✅ Données persistantes depuis Redis
    */
   comparePerformance(): Observable<any> {
     return this.get('/monitoring/performance/comparison');
   }
 
   /**
-   * ✅ NOUVEAU : Get all metrics from Redis
-   * Export complet de toutes les métriques stockées dans Redis
-   * 
-   * @returns Dictionnaire complet (execution_metrics + error_metrics)
+   * Get all metrics from Redis
    */
   getAllMetrics(): Observable<any> {
     return this.get('/monitoring/all');

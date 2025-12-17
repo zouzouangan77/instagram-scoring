@@ -44,7 +44,6 @@ export class App implements OnInit {
     
     // 👑 Les admins ne sont pas concernés
     if (user?.roles?.includes('ADMIN')) {
-      console.log('👑 Admin - pas de vérification maintenance au startup');
       return;
     }
 
@@ -53,7 +52,7 @@ export class App implements OnInit {
     const publicRoutes = ['/maintenance', '/login', '/register'];
     
     if (publicRoutes.includes(currentUrl)) {
-      console.log('📍 Déjà sur une route publique, pas de vérification');
+     
       return;
     }
 
@@ -61,14 +60,14 @@ export class App implements OnInit {
     this.adminService.getMaintenanceStatus().subscribe({
       next: (response) => {
         if (response?.maintenance?.enabled) {
-          console.log('🚧 Maintenance détectée au startup → redirection');
+          
           this.router.navigate(['/maintenance']);
         } else {
-          console.log('✅ Pas de maintenance au startup');
+          // Pas en maintenance, on continue normalement
         }
       },
       error: (err) => {
-        console.error('❌ Erreur check maintenance startup:', err);
+        
         // En cas d'erreur, on laisse l'utilisateur continuer
       }
     });

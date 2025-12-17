@@ -75,7 +75,7 @@ export class AdminService extends ApiBaseService {
       payload.duration_seconds = durationSeconds;
     }
     
-    console.log('📤 Payload envoyé:', payload);
+    
     
     return this.post('/admin/maintenance/mode', payload);
   }
@@ -86,10 +86,10 @@ export class AdminService extends ApiBaseService {
   getMaintenanceStatus(): Observable<any> {
     return this.get('/admin/maintenance/status').pipe(
       tap(response => {
-        console.log('📊 Statut maintenance reçu:', response);
+       // Log the maintenance status
       }),
       catchError(error => {
-        console.error('❌ Erreur getMaintenanceStatus:', error);
+      
         throw error;
       })
     );

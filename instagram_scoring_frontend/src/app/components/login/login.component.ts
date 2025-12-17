@@ -31,7 +31,6 @@ export class LoginComponent implements OnInit {
   ngOnInit(): void {
     // ✅ VÉRIFIER SI DÉJÀ CONNECTÉ
     if (this.authService.isAuthenticated()) {
-      console.log('✅ Déjà connecté, redirection vers dashboard');
       this.router.navigate(['/dashboard']);
       return;
     }
@@ -62,25 +61,22 @@ export class LoginComponent implements OnInit {
       password: this.f['password'].value
     };
 
-    console.log('🔍 Envoi de la requête de login...');
+    
 
     this.authService.login(request).subscribe({
       next: (response) => {
-        console.log('✅ Login réussi, redirection vers:', this.returnUrl);
-        console.log('✅ Response:', response);
-        
         // ✅ ATTENDRE UN PEU PUIS REDIRIGER
         setTimeout(() => {
           this.router.navigate([this.returnUrl]).then(success => {
-            console.log('✅ Navigation réussie:', success);
+            
             if (!success) {
-              console.error('❌ Échec de navigation');
+              // ✅ ATTENDRE UN PEU PUIS REDIRIGER
             }
           });
         }, 100);
       },
       error: (error) => {
-        console.error('❌ Erreur login:', error);
+        
         this.error = error.error?.detail || error.error?.message || 'Erreur de connexion';
         this.loading = false;
       }

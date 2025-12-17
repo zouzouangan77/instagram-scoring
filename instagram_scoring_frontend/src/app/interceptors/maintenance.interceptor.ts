@@ -11,20 +11,20 @@ export const maintenanceInterceptor: HttpInterceptorFn = (req, next) => {
     catchError((error: HttpErrorResponse) => {
       // Vérifier si c'est une erreur 503 (Maintenance)
       if (error.status === 503) {
-        console.log('🚧 Mode maintenance détecté (503)');
+        
         
         // 👑 Vérifier si l'utilisateur est admin AVANT de rediriger
         const isAdmin = checkIfUserIsAdmin();
         
         if (isAdmin) {
-          console.log('👑 Admin détecté → Pas de redirection maintenance');
+          
           // Ne PAS rediriger, mais propager l'erreur pour que le composant la gère
           return throwError(() => error);
         }
         
         // Vérifier si on n'est pas déjà sur /maintenance
         if (!router.url.includes('/maintenance')) {
-          console.log('🚧 Redirection vers /maintenance');
+          
           router.navigate(['/maintenance']);
         }
       }
@@ -42,14 +42,14 @@ function checkIfUserIsAdmin(): boolean {
   try {
     const token = localStorage.getItem('access_token');
     if (!token) {
-      console.log('❌ Pas de token trouvé');
+      
       return false;
     }
 
     // Décoder le token JWT (sans vérifier la signature)
     const payload = decodeJWT(token);
     if (!payload) {
-      console.log('❌ Impossible de décoder le payload');
+    
       return false;
     }
     
@@ -59,28 +59,28 @@ function checkIfUserIsAdmin(): boolean {
     // Cas 1: role (string)
     if (payload.role && typeof payload.role === 'string') {
       isAdmin = payload.role === 'ADMIN';
-      console.log('👤 Rôle depuis token (string):', payload.role, '→ Admin?', isAdmin);
+      
     }
     // Cas 2: roles (array)
     else if (payload.roles && Array.isArray(payload.roles)) {
       isAdmin = payload.roles.includes('ADMIN');
-      console.log('👤 Rôles depuis token (array):', payload.roles, '→ Admin?', isAdmin);
+      
     }
     // Cas 3: authorities (Spring Security)
     else if (payload.authorities && Array.isArray(payload.authorities)) {
       isAdmin = payload.authorities.some((a: any) => 
         a === 'ADMIN' || a === 'ROLE_ADMIN' || a.authority === 'ADMIN'
       );
-      console.log('👤 Authorities depuis token:', payload.authorities, '→ Admin?', isAdmin);
+     
     }
     else {
-      console.warn('⚠️ Aucun champ de rôle trouvé dans le token');
+      // Aucun champ de rôle trouvé
     }
     
     return isAdmin;
     
   } catch (error) {
-    console.error('❌ Erreur décodage token:', error);
+  
     return false;
   }
 }
@@ -101,7 +101,7 @@ function decodeJWT(token: string): any {
     return JSON.parse(decoded);
     
   } catch (error) {
-    console.error('❌ Erreur décodage JWT:', error);
+   
     return null;
   }
 }

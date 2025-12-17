@@ -79,7 +79,7 @@ interface DashboardCard {
             <p>Générer une synthèse</p>
           </a>
 
-          <a routerLink="/monitoring" class="action-card">
+          <a routerLink="/systeme" class="action-card">
             <div class="action-icon">
               <svg fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
@@ -372,7 +372,7 @@ export class DashboardComponent implements OnInit {
         stats[1].value = response.total_scorers.toString();
         this.statsCards.set([...stats]);
       },
-      error: (error) => console.error('Error loading scorers:', error),
+      
     });
 
     this.monitoringService.healthCheck().subscribe({
@@ -384,7 +384,7 @@ export class DashboardComponent implements OnInit {
         this.loading.set(false);
       },
       error: (error) => {
-        console.error('Error loading health:', error);
+       
         this.loading.set(false);
       },
     });

@@ -125,6 +125,10 @@ class AuthMiddleware(BaseHTTPMiddleware):
         if request.method == "OPTIONS":
             return await call_next(request)
         
+         # ✅ NOUVEAU : Bypass pour /stream (auth gérée dans l'endpoint)
+        if request.url.path.endswith("/stream"):
+            return await call_next(request)
+        
         # Vérifier si la route est publique
         if request.url.path in PUBLIC_ROUTES or request.url.path.startswith("/api/docs"):
             return await call_next(request)

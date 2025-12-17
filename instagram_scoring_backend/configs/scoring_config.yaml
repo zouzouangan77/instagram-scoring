@@ -123,7 +123,6 @@ scorers:
       - "#blessed"
     required_fields:
       - "bio"
-      - "recent_posts"
   quality:
     enabled: true
     version: "1.0"
@@ -198,7 +197,6 @@ scorers:
      version: "1.0"
      description: "Score de détection de profils étudiants basé sur NLP et analyse sémantique"
      normalization: "minmax"
-     target_city: "rouen"
      weights:
         bio_keywords: 0.35
         content_analysis: 0.45

@@ -196,11 +196,11 @@ export class ScorerRecentMetricsComponent implements OnInit {
       const scorerName = params['scorerName'];
       
       if (scorerName) {
-        console.log('✅ Scorer reçu depuis la route:', scorerName);
+        
         this._scorerName.set(scorerName);
         this.loadRecent();
       } else {
-        console.error('❌ Aucun scorerName dans l\'URL');
+        //console.error('❌ Aucun scorerName dans l\'URL');
         this.error.set('Nom du scorer manquant dans l\'URL');
       }
     });
@@ -214,7 +214,7 @@ export class ScorerRecentMetricsComponent implements OnInit {
       return;
     }
 
-    console.log('🔄 Chargement des métriques pour:', scorerNameValue);
+    
     
     this.loading.set(true);
     this.error.set(null);
@@ -223,12 +223,12 @@ export class ScorerRecentMetricsComponent implements OnInit {
       .getRecentExecutions(scorerNameValue, this.getCount())
       .subscribe({
         next: (res) => {
-          console.log('✅ Métriques chargées:', res);
+          
           this.data.set(res);
           this.loading.set(false);
         },
         error: (err) => {
-          console.error('❌ Erreur chargement métriques:', err);
+          //console.error('❌ Erreur chargement métriques:', err);
           this.error.set(err.error?.detail || 'Erreur lors du chargement');
           this.loading.set(false);
         },

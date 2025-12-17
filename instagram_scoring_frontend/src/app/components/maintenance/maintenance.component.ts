@@ -209,7 +209,7 @@ export class MaintenanceComponent implements OnInit, OnDestroy {
           }
         }
       },
-      error: (err) => console.error('❌ Erreur chargement maintenance:', err)
+      // error: (err) => { console.error('❌ Erreur lors du chargement des infos de maintenance:', err) }
     });
   }
 
@@ -221,7 +221,7 @@ export class MaintenanceComponent implements OnInit, OnDestroy {
         this.checking.set(false);
         
         if (!response?.maintenance?.enabled) {
-          console.log('✅ Maintenance terminée !');
+         
           this.router.navigate(['/dashboard']);
         } else {
           // Mise à jour des informations
@@ -243,11 +243,11 @@ export class MaintenanceComponent implements OnInit, OnDestroy {
     ).subscribe({
       next: (response) => {
         if (!response?.maintenance?.enabled) {
-          console.log('✅ Maintenance terminée (auto-check)');
+        
           this.router.navigate(['/dashboard']);
         }
       },
-      error: (err) => console.error('❌ Erreur auto-check:', err)
+      //error: (err) => console.error('❌ Erreur auto-check:', err)
     });
   }
 
@@ -262,7 +262,7 @@ export class MaintenanceComponent implements OnInit, OnDestroy {
   }
 
   logout() {
-    console.log('🔓 Déconnexion depuis la page maintenance');
+    
     this.authService.logout();
   }
 
