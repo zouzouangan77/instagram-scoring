@@ -90,6 +90,13 @@ export const routes: Routes = [
     title: 'Synthèse Batch - Instagram Scoring',
   },
   {
+    path: 'scheduled-tasks',
+    loadComponent: () =>
+      import('./features/scheduled-tasks/scheduled-tasks.component').then((m) => m.ScheduledTasksComponent),
+    canActivate: [AuthGuard, AdminGuard, MaintenanceGuard],
+    title: 'Tâches Planifiées - Instagram Scoring',
+  },
+  {
     path: 'systeme',
     redirectTo: 'systeme/monitoring',
     pathMatch: 'full',

@@ -84,6 +84,10 @@ celery_scoring_manager.conf.beat_schedule = {
         'task': 'tasks.maintenance.generate_daily_stats',
         'schedule': crontab(hour=9, minute=0),
     },
+    'check-scheduled-tasks': {
+        'task': 'tasks.scheduler.check_and_run_scheduled_tasks',
+        'schedule': 60.0,  # Toutes les 60 secondes
+    },
 }
 
 # Auto-découverte des tâches

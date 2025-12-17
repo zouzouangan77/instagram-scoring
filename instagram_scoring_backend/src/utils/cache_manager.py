@@ -229,6 +229,122 @@ class CacheManager:
             logger.error(f"❌ Erreur Redis DELETE {key}: {str(e)}")
             return False
     
+    # Ajoutez ces méthodes à la classe CacheManager
+
+    def sadd(self, key: str, *values: str) -> int:
+        """
+        Ajoute des éléments à un set Redis.
+        
+        Args:
+            key: Clé du set
+            values: Valeurs à ajouter
+            
+        Returns:
+            Nombre d'éléments ajoutés
+        """
+        if not self._redis_client:
+            logger.error("❌ Redis non disponible")
+            return 0
+        
+        try:
+            full_key = f"scoring_cache:{key}"
+            result = self._redis_client.sadd(full_key, *values)
+            logger.debug(f"✅ Redis SADD: {key} (+{result})")
+            return result
+        except Exception as e:
+            logger.error(f"❌ Erreur Redis SADD {key}: {str(e)}")
+            return 0
+
+
+    def smembers(self, key: str) -> set:
+        """
+        Récupère tous les membres d'un set Redis.
+        
+        Args:
+            key: Clé du set
+            
+        Returns:
+            Set de valeurs (décodées en strings)
+        """
+        if not self._redis_client:
+            logger.error("❌ Redis non disponible")
+            return set()
+        
+        try:
+            full_key = f"scoring_cache:{key}"
+            members = self._redis_client.smembers(full_key)
+            
+            # Décoder les bytes en strings si nécessaire
+            if members and isinstance(next(iter(members)), bytes):
+                members = {m.decode('utf-8') for m in members}
+            
+            self.stats.record_hit()
+            logger.debug(f"✅ Redis SMEMBERS: {key} ({len(members)} items)")
+            return members
+        except Exception as e:
+            logger.error(f"❌ Erreur Redis SMEMBERS {key}: {str(e)}")
+            self.stats.record_miss()
+            return set()
+
+
+    def srem(self, key: str, *values: str) -> int:
+        """
+        Supprime des éléments d'un set Redis.
+        
+        Args:
+            key: Clé du set
+            values: Valeurs à supprimer
+            
+        Returns:
+            Nombre d'éléments supprimés
+        """
+        if not self._redis_client:
+            logger.error("❌ Redis non disponible")
+            return 0
+        
+        try:
+            full_key = f"scoring_cache:{key}"
+            result = self._redis_client.srem(full_key, *values)
+            logger.debug(f"✅ Redis SREM: {key} (-{result})")
+            return result
+        except Exception as e:
+            logger.error(f"❌ Erreur Redis SREM {key}: {str(e)}")
+            return 0
+
+
+    def keys(self, pattern: str) -> List[str]:
+        """
+        Récupère les clés correspondant à un pattern.
+        
+        Args:
+            pattern: Pattern de recherche (ex: "schedule:*")
+            
+        Returns:
+            Liste des clés trouvées
+        """
+        if not self._redis_client:
+            logger.error("❌ Redis non disponible")
+            return []
+        
+        try:
+            full_pattern = f"scoring_cache:{pattern}"
+            keys = self._redis_client.keys(full_pattern)
+            
+            # Enlever le prefix et décoder
+            result = []
+            for key in keys:
+                if isinstance(key, bytes):
+                    key = key.decode('utf-8')
+                # Retirer le prefix "scoring_cache:"
+                key = key.replace("scoring_cache:", "")
+                result.append(key)
+            
+            logger.debug(f"✅ Redis KEYS: {pattern} ({len(result)} found)")
+            return result
+        except Exception as e:
+            logger.error(f"❌ Erreur Redis KEYS {pattern}: {str(e)}")
+            return []
+    
     def clear(self):
         """Vide le cache Redis (toutes les clés scoring_cache:*)."""
         if not self._redis_client:

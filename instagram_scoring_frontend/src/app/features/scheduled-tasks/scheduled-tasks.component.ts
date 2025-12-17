@@ -1,0 +1,564 @@
+import { Component, signal, inject, OnInit, OnDestroy } from '@angular/core';
+import { CommonModule } from '@angular/common';
+import { FormsModule } from '@angular/forms';
+import { SchedulerService } from '../../services/scheduler.service';
+import { ScheduleConfig, ScheduleCreateRequest } from '../../models/api.models';
+
+@Component({
+  selector: 'app-scheduled-tasks',
+  standalone: true,
+  imports: [CommonModule, FormsModule],
+  template: `
+    <div class="container">
+      <div class="header">
+        <div>
+          <h2 class="title">Tâches Planifiées</h2>
+          <p class="subtitle">Automatisez vos synthèses d'évangélisation</p>
+        </div>
+        <button class="btn-create" (click)="showCreateForm()">
+          <svg fill="none" viewBox="0 0 24 24" stroke="currentColor" class="w-5 h-5">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" />
+          </svg>
+          Nouvelle Planification
+        </button>
+      </div>
+
+      <!-- Formulaire de création -->
+      @if (creatingSchedule()) {
+        <div class="card">
+          <div class="card-header">
+            <h3 class="card-title">Créer une nouvelle planification</h3>
+            <button class="btn-close" (click)="cancelCreate()">✕</button>
+          </div>
+
+          <div class="form">
+            <!-- Informations générales -->
+            <div class="form-section">
+              <h4 class="section-title">Informations générales</h4>
+              
+              <div class="field">
+                <label class="label">Nom de la planification *</label>
+                <input type="text" [(ngModel)]="newSchedule.name" class="input" placeholder="Ex: Synthèse quotidienne Rouen">
+              </div>
+
+              <div class="field">
+                <label class="label">Description</label>
+                <textarea [(ngModel)]="newSchedule.description" class="textarea" rows="2" placeholder="Description optionnelle..."></textarea>
+              </div>
+            </div>
+
+            <!-- Configuration de la tâche -->
+            <div class="form-section">
+              <h4 class="section-title">Configuration de la tâche</h4>
+
+              <div class="field">
+                <label class="label">Type de tâche *</label>
+                <select [(ngModel)]="newSchedule.task_type" class="input">
+                  <option value="batch-from-db">Batch depuis la base de données</option>
+                  <option value="batch-synthesis">Batch avec liste d'utilisateurs</option>
+                </select>
+              </div>
+
+              <div class="field">
+                <label class="label">Ville cible *</label>
+                <select [(ngModel)]="newSchedule.target_city" class="input">
+                  <option value="rouen">Rouen</option>
+                  <option value="le_havre">Le Havre</option>
+                  <option value="toulouse">Toulouse</option>
+                </select>
+              </div>
+
+              @if (newSchedule.task_type === 'batch-from-db') {
+                <div class="grid-2">
+                  <div class="field">
+                    <label class="label">Limite</label>
+                    <input type="number" [(ngModel)]="newSchedule.limit" class="input" placeholder="500">
+                  </div>
+                  <div class="field">
+                    <label class="label">Taille de batch</label>
+                    <input type="number" [(ngModel)]="newSchedule.batch_size" class="input" placeholder="50">
+                  </div>
+                </div>
+              } @else {
+                <div class="field">
+                  <label class="label">IDs Utilisateurs (un par ligne) *</label>
+                  <textarea [(ngModel)]="userIdsText" class="textarea" rows="5" placeholder="user1&#10;user2&#10;user3"></textarea>
+                </div>
+              }
+            </div>
+
+            <!-- Planification -->
+            <div class="form-section">
+              <h4 class="section-title">Planification</h4>
+
+              <div class="field">
+                <label class="label">Fréquence *</label>
+                <select [(ngModel)]="newSchedule.schedule_type" (ngModelChange)="onScheduleTypeChange()" class="input">
+                  <option value="once">Une fois</option>
+                  <option value="daily">Quotidien</option>
+                  <option value="weekly">Hebdomadaire</option>
+                  <option value="monthly">Mensuel</option>
+                </select>
+              </div>
+
+              <div class="field">
+                <label class="label">Heure d'exécution *</label>
+                <input type="time" [(ngModel)]="newSchedule.schedule_time" class="input">
+              </div>
+
+              @if (newSchedule.schedule_type === 'once') {
+                <div class="field">
+                  <label class="label">Date d'exécution *</label>
+                  <input type="date" [(ngModel)]="newSchedule.schedule_date" class="input">
+                </div>
+              }
+
+              @if (newSchedule.schedule_type === 'weekly') {
+                <div class="field">
+                  <label class="label">Jours de la semaine *</label>
+                  <div class="days-selector">
+                    @for (day of weekDays; track day.value) {
+                      <label class="day-checkbox">
+                        <input type="checkbox" [checked]="isDaySelected(day.value)" (change)="toggleDay(day.value)">
+                        <span>{{ day.label }}</span>
+                      </label>
+                    }
+                  </div>
+                </div>
+              }
+            </div>
+
+            @if (createError()) {
+              <div class="error">
+                <svg class="error-icon" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                </svg>
+                <span>{{ createError() }}</span>
+              </div>
+            }
+
+            <div class="form-actions">
+              <button class="btn-secondary" (click)="cancelCreate()">Annuler</button>
+              <button class="btn-primary" (click)="submitCreate()" [disabled]="creating()">
+                @if (creating()) {
+                  <svg class="spinner" viewBox="0 0 24 24">
+                    <circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                  </svg>
+                  Création...
+                } @else {
+                  Créer la planification
+                }
+              </button>
+            </div>
+          </div>
+        </div>
+      }
+
+      <!-- Liste des planifications -->
+      <div class="schedules-grid">
+        @if (loading()) {
+          <div class="loading">Chargement...</div>
+        } @else if (schedules().length === 0) {
+          <div class="empty-state">
+            <svg fill="none" viewBox="0 0 24 24" stroke="currentColor" class="empty-icon">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+            </svg>
+            <h3 class="empty-title">Aucune planification</h3>
+            <p class="empty-text">Créez votre première tâche planifiée pour automatiser vos synthèses</p>
+          </div>
+        } @else {
+          @for (schedule of schedules(); track schedule.schedule_id) {
+            <div class="schedule-card" [class.disabled]="!schedule.enabled">
+              <div class="schedule-header">
+                <div>
+                  <h3 class="schedule-name">{{ schedule.name }}</h3>
+                  @if (schedule.description) {
+                    <p class="schedule-desc">{{ schedule.description }}</p>
+                  }
+                </div>
+                <div class="schedule-status">
+                  <span class="badge" [class]="schedule.enabled ? 'badge-active' : 'badge-inactive'">
+                    {{ schedule.enabled ? 'Actif' : 'Inactif' }}
+                  </span>
+                </div>
+              </div>
+
+              <div class="schedule-info">
+                <div class="info-item">
+                  <svg class="info-icon" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />
+                  </svg>
+                  <span>{{ getTaskTypeLabel(schedule.task_type) }}</span>
+                </div>
+
+                <div class="info-item">
+                  <svg class="info-icon" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z" />
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z" />
+                  </svg>
+                  <span>{{ getCityLabel(schedule.target_city) }}</span>
+                </div>
+
+                <div class="info-item">
+                  <svg class="info-icon" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+                  </svg>
+                  <span>{{ getScheduleLabel(schedule) }}</span>
+                </div>
+              </div>
+
+              @if (schedule.next_run && schedule.enabled) {
+                <div class="next-run">
+                  <strong>Prochaine exécution :</strong> {{ formatDateTime(schedule.next_run) }}
+                </div>
+              }
+
+              @if (schedule.last_run) {
+                <div class="last-run">
+                  <strong>Dernière exécution :</strong> {{ formatDateTime(schedule.last_run) }}
+                </div>
+              }
+
+              <div class="schedule-actions">
+                <button class="btn-icon" (click)="toggleSchedule(schedule)" title="Activer/Désactiver">
+                  @if (schedule.enabled) {
+                    <svg fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 9v6m4-6v6m7-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+                    </svg>
+                  } @else {
+                    <svg fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z" />
+                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                    </svg>
+                  }
+                </button>
+
+                <button class="btn-icon" (click)="editSchedule(schedule)" title="Modifier">
+                  <svg fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
+                  </svg>
+                </button>
+
+                <button class="btn-icon btn-delete" (click)="confirmDelete(schedule)" title="Supprimer">
+                  <svg fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                  </svg>
+                </button>
+              </div>
+            </div>
+          }
+        }
+      </div>
+    </div>
+  `,
+  styles: `
+    .container { @apply p-6 space-y-6; }
+    .header { @apply flex items-center justify-between mb-8; }
+    .title { @apply text-3xl font-bold text-slate-800; }
+    .subtitle { @apply text-slate-600 mt-1; }
+    .btn-create { 
+      @apply bg-blue-600 text-white px-6 py-3 rounded-lg hover:bg-blue-700
+             flex items-center gap-2 font-medium shadow-lg transition-all;
+    }
+    .btn-close { @apply text-slate-400 hover:text-slate-600 text-2xl font-light; }
+
+    .card { @apply bg-white rounded-xl shadow-lg p-6 mb-6; }
+    .card-header { @apply flex items-center justify-between mb-6 pb-4 border-b; }
+    .card-title { @apply text-xl font-bold text-slate-800; }
+
+    .form { @apply space-y-6; }
+    .form-section { @apply space-y-4; }
+    .section-title { @apply text-lg font-semibold text-slate-700 mb-3; }
+    .field { @apply space-y-2; }
+    .label { @apply block text-sm font-medium text-slate-700; }
+    .input, .textarea { 
+      @apply w-full px-4 py-2 border border-slate-300 rounded-lg 
+             focus:ring-2 focus:ring-blue-500 focus:border-transparent;
+    }
+    .grid-2 { @apply grid grid-cols-2 gap-4; }
+
+    .days-selector { @apply flex flex-wrap gap-2; }
+    .day-checkbox { 
+      @apply flex items-center gap-2 px-4 py-2 border border-slate-300 rounded-lg
+             cursor-pointer hover:bg-slate-50 transition-colors;
+    }
+    .day-checkbox input { @apply cursor-pointer; }
+
+    .form-actions { @apply flex gap-3 justify-end pt-4 border-t; }
+    .btn-primary { 
+      @apply bg-blue-600 text-white px-6 py-3 rounded-lg hover:bg-blue-700
+             disabled:opacity-50 flex items-center gap-2 font-medium;
+    }
+    .btn-secondary { 
+      @apply bg-slate-100 text-slate-700 px-6 py-3 rounded-lg hover:bg-slate-200
+             font-medium;
+    }
+
+    .spinner { 
+      @apply animate-spin h-5 w-5;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 4;
+      stroke-dasharray: 50;
+      stroke-dashoffset: 25;
+    }
+
+    .error { 
+      @apply flex items-center gap-2 p-4 bg-red-50 border border-red-200 
+             rounded-lg text-red-800;
+    }
+    .error-icon { @apply w-5 h-5 flex-shrink-0; }
+
+    .schedules-grid { @apply grid gap-4; }
+    .loading { @apply text-center py-12 text-slate-600; }
+
+    .empty-state { @apply text-center py-12; }
+    .empty-icon { @apply w-16 h-16 mx-auto text-slate-300 mb-4; }
+    .empty-title { @apply text-xl font-semibold text-slate-700 mb-2; }
+    .empty-text { @apply text-slate-500; }
+
+    .schedule-card { 
+      @apply bg-white rounded-xl shadow-md p-6 border-l-4 border-blue-500
+             hover:shadow-lg transition-all;
+    }
+    .schedule-card.disabled { @apply border-slate-300 opacity-75; }
+
+    .schedule-header { @apply flex items-start justify-between mb-4; }
+    .schedule-name { @apply text-lg font-bold text-slate-800; }
+    .schedule-desc { @apply text-sm text-slate-600 mt-1; }
+    .schedule-status { @apply flex-shrink-0; }
+
+    .badge { @apply px-3 py-1 rounded-full text-sm font-medium; }
+    .badge-active { @apply bg-green-100 text-green-800; }
+    .badge-inactive { @apply bg-slate-100 text-slate-600; }
+
+    .schedule-info { @apply flex flex-wrap gap-4 mb-4; }
+    .info-item { @apply flex items-center gap-2 text-sm text-slate-600; }
+    .info-icon { @apply w-4 h-4; }
+
+    .next-run, .last-run { @apply text-sm text-slate-600 mb-2; }
+
+    .schedule-actions { @apply flex gap-2 pt-4 border-t; }
+    .btn-icon { 
+      @apply p-2 rounded-lg hover:bg-slate-100 transition-colors text-slate-600;
+    }
+    .btn-icon svg { @apply w-5 h-5; }
+    .btn-delete { @apply hover:bg-red-50 hover:text-red-600; }
+  `,
+})
+export class ScheduledTasksComponent implements OnInit, OnDestroy {
+  private schedulerService = inject(SchedulerService);
+
+  schedules = signal<ScheduleConfig[]>([]);
+  loading = signal(true);
+  creatingSchedule = signal(false);
+  creating = signal(false);
+  createError = signal<string | null>(null);
+
+  // Formulaire
+  newSchedule: ScheduleCreateRequest = this.getEmptySchedule();
+  userIdsText = '';
+
+  weekDays = [
+    { value: 0, label: 'Lun' },
+    { value: 1, label: 'Mar' },
+    { value: 2, label: 'Mer' },
+    { value: 3, label: 'Jeu' },
+    { value: 4, label: 'Ven' },
+    { value: 5, label: 'Sam' },
+    { value: 6, label: 'Dim' },
+  ];
+
+  private refreshInterval: any;
+
+  ngOnInit() {
+    this.loadSchedules();
+    // Rafraîchir toutes les 30 secondes
+    this.refreshInterval = setInterval(() => this.loadSchedules(), 30000);
+  }
+
+  ngOnDestroy() {
+    if (this.refreshInterval) {
+      clearInterval(this.refreshInterval);
+    }
+  }
+
+  loadSchedules() {
+    this.schedulerService.listSchedules().subscribe({
+      next: (data) => {
+        this.schedules.set(data);
+        this.loading.set(false);
+      },
+      error: (err) => {
+        console.error('Erreur chargement planifications:', err);
+        this.loading.set(false);
+      }
+    });
+  }
+
+  showCreateForm() {
+    this.creatingSchedule.set(true);
+    this.newSchedule = this.getEmptySchedule();
+    this.userIdsText = '';
+    this.createError.set(null);
+  }
+
+  cancelCreate() {
+    this.creatingSchedule.set(false);
+    this.createError.set(null);
+  }
+
+  submitCreate() {
+    this.createError.set(null);
+
+    // Validation
+    if (!this.newSchedule.name?.trim()) {
+      this.createError.set('Le nom est requis');
+      return;
+    }
+
+    if (!this.newSchedule.schedule_time) {
+      this.createError.set('L\'heure est requise');
+      return;
+    }
+
+    if (this.newSchedule.schedule_type === 'once' && !this.newSchedule.schedule_date) {
+      this.createError.set('La date est requise pour une exécution unique');
+      return;
+    }
+
+    if (this.newSchedule.schedule_type === 'weekly' && (!this.newSchedule.schedule_days || this.newSchedule.schedule_days.length === 0)) {
+      this.createError.set('Sélectionnez au moins un jour de la semaine');
+      return;
+    }
+
+    // Préparer user_ids si batch-synthesis
+    if (this.newSchedule.task_type === 'batch-synthesis') {
+      const ids = this.userIdsText.split('\n')
+        .map(id => id.trim())
+        .filter(id => id.length > 0);
+      
+      if (ids.length === 0) {
+        this.createError.set('Au moins un ID utilisateur est requis');
+        return;
+      }
+
+      this.newSchedule.user_ids = ids;
+    }
+
+    this.creating.set(true);
+
+    this.schedulerService.createSchedule(this.newSchedule).subscribe({
+      next: (schedule) => {
+        this.creating.set(false);
+        this.creatingSchedule.set(false);
+        this.loadSchedules();
+      },
+      error: (err) => {
+        this.creating.set(false);
+        this.createError.set(err?.error?.detail || 'Erreur lors de la création');
+      }
+    });
+  }
+
+  toggleSchedule(schedule: ScheduleConfig) {
+    this.schedulerService.toggleSchedule(schedule.schedule_id).subscribe({
+      next: () => this.loadSchedules(),
+      error: (err) => console.error('Erreur toggle:', err)
+    });
+  }
+
+  editSchedule(schedule: ScheduleConfig) {
+    // TODO: Implémenter la modification
+    console.log('Edit:', schedule);
+  }
+
+  confirmDelete(schedule: ScheduleConfig) {
+    if (confirm(`Supprimer la planification "${schedule.name}" ?`)) {
+      this.schedulerService.deleteSchedule(schedule.schedule_id).subscribe({
+        next: () => this.loadSchedules(),
+        error: (err) => console.error('Erreur suppression:', err)
+      });
+    }
+  }
+
+  onScheduleTypeChange() {
+    if (this.newSchedule.schedule_type !== 'once') {
+      this.newSchedule.schedule_date = undefined;
+    }
+    if (this.newSchedule.schedule_type !== 'weekly') {
+      this.newSchedule.schedule_days = undefined;
+    }
+  }
+
+  isDaySelected(day: number): boolean {
+    return this.newSchedule.schedule_days?.includes(day) || false;
+  }
+
+  toggleDay(day: number) {
+    if (!this.newSchedule.schedule_days) {
+      this.newSchedule.schedule_days = [];
+    }
+
+    const index = this.newSchedule.schedule_days.indexOf(day);
+    if (index > -1) {
+      this.newSchedule.schedule_days.splice(index, 1);
+    } else {
+      this.newSchedule.schedule_days.push(day);
+    }
+  }
+
+  getTaskTypeLabel(type: string): string {
+    return type === 'batch-from-db' ? 'Batch DB' : 'Batch Manuel';
+  }
+
+  getCityLabel(city: string): string {
+    const cities: Record<string, string> = {
+      'rouen': 'Rouen',
+      'le_havre': 'Le Havre',
+      'toulouse': 'Toulouse'
+    };
+    return cities[city] || city;
+  }
+
+  getScheduleLabel(schedule: ScheduleConfig): string {
+    const time = schedule.schedule_time;
+    
+    if (schedule.schedule_type === 'once') {
+      return `Une fois le ${schedule.schedule_date} à ${time}`;
+    } else if (schedule.schedule_type === 'daily') {
+      return `Tous les jours à ${time}`;
+    } else if (schedule.schedule_type === 'weekly') {
+      const days = schedule.schedule_days?.map(d => this.weekDays[d].label).join(', ');
+      return `${days} à ${time}`;
+    } else if (schedule.schedule_type === 'monthly') {
+      return `Mensuel à ${time}`;
+    }
+    
+    return 'Non configuré';
+  }
+
+  formatDateTime(isoString: string): string {
+    const date = new Date(isoString);
+    return date.toLocaleString('fr-FR', {
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit'
+    });
+  }
+
+  private getEmptySchedule(): ScheduleCreateRequest {
+    return {
+      name: '',
+      description: '',
+      task_type: 'batch-from-db',
+      target_city: 'rouen',
+      limit: 500,
+      batch_size: 50,
+      schedule_type: 'daily',
+      schedule_time: '09:00'
+    };
+  }
+}
