@@ -1,12 +1,10 @@
 """
-Tâche Celery pour exécuter les planifications automatiques.
-
-À ajouter dans tasks/__init__.py ou créer tasks/scheduler.py
+Tâche Celery pour exécuter les planifications automatiques - VERSION UTC CORRIGÉE
 """
 from tasks.celery_scoring_manager import celery_scoring_manager
 from celery import Task
 import logging
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import uuid
 import json
 
@@ -22,20 +20,20 @@ def check_and_run_scheduled_tasks(self: Task):
     """
     Vérifie toutes les planifications et lance celles dont l'heure est venue.
     
-    Cette tâche est exécutée toutes les minutes par Celery Beat.
+    CRITIQUE : Utilise UTC pour toutes les comparaisons de temps.
     """
     try:
         from src.utils.cache_manager import get_cache_manager
         cache = get_cache_manager()
         
-        now = datetime.now()
-        logger.info(f"🕐 Vérification des planifications: {now.strftime('%Y-%m-%d %H:%M:%S')}")
+        # ✅ TOUJOURS utiliser UTC
+        now = datetime.now(timezone.utc)
+        logger.info(f"🕐 Vérification planifications: {now.isoformat()}")
         
-        # Récupérer toutes les planifications
-        schedule_ids = cache.smembers("scoring_cache:schedules:all")
+        schedule_ids = cache.redis_client.smembers("scoring_cache:schedules:all")
         
         if not schedule_ids:
-            logger.debug("Aucune planification active")
+            logger.info("⚠️ Aucune planification dans l'index Redis")
             return {"checked": 0, "executed": 0}
         
         logger.info(f"📋 {len(schedule_ids)} planification(s) à vérifier")
@@ -43,43 +41,51 @@ def check_and_run_scheduled_tasks(self: Task):
         
         for schedule_id in schedule_ids:
             try:
+                if isinstance(schedule_id, bytes):
+                    schedule_id = schedule_id.decode('utf-8')
+                
+                logger.info(f"🔍 Vérification: {schedule_id}")
+                
                 # Charger la planification
                 key = f"scoring_cache:schedule:{schedule_id}"
                 data_str = cache.redis_client.get(key)
 
                 if not data_str:
-                    logger.warning(f"⚠️ Planification {schedule_id} introuvable")
+                    logger.warning(f"⚠️ {schedule_id} introuvable")
                     continue
 
-                # ✅ Decoder et parser JSON
                 if isinstance(data_str, bytes):
                     data_str = data_str.decode('utf-8')
 
                 data = json.loads(data_str)
-                
                 schedule_name = data.get('name', schedule_id)
                 
-                # Vérifier si la planification est active
+                # Vérifier si actif
                 if not data.get('enabled', True):
-                    logger.debug(f"⏸️ Planification désactivée: {schedule_name}")
+                    logger.debug(f"⏸️ Désactivé: {schedule_name}")
                     continue
                 
-                # Vérifier si l'heure d'exécution est arrivée
+                # Vérifier next_run
                 next_run_str = data.get('next_run')
                 if not next_run_str:
-                    logger.warning(f"⚠️ Pas de next_run pour: {schedule_name}")
+                    logger.warning(f"⚠️ Pas de next_run: {schedule_name}")
                     continue
                 
+                # ✅ Parser en UTC
                 next_run = datetime.fromisoformat(next_run_str)
+                if next_run.tzinfo is None:
+                    next_run = next_run.replace(tzinfo=timezone.utc)
                 
-                # ✅ CORRECTION : Tolérance de 2 minutes au lieu de 1 minute exacte
-                # Cela permet de rattraper si Celery Beat a 30s de retard
+                # Calculer l'écart en secondes
                 time_diff = (now - next_run).total_seconds()
                 
-                # Exécuter si on est dans la fenêtre : [next_run - 10s, next_run + 2 minutes]
+                logger.info(f"⏰ {schedule_name}: écart={time_diff:.0f}s now={now.isoformat()} next={next_run.isoformat()}")
+                
+                # ✅ Fenêtre d'exécution : [-10s, +120s]
+                # Permet d'exécuter même si légèrement en avance ou en retard
                 if -10 <= time_diff <= 120:
                     
-                    # ✅ Vérifier qu'on n'a pas déjà exécuté (éviter les doublons)
+                    # Vérifier qu'on n'a pas déjà exécuté
                     lock_key = f"schedule:lock:{schedule_id}:{next_run_str}"
                     if cache.get(lock_key):
                         logger.debug(f"🔒 Déjà exécuté: {schedule_name}")
@@ -88,51 +94,40 @@ def check_and_run_scheduled_tasks(self: Task):
                     # Poser un verrou de 5 minutes
                     cache.set(lock_key, "locked", ttl=300)
                     
-                    logger.info(f"🚀 EXÉCUTION planification: {schedule_name} (écart: {time_diff:.0f}s)")
+                    logger.info(f"🚀 EXÉCUTION: {schedule_name} (écart: {time_diff:.0f}s)")
                     
-                    # Lancer la tâche appropriée
+                    # Lancer la tâche
                     task_result = execute_scheduled_task(data)
                     
                     if task_result:
                         executed_count += 1
-                        
-                        # Enregistrer l'exécution dans l'historique
                         save_execution_history(schedule_id, data, task_result)
-                        
-                        # Mettre à jour last_run et calculer next_run
-                        update_schedule_after_execution(schedule_id, data)
+                        update_schedule_after_execution(schedule_id, data, cache)
                     else:
-                        logger.error(f"❌ Échec lancement tâche: {schedule_name}")
-                else:
-                    # Log uniquement si on est proche (pour débug)
-                    if abs(time_diff) < 300:  # Dans les 5 minutes
-                        logger.debug(f"⏰ Trop tôt/tard pour {schedule_name}: {time_diff:.0f}s")
+                        logger.error(f"❌ Échec: {schedule_name}")
                 
             except Exception as e:
-                logger.error(f"❌ Erreur traitement planification {schedule_id}: {e}", exc_info=True)
+                logger.error(f"❌ Erreur {schedule_id}: {e}", exc_info=True)
                 continue
         
-        logger.info(f"✅ Vérification terminée: {executed_count}/{len(schedule_ids)} tâches lancées")
+        logger.info(f"✅ Terminé: {executed_count}/{len(schedule_ids)} exécutées")
         return {"checked": len(schedule_ids), "executed": executed_count}
         
     except Exception as exc:
-        logger.error(f"❌ Erreur vérification planifications: {str(exc)}", exc_info=True)
+        logger.error(f"❌ Erreur globale: {str(exc)}", exc_info=True)
         raise
 
 
 def execute_scheduled_task(schedule_data: dict) -> dict:
-    """
-    Lance la tâche planifiée selon sa configuration.
-    """
+    """Lance la tâche planifiée selon sa configuration."""
     try:
         task_type = schedule_data.get('task_type')
         target_city = schedule_data.get('target_city')
         schedule_name = schedule_data.get('name', 'unnamed')
         
-        logger.info(f"🎯 Lancement tâche type={task_type}, ville={target_city}")
+        logger.info(f"🎯 Lancement: type={task_type}, ville={target_city}")
         
         if task_type == 'batch-from-db':
-            # ✅ Utiliser la nouvelle tâche avec sauvegarde
             from tasks.synthesis_scheduled import generate_batch_synthesis_from_db_and_save
             
             task = generate_batch_synthesis_from_db_and_save.delay(
@@ -143,20 +138,16 @@ def execute_scheduled_task(schedule_data: dict) -> dict:
                 schedule_name=schedule_name
             )
             
-            logger.info(f"✅ Batch DB planifié lancé: {task.id}")
-            return {
-                'task_id': task.id,
-                'task_type': 'batch-from-db'
-            }
+            logger.info(f"✅ Batch DB lancé: {task.id}")
+            return {'task_id': task.id, 'task_type': 'batch-from-db'}
         
         elif task_type == 'batch-synthesis':
-            # ✅ Utiliser la nouvelle tâche avec sauvegarde
             from tasks.synthesis_scheduled import generate_batch_synthesis_and_save
             
             user_ids = schedule_data.get('user_ids', [])
             
             if not user_ids:
-                logger.warning("⚠️ Aucun user_id pour batch-synthesis")
+                logger.warning("⚠️ Aucun user_id")
                 return None
             
             task = generate_batch_synthesis_and_save.delay(
@@ -165,25 +156,20 @@ def execute_scheduled_task(schedule_data: dict) -> dict:
                 schedule_name=schedule_name
             )
             
-            logger.info(f"✅ Batch manuel planifié lancé: {task.id}")
-            return {
-                'task_id': task.id,
-                'task_type': 'batch-synthesis'
-            }
+            logger.info(f"✅ Batch manuel lancé: {task.id}")
+            return {'task_id': task.id, 'task_type': 'batch-synthesis'}
         
         else:
-            logger.error(f"❌ Type de tâche inconnu: {task_type}")
+            logger.error(f"❌ Type inconnu: {task_type}")
             return None
         
     except Exception as e:
-        logger.error(f"❌ Erreur exécution tâche: {e}", exc_info=True)
+        logger.error(f"❌ Erreur exécution: {e}", exc_info=True)
         return None
 
 
 def save_execution_history(schedule_id: str, schedule_data: dict, task_result: dict):
-    """
-    Enregistre l'exécution dans l'historique.
-    """
+    """Enregistre l'exécution dans l'historique."""
     try:
         from src.utils.cache_manager import get_cache_manager
         cache = get_cache_manager()
@@ -196,44 +182,38 @@ def save_execution_history(schedule_id: str, schedule_data: dict, task_result: d
             'schedule_name': schedule_data.get('name'),
             'task_id': task_result.get('task_id'),
             'status': 'STARTED',
-            'started_at': datetime.now().isoformat(),
+            'started_at': datetime.now(timezone.utc).isoformat(),
             'completed_at': None,
             'result_summary': None,
             'error': None
         }
         
-        # Sauvegarder l'historique (expire après 30 jours)
         key = f"scoring_cache:history:{schedule_id}:{execution_id}"
         cache.set(key, history_entry, ttl=30 * 24 * 3600)
         
         logger.info(f"✅ Historique sauvegardé: {execution_id}")
         
     except Exception as e:
-        logger.error(f"❌ Erreur sauvegarde historique: {e}")
+        logger.error(f"❌ Erreur historique: {e}")
 
 
-def update_schedule_after_execution(schedule_id: str, schedule_data: dict):
-    """
-    Met à jour la planification après exécution.
-    """
+def update_schedule_after_execution(schedule_id: str, schedule_data: dict, cache):
+    """Met à jour la planification après exécution."""
     try:
-        from src.utils.cache_manager import get_cache_manager
-        cache = get_cache_manager()
-        
-        now = datetime.now()
+        # ✅ Utiliser UTC
+        now = datetime.now(timezone.utc)
         schedule_data['last_run'] = now.isoformat()
         
-        # Calculer next_run selon le type de planification
         schedule_type = schedule_data.get('schedule_type')
         
         if schedule_type == 'once':
             # Désactiver après exécution unique
             schedule_data['enabled'] = False
             schedule_data['next_run'] = None
-            logger.info(f"✅ Planification unique désactivée: {schedule_data.get('name')}")
+            logger.info(f"✅ Unique désactivée: {schedule_data.get('name')}")
         
         else:
-            # Recalculer next_run pour les planifications récurrentes
+            # Recalculer next_run
             time_parts = schedule_data.get('schedule_time', '00:00').split(':')
             hour, minute = int(time_parts[0]), int(time_parts[1])
             
@@ -254,8 +234,6 @@ def update_schedule_after_execution(schedule_id: str, schedule_data: dict):
                 
                 if next_run:
                     schedule_data['next_run'] = next_run.isoformat()
-                else:
-                    logger.warning(f"⚠️ Impossible de calculer next_run weekly pour {schedule_data.get('name')}")
             
             elif schedule_type == 'monthly':
                 if now.month == 12:
@@ -266,9 +244,9 @@ def update_schedule_after_execution(schedule_id: str, schedule_data: dict):
         
         # Sauvegarder
         key = f"scoring_cache:schedule:{schedule_id}"
-        cache.set(key, schedule_data, ttl=None)
+        cache.redis_client.set(key, json.dumps(schedule_data))
         
-        logger.info(f"✅ Planification mise à jour: next_run={schedule_data.get('next_run')}")
+        logger.info(f"✅ Mise à jour: next_run={schedule_data.get('next_run')}")
         
     except Exception as e:
-        logger.error(f"❌ Erreur mise à jour planification: {e}", exc_info=True)
+        logger.error(f"❌ Erreur mise à jour: {e}", exc_info=True)

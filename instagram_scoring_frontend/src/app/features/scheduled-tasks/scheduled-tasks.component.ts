@@ -574,6 +574,10 @@ export class ScheduledTasksComponent implements OnInit, OnDestroy {
       return;
     }
 
+    // ✅ CONVERTIR L'HEURE LOCALE EN UTC AVANT D'ENVOYER
+    const utcTime = this.convertLocalTimeToUTC(this.newSchedule.schedule_time);
+    console.log(`🕐 Conversion création: ${this.newSchedule.schedule_time} (local) → ${utcTime} (UTC)`);
+    
     // Préparer user_ids si batch-synthesis
     if (this.newSchedule.task_type === 'batch-synthesis') {
       const ids = this.userIdsText.split('\n')
@@ -588,10 +592,17 @@ export class ScheduledTasksComponent implements OnInit, OnDestroy {
       this.newSchedule.user_ids = ids;
     }
 
+    // ✅ Créer une copie avec l'heure UTC
+    const requestData: ScheduleCreateRequest = {
+      ...this.newSchedule,
+      schedule_time: utcTime  // ⚠️ ENVOYER EN UTC
+    };
+
     this.creating.set(true);
 
-    this.schedulerService.createSchedule(this.newSchedule).subscribe({
+    this.schedulerService.createSchedule(requestData).subscribe({
       next: (schedule) => {
+        console.log('✅ Planification créée:', schedule);
         this.creating.set(false);
         this.creatingSchedule.set(false);
         this.loadSchedules();
@@ -611,11 +622,13 @@ export class ScheduledTasksComponent implements OnInit, OnDestroy {
   }
 
   editSchedule(schedule: ScheduleConfig) {
-  // Fermer le formulaire de création si ouvert
     this.creatingSchedule.set(false);
     
-    // Préparer les données pour l'édition
     this.currentEditId.set(schedule.schedule_id);
+    
+    // ✅ CONVERTIR L'HEURE UTC EN LOCALE pour affichage
+    const localTime = this.convertUTCTimeToLocal(schedule.schedule_time);
+    console.log(`🕐 Affichage édition: ${schedule.schedule_time} (UTC) → ${localTime} (local)`);
     
     this.editScheduleData = {
       name: schedule.name,
@@ -627,7 +640,7 @@ export class ScheduledTasksComponent implements OnInit, OnDestroy {
       batch_size: schedule.batch_size || 50,
       user_ids: schedule.user_ids || undefined,
       schedule_type: schedule.schedule_type as 'once' | 'daily' | 'weekly' | 'monthly',
-      schedule_time: schedule.schedule_time,
+      schedule_time: localTime,  // ⚠️ AFFICHER EN LOCAL
       schedule_days: schedule.schedule_days || undefined,
       schedule_date: schedule.schedule_date || undefined
     };
@@ -639,7 +652,6 @@ export class ScheduledTasksComponent implements OnInit, OnDestroy {
       this.editUserIdsText = '';
     }
     
-    // Ouvrir le formulaire d'édition
     this.editingSchedule.set(true);
     this.editError.set(null);
   }
@@ -693,17 +705,18 @@ export class ScheduledTasksComponent implements OnInit, OnDestroy {
   }
 
   getScheduleLabel(schedule: ScheduleConfig): string {
-    const time = schedule.schedule_time;
+    // ✅ Convertir l'heure UTC en locale pour l'affichage
+    const localTime = this.convertUTCTimeToLocal(schedule.schedule_time);
     
     if (schedule.schedule_type === 'once') {
-      return `Une fois le ${schedule.schedule_date} à ${time}`;
+      return `Une fois le ${schedule.schedule_date} à ${localTime}`;
     } else if (schedule.schedule_type === 'daily') {
-      return `Tous les jours à ${time}`;
+      return `Tous les jours à ${localTime}`;
     } else if (schedule.schedule_type === 'weekly') {
       const days = schedule.schedule_days?.map(d => this.weekDays[d].label).join(', ');
-      return `${days} à ${time}`;
+      return `${days} à ${localTime}`;
     } else if (schedule.schedule_type === 'monthly') {
-      return `Mensuel à ${time}`;
+      return `Mensuel à ${localTime}`;
     }
     
     return 'Non configuré';
@@ -733,120 +746,161 @@ export class ScheduledTasksComponent implements OnInit, OnDestroy {
     };
   }
 
-   cancelEdit() {
+  cancelEdit() {
   this.editingSchedule.set(false);
   this.editError.set(null);
   this.currentEditId.set(null);
-}
-
-submitEdit() {
-  this.editError.set(null);
-
-  const scheduleId = this.currentEditId();
-  if (!scheduleId) {
-    this.editError.set('ID de planification manquant');
-    return;
   }
 
-  // Validation
-  if (!this.editScheduleData.name?.trim()) {
-    this.editError.set('Le nom est requis');
-    return;
-  }
+  submitEdit() {
+    this.editError.set(null);
 
-  if (!this.editScheduleData.schedule_time) {
-    this.editError.set('L\'heure est requise');
-    return;
-  }
-
-  if (this.editScheduleData.schedule_type === 'once' && !this.editScheduleData.schedule_date) {
-    this.editError.set('La date est requise pour une exécution unique');
-    return;
-  }
-
-  if (this.editScheduleData.schedule_type === 'weekly' && (!this.editScheduleData.schedule_days || this.editScheduleData.schedule_days.length === 0)) {
-    this.editError.set('Sélectionnez au moins un jour de la semaine');
-    return;
-  }
-
-  // Préparer user_ids si batch-synthesis
-  if (this.editScheduleData.task_type === 'batch-synthesis') {
-    const ids = this.editUserIdsText.split('\n')
-      .map(id => id.trim())
-      .filter(id => id.length > 0);
-    
-    if (ids.length === 0) {
-      this.editError.set('Au moins un ID utilisateur est requis');
+    const scheduleId = this.currentEditId();
+    if (!scheduleId) {
+      this.editError.set('ID de planification manquant');
       return;
     }
 
-    this.editScheduleData.user_ids = ids;
-  }
-
-  this.editing.set(true);
-
-  // Construire la requête de mise à jour
-  const updateRequest: ScheduleUpdateRequest = {
-    name: this.editScheduleData.name,
-    description: this.editScheduleData.description,
-    target_city: this.editScheduleData.target_city,
-    limit: this.editScheduleData.limit,
-    offset: this.editScheduleData.offset,
-    batch_size: this.editScheduleData.batch_size,
-    user_ids: this.editScheduleData.user_ids,
-    schedule_type: this.editScheduleData.schedule_type,
-    schedule_time: this.editScheduleData.schedule_time,
-    schedule_days: this.editScheduleData.schedule_days,
-    schedule_date: this.editScheduleData.schedule_date
-  };
-
-  this.schedulerService.updateSchedule(scheduleId, updateRequest).subscribe({
-    next: (schedule) => {
-      console.log('✅ Planification modifiée:', schedule);
-      
-      this.editing.set(false);
-      this.editingSchedule.set(false);
-      this.currentEditId.set(null);
-      
-      // Rafraîchir la liste
-      this.loadSchedules();
-      
-      // Message de succès
-      alert(`✅ Planification "${schedule.name}" modifiée avec succès!`);
-    },
-    error: (err) => {
-      console.error('❌ Erreur modification:', err);
-      this.editing.set(false);
-      
-      const errorMsg = err?.error?.detail || err?.error?.message || err?.message || 'Erreur lors de la modification';
-      this.editError.set(errorMsg);
+    // Validation
+    if (!this.editScheduleData.name?.trim()) {
+      this.editError.set('Le nom est requis');
+      return;
     }
-  });
-}
 
-onEditScheduleTypeChange() {
-  if (this.editScheduleData.schedule_type !== 'once') {
-    this.editScheduleData.schedule_date = undefined;
-  }
-  if (this.editScheduleData.schedule_type !== 'weekly') {
-    this.editScheduleData.schedule_days = undefined;
-  }
-}
+    if (!this.editScheduleData.schedule_time) {
+      this.editError.set('L\'heure est requise');
+      return;
+    }
 
-isEditDaySelected(day: number): boolean {
-  return this.editScheduleData.schedule_days?.includes(day) || false;
-}
+    if (this.editScheduleData.schedule_type === 'once' && !this.editScheduleData.schedule_date) {
+      this.editError.set('La date est requise pour une exécution unique');
+      return;
+    }
 
-toggleEditDay(day: number) {
-  if (!this.editScheduleData.schedule_days) {
-    this.editScheduleData.schedule_days = [];
+    if (this.editScheduleData.schedule_type === 'weekly' && (!this.editScheduleData.schedule_days || this.editScheduleData.schedule_days.length === 0)) {
+      this.editError.set('Sélectionnez au moins un jour de la semaine');
+      return;
+    }
+
+    // ✅ CONVERTIR L'HEURE LOCALE EN UTC
+    const utcTime = this.convertLocalTimeToUTC(this.editScheduleData.schedule_time);
+    console.log(`🕐 Conversion édition: ${this.editScheduleData.schedule_time} (local) → ${utcTime} (UTC)`);
+
+    // Préparer user_ids si batch-synthesis
+    if (this.editScheduleData.task_type === 'batch-synthesis') {
+      const ids = this.editUserIdsText.split('\n')
+        .map(id => id.trim())
+        .filter(id => id.length > 0);
+      
+      if (ids.length === 0) {
+        this.editError.set('Au moins un ID utilisateur est requis');
+        return;
+      }
+
+      this.editScheduleData.user_ids = ids;
+    }
+
+    this.editing.set(true);
+
+    // ✅ Construire la requête avec l'heure UTC
+    const updateRequest: ScheduleUpdateRequest = {
+      name: this.editScheduleData.name,
+      description: this.editScheduleData.description,
+      target_city: this.editScheduleData.target_city,
+      limit: this.editScheduleData.limit,
+      offset: this.editScheduleData.offset,
+      batch_size: this.editScheduleData.batch_size,
+      user_ids: this.editScheduleData.user_ids,
+      schedule_type: this.editScheduleData.schedule_type,
+      schedule_time: utcTime,  // ⚠️ ENVOYER EN UTC
+      schedule_days: this.editScheduleData.schedule_days,
+      schedule_date: this.editScheduleData.schedule_date
+    };
+
+    this.schedulerService.updateSchedule(scheduleId, updateRequest).subscribe({
+      next: (schedule) => {
+        console.log('✅ Planification modifiée:', schedule);
+        
+        this.editing.set(false);
+        this.editingSchedule.set(false);
+        this.currentEditId.set(null);
+        
+        this.loadSchedules();
+        
+        alert(`✅ Planification "${schedule.name}" modifiée avec succès!`);
+      },
+      error: (err) => {
+        console.error('❌ Erreur modification:', err);
+        this.editing.set(false);
+        
+        const errorMsg = err?.error?.detail || err?.error?.message || err?.message || 'Erreur lors de la modification';
+        this.editError.set(errorMsg);
+      }
+    });
   }
 
-  const index = this.editScheduleData.schedule_days.indexOf(day);
-  if (index > -1) {
-    this.editScheduleData.schedule_days.splice(index, 1);
-  } else {
-    this.editScheduleData.schedule_days.push(day);
+  onEditScheduleTypeChange() {
+    if (this.editScheduleData.schedule_type !== 'once') {
+      this.editScheduleData.schedule_date = undefined;
+    }
+    if (this.editScheduleData.schedule_type !== 'weekly') {
+      this.editScheduleData.schedule_days = undefined;
+    }
   }
-}
+
+  isEditDaySelected(day: number): boolean {
+    return this.editScheduleData.schedule_days?.includes(day) || false;
+  }
+
+  toggleEditDay(day: number) {
+    if (!this.editScheduleData.schedule_days) {
+      this.editScheduleData.schedule_days = [];
+    }
+
+    const index = this.editScheduleData.schedule_days.indexOf(day);
+    if (index > -1) {
+      this.editScheduleData.schedule_days.splice(index, 1);
+    } else {
+      this.editScheduleData.schedule_days.push(day);
+    }
+  }
+
+  /**
+   * Convertit une heure locale (HH:MM) en UTC pour l'API.
+   * Exemple: 19:43 (CET/UTC+1) → 18:43 (UTC)
+   */
+  private convertLocalTimeToUTC(localTime: string): string {
+    const [hours, minutes] = localTime.split(':').map(Number);
+    
+    // Créer une date avec l'heure locale d'aujourd'hui
+    const localDate = new Date();
+    localDate.setHours(hours, minutes, 0, 0);
+    
+    // Récupérer l'heure UTC
+    const utcHours = localDate.getUTCHours();
+    const utcMinutes = localDate.getUTCMinutes();
+    
+    // Formater en HH:MM
+    return `${String(utcHours).padStart(2, '0')}:${String(utcMinutes).padStart(2, '0')}`;
+  }
+
+  /**
+   * Convertit une heure UTC (HH:MM) en heure locale pour affichage.
+   * Exemple: 18:43 (UTC) → 19:43 (CET/UTC+1)
+   */
+  private convertUTCTimeToLocal(utcTime: string): string {
+    const [hours, minutes] = utcTime.split(':').map(Number);
+    
+    // Créer une date UTC
+    const utcDate = new Date();
+    utcDate.setUTCHours(hours, minutes, 0, 0);
+    
+    // Récupérer l'heure locale
+    const localHours = utcDate.getHours();
+    const localMinutes = utcDate.getMinutes();
+    
+    // Formater en HH:MM
+    return `${String(localHours).padStart(2, '0')}:${String(localMinutes).padStart(2, '0')}`;
+  }
+
 }
