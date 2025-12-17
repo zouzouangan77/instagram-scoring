@@ -540,6 +540,14 @@ class CacheManager:
         """Nettoyage lors de la sortie du context manager."""
         self.shutdown()
     
+    @property
+    def redis_client(self):
+        """
+        Expose le client Redis brut pour un accès direct.
+        Utilisé pour éviter pickle quand on veut du JSON.
+        """
+        return self._redis_client
+    
     def shutdown(self):
         """Arrête proprement le cache manager."""
         logger.info("🛑 Arrêt du CacheManager...")
