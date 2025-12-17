@@ -79,7 +79,7 @@ interface DashboardCard {
             <p>Générer une synthèse</p>
           </a>
 
-          <a routerLink="/monitoring" class="action-card">
+          <a routerLink="/systeme" class="action-card">
             <div class="action-icon">
               <svg fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"

@@ -2,7 +2,7 @@ import { Component, signal, ChangeDetectionStrategy, inject, HostListener } from
 import { CommonModule } from '@angular/common';
 import { MonitoringService } from '../../services/monitoring.service';
 import { AuthService, User } from '../../services/auth.service';
-import { Observable } from 'rxjs';
+import { Observable, Subject } from 'rxjs';
 
 
 @Component({
@@ -238,6 +238,7 @@ import { Observable } from 'rxjs';
 export class HeaderComponent {
   private monitoringService = inject(MonitoringService);
   private authService = inject(AuthService);
+   private destroy$ = new Subject<void>();
 
   pageTitle = signal('Dashboard');
   healthStatus = signal<'healthy' | 'warning' | 'error'>('healthy');
@@ -250,6 +251,11 @@ export class HeaderComponent {
     this.checkHealth();
     
     // S'abonner aux changements d'utilisateur
+  }
+
+  ngOnDestroy() {
+    this.destroy$.next();
+    this.destroy$.complete();
   }
 
   toggleUserMenu() {

@@ -242,6 +242,9 @@ export class RedisHealthComponent implements OnInit {
   }
 
   checkHealth() {
+    // ✅ Empêcher les appels multiples simultanés
+    if (this.loading()) return;
+    
     this.loading.set(true);
     this.error.set(null);
 
