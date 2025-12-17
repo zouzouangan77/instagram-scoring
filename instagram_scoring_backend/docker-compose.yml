@@ -77,6 +77,7 @@ services:
       - "${API_PORT:-8081}:${API_PORT:-8081}"
     volumes:
       - ./configs:/app/configs:ro
+      - ./scheduled_outputs:/app/scheduled_outputs
     depends_on:
       postgres:
         condition: service_healthy

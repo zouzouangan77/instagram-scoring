@@ -2,7 +2,7 @@ import { Component, signal, inject, OnInit, OnDestroy } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { SchedulerService } from '../../services/scheduler.service';
-import { ScheduleConfig, ScheduleCreateRequest } from '../../models/api.models';
+import { ScheduleConfig, ScheduleCreateRequest, ScheduleUpdateRequest } from '../../models/api.models';
 
 @Component({
   selector: 'app-scheduled-tasks',
@@ -147,6 +147,138 @@ import { ScheduleConfig, ScheduleCreateRequest } from '../../models/api.models';
                   Création...
                 } @else {
                   Créer la planification
+                }
+              </button>
+            </div>
+          </div>
+        </div>
+      }
+
+      <!-- Formulaire d'édition -->
+      @if (editingSchedule()) {
+        <div class="card">
+          <div class="card-header">
+            <h3 class="card-title">Modifier la planification</h3>
+            <button class="btn-close" (click)="cancelEdit()">✕</button>
+          </div>
+
+          <div class="form">
+            <!-- Informations générales -->
+            <div class="form-section">
+              <h4 class="section-title">Informations générales</h4>
+              
+              <div class="field">
+                <label class="label">Nom de la planification *</label>
+                <input type="text" [(ngModel)]="editScheduleData.name" class="input" placeholder="Ex: Synthèse quotidienne Rouen">
+              </div>
+
+              <div class="field">
+                <label class="label">Description</label>
+                <textarea [(ngModel)]="editScheduleData.description" class="textarea" rows="2" placeholder="Description optionnelle..."></textarea>
+              </div>
+            </div>
+
+            <!-- Configuration de la tâche -->
+            <div class="form-section">
+              <h4 class="section-title">Configuration de la tâche</h4>
+
+              <div class="field">
+                <label class="label">Type de tâche *</label>
+                <select [(ngModel)]="editScheduleData.task_type" class="input" disabled>
+                  <option value="batch-from-db">Batch depuis la base de données</option>
+                  <option value="batch-synthesis">Batch avec liste d'utilisateurs</option>
+                </select>
+                <p class="help-text">⚠️ Le type de tâche ne peut pas être modifié</p>
+              </div>
+
+              <div class="field">
+                <label class="label">Ville cible *</label>
+                <select [(ngModel)]="editScheduleData.target_city" class="input">
+                  <option value="rouen">Rouen</option>
+                  <option value="le_havre">Le Havre</option>
+                  <option value="toulouse">Toulouse</option>
+                </select>
+              </div>
+
+              @if (editScheduleData.task_type === 'batch-from-db') {
+                <div class="grid-2">
+                  <div class="field">
+                    <label class="label">Limite</label>
+                    <input type="number" [(ngModel)]="editScheduleData.limit" class="input" placeholder="500">
+                  </div>
+                  <div class="field">
+                    <label class="label">Taille de batch</label>
+                    <input type="number" [(ngModel)]="editScheduleData.batch_size" class="input" placeholder="50">
+                  </div>
+                </div>
+              } @else {
+                <div class="field">
+                  <label class="label">IDs Utilisateurs (un par ligne) *</label>
+                  <textarea [(ngModel)]="editUserIdsText" class="textarea" rows="5" placeholder="user1&#10;user2&#10;user3"></textarea>
+                </div>
+              }
+            </div>
+
+            <!-- Planification -->
+            <div class="form-section">
+              <h4 class="section-title">Planification</h4>
+
+              <div class="field">
+                <label class="label">Fréquence *</label>
+                <select [(ngModel)]="editScheduleData.schedule_type" (ngModelChange)="onEditScheduleTypeChange()" class="input">
+                  <option value="once">Une fois</option>
+                  <option value="daily">Quotidien</option>
+                  <option value="weekly">Hebdomadaire</option>
+                  <option value="monthly">Mensuel</option>
+                </select>
+              </div>
+
+              <div class="field">
+                <label class="label">Heure d'exécution *</label>
+                <input type="time" [(ngModel)]="editScheduleData.schedule_time" class="input">
+              </div>
+
+              @if (editScheduleData.schedule_type === 'once') {
+                <div class="field">
+                  <label class="label">Date d'exécution *</label>
+                  <input type="date" [(ngModel)]="editScheduleData.schedule_date" class="input">
+                </div>
+              }
+
+              @if (editScheduleData.schedule_type === 'weekly') {
+                <div class="field">
+                  <label class="label">Jours de la semaine *</label>
+                  <div class="days-selector">
+                    @for (day of weekDays; track day.value) {
+                      <label class="day-checkbox">
+                        <input type="checkbox" [checked]="isEditDaySelected(day.value)" (change)="toggleEditDay(day.value)">
+                        <span>{{ day.label }}</span>
+                      </label>
+                    }
+                  </div>
+                </div>
+              }
+            </div>
+
+            @if (editError()) {
+              <div class="error">
+                <svg class="error-icon" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                </svg>
+                <span>{{ editError() }}</span>
+              </div>
+            }
+
+            <div class="form-actions">
+              <button class="btn-secondary" (click)="cancelEdit()">Annuler</button>
+              <button class="btn-primary" (click)="submitEdit()" [disabled]="editing()">
+                @if (editing()) {
+                  <svg class="spinner" viewBox="0 0 24 24">
+                    <circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                  </svg>
+                  Modification...
+                } @else {
+                  Enregistrer les modifications
                 }
               </button>
             </div>
@@ -307,6 +439,9 @@ import { ScheduleConfig, ScheduleCreateRequest } from '../../models/api.models';
       @apply flex items-center gap-2 p-4 bg-red-50 border border-red-200 
              rounded-lg text-red-800;
     }
+    .help-text { 
+      @apply text-xs text-slate-500 mt-1; 
+    }
     .error-icon { @apply w-5 h-5 flex-shrink-0; }
 
     .schedules-grid { @apply grid gap-4; }
@@ -355,9 +490,16 @@ export class ScheduledTasksComponent implements OnInit, OnDestroy {
   creating = signal(false);
   createError = signal<string | null>(null);
 
+  editingSchedule = signal(false);
+  editing = signal(false);
+  editError = signal<string | null>(null);
+  currentEditId = signal<string | null>(null);
+
   // Formulaire
   newSchedule: ScheduleCreateRequest = this.getEmptySchedule();
+  editScheduleData: ScheduleCreateRequest = this.getEmptySchedule(); 
   userIdsText = '';
+  editUserIdsText = ''; 
 
   weekDays = [
     { value: 0, label: 'Lun' },
@@ -469,8 +611,37 @@ export class ScheduledTasksComponent implements OnInit, OnDestroy {
   }
 
   editSchedule(schedule: ScheduleConfig) {
-    // TODO: Implémenter la modification
-    console.log('Edit:', schedule);
+  // Fermer le formulaire de création si ouvert
+    this.creatingSchedule.set(false);
+    
+    // Préparer les données pour l'édition
+    this.currentEditId.set(schedule.schedule_id);
+    
+    this.editScheduleData = {
+      name: schedule.name,
+      description: schedule.description || '',
+      task_type: schedule.task_type as 'batch-synthesis' | 'batch-from-db',
+      target_city: schedule.target_city,
+      limit: schedule.limit || 500,
+      offset: schedule.offset || 0,
+      batch_size: schedule.batch_size || 50,
+      user_ids: schedule.user_ids || undefined,
+      schedule_type: schedule.schedule_type as 'once' | 'daily' | 'weekly' | 'monthly',
+      schedule_time: schedule.schedule_time,
+      schedule_days: schedule.schedule_days || undefined,
+      schedule_date: schedule.schedule_date || undefined
+    };
+    
+    // Préparer la liste d'IDs utilisateurs si batch-synthesis
+    if (schedule.task_type === 'batch-synthesis' && schedule.user_ids) {
+      this.editUserIdsText = schedule.user_ids.join('\n');
+    } else {
+      this.editUserIdsText = '';
+    }
+    
+    // Ouvrir le formulaire d'édition
+    this.editingSchedule.set(true);
+    this.editError.set(null);
   }
 
   confirmDelete(schedule: ScheduleConfig) {
@@ -561,4 +732,121 @@ export class ScheduledTasksComponent implements OnInit, OnDestroy {
       schedule_time: '09:00'
     };
   }
+
+   cancelEdit() {
+  this.editingSchedule.set(false);
+  this.editError.set(null);
+  this.currentEditId.set(null);
+}
+
+submitEdit() {
+  this.editError.set(null);
+
+  const scheduleId = this.currentEditId();
+  if (!scheduleId) {
+    this.editError.set('ID de planification manquant');
+    return;
+  }
+
+  // Validation
+  if (!this.editScheduleData.name?.trim()) {
+    this.editError.set('Le nom est requis');
+    return;
+  }
+
+  if (!this.editScheduleData.schedule_time) {
+    this.editError.set('L\'heure est requise');
+    return;
+  }
+
+  if (this.editScheduleData.schedule_type === 'once' && !this.editScheduleData.schedule_date) {
+    this.editError.set('La date est requise pour une exécution unique');
+    return;
+  }
+
+  if (this.editScheduleData.schedule_type === 'weekly' && (!this.editScheduleData.schedule_days || this.editScheduleData.schedule_days.length === 0)) {
+    this.editError.set('Sélectionnez au moins un jour de la semaine');
+    return;
+  }
+
+  // Préparer user_ids si batch-synthesis
+  if (this.editScheduleData.task_type === 'batch-synthesis') {
+    const ids = this.editUserIdsText.split('\n')
+      .map(id => id.trim())
+      .filter(id => id.length > 0);
+    
+    if (ids.length === 0) {
+      this.editError.set('Au moins un ID utilisateur est requis');
+      return;
+    }
+
+    this.editScheduleData.user_ids = ids;
+  }
+
+  this.editing.set(true);
+
+  // Construire la requête de mise à jour
+  const updateRequest: ScheduleUpdateRequest = {
+    name: this.editScheduleData.name,
+    description: this.editScheduleData.description,
+    target_city: this.editScheduleData.target_city,
+    limit: this.editScheduleData.limit,
+    offset: this.editScheduleData.offset,
+    batch_size: this.editScheduleData.batch_size,
+    user_ids: this.editScheduleData.user_ids,
+    schedule_type: this.editScheduleData.schedule_type,
+    schedule_time: this.editScheduleData.schedule_time,
+    schedule_days: this.editScheduleData.schedule_days,
+    schedule_date: this.editScheduleData.schedule_date
+  };
+
+  this.schedulerService.updateSchedule(scheduleId, updateRequest).subscribe({
+    next: (schedule) => {
+      console.log('✅ Planification modifiée:', schedule);
+      
+      this.editing.set(false);
+      this.editingSchedule.set(false);
+      this.currentEditId.set(null);
+      
+      // Rafraîchir la liste
+      this.loadSchedules();
+      
+      // Message de succès
+      alert(`✅ Planification "${schedule.name}" modifiée avec succès!`);
+    },
+    error: (err) => {
+      console.error('❌ Erreur modification:', err);
+      this.editing.set(false);
+      
+      const errorMsg = err?.error?.detail || err?.error?.message || err?.message || 'Erreur lors de la modification';
+      this.editError.set(errorMsg);
+    }
+  });
+}
+
+onEditScheduleTypeChange() {
+  if (this.editScheduleData.schedule_type !== 'once') {
+    this.editScheduleData.schedule_date = undefined;
+  }
+  if (this.editScheduleData.schedule_type !== 'weekly') {
+    this.editScheduleData.schedule_days = undefined;
+  }
+}
+
+isEditDaySelected(day: number): boolean {
+  return this.editScheduleData.schedule_days?.includes(day) || false;
+}
+
+toggleEditDay(day: number) {
+  if (!this.editScheduleData.schedule_days) {
+    this.editScheduleData.schedule_days = [];
+  }
+
+  const index = this.editScheduleData.schedule_days.indexOf(day);
+  if (index > -1) {
+    this.editScheduleData.schedule_days.splice(index, 1);
+  } else {
+    this.editScheduleData.schedule_days.push(day);
+  }
+}
 }

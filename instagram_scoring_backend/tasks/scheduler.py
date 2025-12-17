@@ -90,37 +90,33 @@ def check_and_run_scheduled_tasks(self: Task):
 def execute_scheduled_task(schedule_data: dict) -> dict:
     """
     Lance la tâche planifiée selon sa configuration.
-    
-    Args:
-        schedule_data: Données de la planification
-        
-    Returns:
-        Résultat de la tâche lancée
     """
     try:
         task_type = schedule_data.get('task_type')
         target_city = schedule_data.get('target_city')
+        schedule_name = schedule_data.get('name', 'unnamed')
         
         if task_type == 'batch-from-db':
-            # Lancer batch depuis DB
-            from tasks.synthesis import generate_batch_synthesis_from_db
+            # ✅ Utiliser la nouvelle tâche avec sauvegarde
+            from tasks.synthesis_scheduled import generate_batch_synthesis_from_db_and_save
             
-            task = generate_batch_synthesis_from_db.delay(
+            task = generate_batch_synthesis_from_db_and_save.delay(
                 limit=schedule_data.get('limit', 500),
                 offset=schedule_data.get('offset', 0),
                 target_city=target_city,
-                batch_size=schedule_data.get('batch_size', 50)
+                batch_size=schedule_data.get('batch_size', 50),
+                schedule_name=schedule_name  # ✅ Passer le nom
             )
             
-            logger.info(f"✅ Batch DB lancé: {task.id}")
+            logger.info(f"✅ Batch DB planifié lancé: {task.id}")
             return {
                 'task_id': task.id,
                 'task_type': 'batch-from-db'
             }
         
         elif task_type == 'batch-synthesis':
-            # Lancer batch manuel avec user_ids
-            from tasks.synthesis import generate_batch_synthesis
+            # ✅ Utiliser la nouvelle tâche avec sauvegarde
+            from tasks.synthesis_scheduled import generate_batch_synthesis_and_save
             
             user_ids = schedule_data.get('user_ids', [])
             
@@ -128,12 +124,13 @@ def execute_scheduled_task(schedule_data: dict) -> dict:
                 logger.warning("⚠️ Aucun user_id pour batch-synthesis")
                 return None
             
-            task = generate_batch_synthesis.delay(
+            task = generate_batch_synthesis_and_save.delay(
                 user_ids=user_ids,
-                target_city=target_city
+                target_city=target_city,
+                schedule_name=schedule_name  # ✅ Passer le nom
             )
             
-            logger.info(f"✅ Batch manuel lancé: {task.id}")
+            logger.info(f"✅ Batch manuel planifié lancé: {task.id}")
             return {
                 'task_id': task.id,
                 'task_type': 'batch-synthesis'
@@ -144,7 +141,7 @@ def execute_scheduled_task(schedule_data: dict) -> dict:
             return None
         
     except Exception as e:
-        logger.error(f"❌ Erreur exécution tâche: {e}")
+        logger.error(f"❌ Erreur exécution tâche: {e}", exc_info=True)
         return None
 
 

@@ -15,6 +15,8 @@ from fastapi import APIRouter, HTTPException, Query
 from typing import Optional, List
 from datetime import datetime
 import logging
+from pathlib import Path
+from fastapi.responses import FileResponse
 
 from ..models.scheduler_model import ScheduleConfig, ScheduleCreateRequest, ScheduleUpdateRequest, ExecutionHistory
 from ..helper.scheduler_helper import calculate_next_run, save_schedule, load_schedule, load_all_schedules, delete_schedule_data
@@ -306,4 +308,64 @@ async def get_execution_history(
         
     except Exception as e:
         logger.error(f"❌ Erreur historique: {e}")
+        raise HTTPException(500, str(e))
+
+
+
+@router.get("/scheduled-tasks/outputs", 
+            summary="Lister les fichiers générés automatiquement")
+async def list_scheduled_outputs():
+    """
+    Liste tous les fichiers Excel générés par les planifications.
+    """
+    try:
+        output_dir = Path("/app/scheduled_outputs")
+        
+        if not output_dir.exists():
+            return []
+        
+        files = []
+        for file_path in sorted(output_dir.glob("*.xlsx"), key=lambda p: p.stat().st_mtime, reverse=True):
+            stat = file_path.stat()
+            files.append({
+                'filename': file_path.name,
+                'size': stat.st_size,
+                'created': datetime.fromtimestamp(stat.st_mtime).isoformat(),
+                'download_url': f"/api/instagram_scoring/scheduled-tasks/outputs/{file_path.name}"
+            })
+        
+        logger.info(f"📋 {len(files)} fichiers trouvés")
+        return files
+        
+    except Exception as e:
+        logger.error(f"❌ Erreur liste outputs: {e}")
+        raise HTTPException(500, str(e))
+
+
+@router.get("/scheduled-tasks/outputs/{filename}",
+            summary="Télécharger un fichier généré")
+async def download_scheduled_output(filename: str):
+    """
+    Télécharge un fichier Excel généré automatiquement.
+    """
+    try:
+        output_dir = Path("/app/scheduled_outputs")
+        file_path = output_dir / filename
+        
+        if not file_path.exists():
+            raise HTTPException(404, "Fichier introuvable")
+        
+        if not file_path.is_file() or file_path.suffix != '.xlsx':
+            raise HTTPException(400, "Fichier invalide")
+        
+        return FileResponse(
+            path=file_path,
+            filename=filename,
+            media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        )
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"❌ Erreur téléchargement: {e}")
         raise HTTPException(500, str(e))
