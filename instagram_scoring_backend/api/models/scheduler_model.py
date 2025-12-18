@@ -1,5 +1,5 @@
 from typing import Optional, List
-from datetime import datetime, timedelta
+from datetime import datetime
 from pydantic import BaseModel, Field
 import uuid
 
@@ -10,7 +10,10 @@ class ScheduleConfig(BaseModel):
     description: Optional[str] = None
     
     # Type de tâche
-    task_type: str = Field(..., description="Type: 'batch-synthesis' ou 'batch-from-db'")
+    task_type: str = Field(
+        ..., 
+        description="Type: 'batch-synthesis', 'batch-from-db', 'massive-batch'"  # ✅ AJOUT
+    )
     
     # Configuration de la tâche
     target_city: str = Field(..., description="Ville cible")
@@ -19,6 +22,10 @@ class ScheduleConfig(BaseModel):
     limit: Optional[int] = Field(500, description="Limite utilisateurs")
     offset: Optional[int] = Field(0, description="Offset")
     batch_size: Optional[int] = Field(50, description="Taille des sous-batches")
+    
+    # ✅ NOUVEAU - Pour traitement massif par vagues
+    max_users: Optional[int] = Field(None, description="Nombre max d'utilisateurs (None = tous)")
+    wave_size: Optional[int] = Field(1000, description="Taille des vagues")
     
     # Pour batch manuel (user_ids)
     user_ids: Optional[List[str]] = Field(None, description="Liste d'IDs utilisateurs")
@@ -41,14 +48,16 @@ class ScheduleCreateRequest(BaseModel):
     """Requête de création de planification."""
     name: str
     description: Optional[str] = None
-    task_type: str  # 'batch-synthesis' ou 'batch-from-db'
+    task_type: str  # ✅ 'batch-synthesis', 'batch-from-db', 'massive-batch'
     target_city: str
     limit: Optional[int] = 500
     offset: Optional[int] = 0
     batch_size: Optional[int] = 50
+    max_users: Optional[int] = None  # ✅ AJOUT
+    wave_size: Optional[int] = 1000  # ✅ AJOUT
     user_ids: Optional[List[str]] = None
-    schedule_type: str  # 'once', 'daily', 'weekly', 'monthly'
-    schedule_time: str  # 'HH:MM'
+    schedule_type: str
+    schedule_time: str
     schedule_days: Optional[List[int]] = None
     schedule_date: Optional[str] = None
 
@@ -61,6 +70,8 @@ class ScheduleUpdateRequest(BaseModel):
     limit: Optional[int] = None
     offset: Optional[int] = None
     batch_size: Optional[int] = None
+    max_users: Optional[int] = None  # ✅ AJOUT
+    wave_size: Optional[int] = None  # ✅ AJOUT
     user_ids: Optional[List[str]] = None
     schedule_type: Optional[str] = None
     schedule_time: Optional[str] = None
@@ -75,10 +86,9 @@ class ExecutionHistory(BaseModel):
     schedule_id: str
     schedule_name: str
     task_id: str
+    task_type: Optional[str] = None  # ✅ AJOUT
     status: str
     started_at: str
     completed_at: Optional[str] = None
     result_summary: Optional[dict] = None
     error: Optional[str] = None
-
-

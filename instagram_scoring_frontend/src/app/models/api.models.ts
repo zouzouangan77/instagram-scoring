@@ -256,11 +256,13 @@ export interface ScheduleConfig {
   schedule_id: string;
   name: string;
   description?: string;
-  task_type: 'batch-synthesis' | 'batch-from-db';
+  task_type: 'batch-synthesis' | 'batch-from-db' | 'massive-batch';
   target_city: string;
   limit?: number;
   offset?: number;
   batch_size?: number;
+  max_users?: number;
+  wave_size?: number;
   user_ids?: string[];
   schedule_type: 'once' | 'daily' | 'weekly' | 'monthly';
   schedule_time: string; // Format: "HH:MM"

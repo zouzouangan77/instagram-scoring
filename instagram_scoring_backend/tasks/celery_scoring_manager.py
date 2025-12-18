@@ -84,9 +84,40 @@ celery_scoring_manager.conf.beat_schedule = {
         'task': 'tasks.maintenance.generate_daily_stats',
         'schedule': crontab(hour=9, minute=0),
     },
+    #Vérification planifications toutes les 60s
     'check-scheduled-tasks': {
         'task': 'tasks.scheduler.check_and_run_scheduled_tasks',
         'schedule': 60.0,  # Toutes les 60 secondes
+    },
+    # Nettoyage fichiers quotidien à 3h
+    'cleanup-scheduled-files': {
+        'task': 'tasks.maintenance.cleanup_old_files',
+        'schedule': crontab(hour=3, minute=0),
+        'kwargs': {'days': 30}
+    },
+    'report-storage-daily': {
+    'task': 'tasks.maintenance.report_storage_usage',
+    'schedule': crontab(hour=8, minute=0),  # Tous les jours à 8h
+    },
+    # Nettoyage agressif tous les jours à 3h (fichiers > 7 jours)
+    'cleanup-weekly-files': {
+        'task': 'tasks.maintenance.cleanup_old_files',
+        'schedule': crontab(hour=3, minute=0),
+        'kwargs': {'days': 7}
+    },
+    
+    # Nettoyage standard tous les lundis à 4h (fichiers > 30 jours)
+    'cleanup-monthly-files': {
+        'task': 'tasks.maintenance.cleanup_old_files',
+        'schedule': crontab(day_of_week=1, hour=4, minute=0),
+        'kwargs': {'days': 30}
+    },
+    
+    # Archivage trimestriel le 1er de chaque trimestre (fichiers > 90 jours)
+    'cleanup-quarterly-files': {
+        'task': 'tasks.maintenance.cleanup_old_files',
+        'schedule': crontab(day_of_month=1, month_of_year='1,4,7,10', hour=5, minute=0),
+        'kwargs': {'days': 90}
     },
 }
 

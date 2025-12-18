@@ -19,7 +19,7 @@ Endpoints:
 
 from fastapi import APIRouter, HTTPException, Query
 import logging
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 
 from ..models.monitoring_model import (
@@ -567,3 +567,100 @@ async def get_all_metrics():
             status_code=500,
             detail=f"Erreur lors de l'export des métriques: {str(e)}"
         )
+    
+
+
+@router.get("/scheduled-tasks/status", response_model=dict,
+            summary="État des tâches planifiées en cours")
+async def get_scheduled_tasks_status():
+    """
+    📊 Récupère l'état de toutes les tâches planifiées en cours d'exécution.
+    
+    Returns:
+        Liste des tâches actives avec leur progression
+    """
+    try:
+        from src.utils.cache_manager import get_cache_manager
+        from celery.result import AsyncResult
+        from tasks.celery_scoring_manager import celery_scoring_manager
+        import json
+        
+        cache = get_cache_manager()
+        
+        # Récupérer toutes les planifications
+        schedule_ids = cache.redis_client.smembers("scoring_cache:schedules:all")
+        
+        active_tasks = []
+        
+        for schedule_id in schedule_ids:
+            if isinstance(schedule_id, bytes):
+                schedule_id = schedule_id.decode('utf-8')
+            
+            # Charger planification
+            key = f"scoring_cache:schedule:{schedule_id}"
+            data_str = cache.redis_client.get(key)
+            
+            if not data_str:
+                continue
+            
+            if isinstance(data_str, bytes):
+                data_str = data_str.decode('utf-8')
+            
+            data = json.loads(data_str)
+            
+            # Chercher dernière exécution
+            pattern = f"scoring_cache:history:{schedule_id}:*"
+            cursor = 0
+            history_keys = []
+            
+            while True:
+                cursor, keys = cache.redis_client.scan(cursor, match=pattern, count=10)
+                history_keys.extend(keys)
+                if cursor == 0:
+                    break
+            
+            # Prendre la plus récente
+            if history_keys:
+                latest_key = max(
+                    history_keys,
+                    key=lambda k: cache.get(
+                        k.decode('utf-8') if isinstance(k, bytes) else k
+                    ).get('started_at', '')
+                )
+                
+                latest_exec = cache.get(
+                    latest_key.decode('utf-8') if isinstance(latest_key, bytes) else latest_key
+                )
+                
+                if latest_exec and latest_exec.get('status') == 'STARTED':
+                    task_id = latest_exec.get('task_id')
+                    
+                    if task_id:
+                        # Vérifier statut Celery
+                        result = AsyncResult(task_id, app=celery_scoring_manager)
+                        
+                        task_info = {
+                            'schedule_id': schedule_id,
+                            'schedule_name': data.get('name'),
+                            'task_id': task_id,
+                            'task_type': latest_exec.get('task_type'),
+                            'started_at': latest_exec.get('started_at'),
+                            'status': result.status,
+                            'progress': None
+                        }
+                        
+                        # Si en cours, récupérer la progression
+                        if result.status == 'PROGRESS' and result.info:
+                            task_info['progress'] = result.info
+                        
+                        active_tasks.append(task_info)
+        
+        return {
+            'active_tasks_count': len(active_tasks),
+            'active_tasks': active_tasks,
+            'timestamp': datetime.now(timezone.utc).isoformat()
+        }
+        
+    except Exception as e:
+        logger.error(f"❌ Erreur statut tâches: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))

@@ -2,7 +2,7 @@ import { Component, signal, inject, OnInit, OnDestroy } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { SchedulerService } from '../../services/scheduler.service';
-import { ScheduleConfig, ScheduleCreateRequest, ScheduleUpdateRequest } from '../../models/api.models';
+import { ExecutionHistory, ScheduleConfig, ScheduleCreateRequest, ScheduleUpdateRequest } from '../../models/api.models';
 
 @Component({
   selector: 'app-scheduled-tasks',
@@ -101,17 +101,17 @@ import { ScheduleConfig, ScheduleCreateRequest, ScheduleUpdateRequest } from '..
                 </select>
               </div>
 
-              <div class="field">
-                <label class="label">Heure d'exécution *</label>
-                <input type="time" [(ngModel)]="newSchedule.schedule_time" class="input">
-              </div>
-
               @if (newSchedule.schedule_type === 'once') {
                 <div class="field">
                   <label class="label">Date d'exécution *</label>
                   <input type="date" [(ngModel)]="newSchedule.schedule_date" class="input">
                 </div>
               }
+
+              <div class="field">
+                <label class="label">Heure d'exécution *</label>
+                <input type="time" [(ngModel)]="newSchedule.schedule_time" class="input">
+              </div>
 
               @if (newSchedule.schedule_type === 'weekly') {
                 <div class="field">
@@ -233,17 +233,17 @@ import { ScheduleConfig, ScheduleCreateRequest, ScheduleUpdateRequest } from '..
                 </select>
               </div>
 
-              <div class="field">
-                <label class="label">Heure d'exécution *</label>
-                <input type="time" [(ngModel)]="editScheduleData.schedule_time" class="input">
-              </div>
-
               @if (editScheduleData.schedule_type === 'once') {
                 <div class="field">
                   <label class="label">Date d'exécution *</label>
                   <input type="date" [(ngModel)]="editScheduleData.schedule_date" class="input">
                 </div>
               }
+
+              <div class="field">
+                <label class="label">Heure d'exécution *</label>
+                <input type="time" [(ngModel)]="editScheduleData.schedule_time" class="input">
+              </div>
 
               @if (editScheduleData.schedule_type === 'weekly') {
                 <div class="field">
@@ -371,11 +371,70 @@ import { ScheduleConfig, ScheduleCreateRequest, ScheduleUpdateRequest } from '..
                   </svg>
                 </button>
 
+                <button class="btn-icon" (click)="viewHistory(schedule)" title="Voir l'historique">
+                  <svg fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+                  </svg>
+                </button>
+
                 <button class="btn-icon btn-delete" (click)="confirmDelete(schedule)" title="Supprimer">
                   <svg fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
                   </svg>
                 </button>
+
+                @if (historyVisible(schedule.schedule_id)) {
+                  <div class="history-section">
+                    <h4 class="history-title">Historique des exécutions</h4>
+                    
+                    @if (loadingHistory()) {
+                      <div class="history-loading">Chargement...</div>
+                    } @else if (history().length === 0) {
+                      <div class="history-empty">Aucune exécution pour l'instant</div>
+                    } @else {
+                      <div class="history-list">
+                        @for (exec of history(); track exec.execution_id) {
+                          <div class="history-item">
+                            <div class="history-header">
+                              <span class="history-date">{{ formatDateTime(exec.started_at) }}</span>
+                              <span class="badge" [class]="'badge-' + exec.status">{{ exec.status }}</span>
+                            </div>
+                            
+                            @if (exec.task_id) {
+                              <div class="history-task-id">
+                                <code>{{ exec.task_id }}</code>
+                                
+                                <!-- ✅ NOUVEAU : Bouton téléchargement -->
+                                @if (exec.status === 'SUCCESS') {
+                                  <button 
+                                    class="btn-download-small" 
+                                    (click)="downloadExecution(exec.task_id)"
+                                    [disabled]="downloadingTask() === exec.task_id">
+                                    @if (downloadingTask() === exec.task_id) {
+                                      <svg class="spinner-small" viewBox="0 0 24 24">
+                                        <circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                                      </svg>
+                                    } @else {
+                                      <svg fill="none" viewBox="0 0 24 24" stroke="currentColor" class="w-4 h-4">
+                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+                                      </svg>
+                                    }
+                                    Télécharger Excel
+                                  </button>
+                                }
+                              </div>
+                            }
+
+                            @if (exec.error) {
+                              <div class="history-error">❌ {{ exec.error }}</div>
+                            }
+                          </div>
+                        }
+                      </div>
+                    }
+                  </div>
+                }
+
               </div>
             </div>
           }
@@ -479,6 +538,48 @@ import { ScheduleConfig, ScheduleCreateRequest, ScheduleUpdateRequest } from '..
     }
     .btn-icon svg { @apply w-5 h-5; }
     .btn-delete { @apply hover:bg-red-50 hover:text-red-600; }
+
+    /* ✅ NOUVEAU : Styles historique */
+    .history-section { 
+      @apply mt-4 pt-4 border-t border-slate-200 space-y-3;
+    }
+    .history-title { 
+      @apply text-sm font-semibold text-slate-700 mb-3;
+    }
+    .history-loading, .history-empty { 
+      @apply text-center py-4 text-slate-500 text-sm;
+    }
+    .history-list { 
+      @apply space-y-2;
+    }
+    .history-item { 
+      @apply bg-slate-50 rounded-lg p-3 space-y-2;
+    }
+    .history-header { 
+      @apply flex items-center justify-between;
+    }
+    .history-date { 
+      @apply text-xs text-slate-600 font-mono;
+    }
+    .history-task-id { 
+      @apply text-xs text-slate-500 font-mono flex items-center gap-2 flex-wrap;
+    }
+    .history-error { 
+      @apply text-xs text-red-600;
+    }
+    .btn-download-small {
+      @apply bg-blue-500 text-white px-3 py-1 rounded text-xs
+             hover:bg-blue-600 disabled:opacity-50
+             flex items-center gap-1 transition-colors;
+    }
+    .spinner-small {
+      @apply animate-spin h-3 w-3;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 4;
+      stroke-dasharray: 50;
+      stroke-dashoffset: 25;
+    }
   `,
 })
 export class ScheduledTasksComponent implements OnInit, OnDestroy {
@@ -501,6 +602,11 @@ export class ScheduledTasksComponent implements OnInit, OnDestroy {
   userIdsText = '';
   editUserIdsText = ''; 
 
+  history = signal<ExecutionHistory[]>([]);
+  loadingHistory = signal(false);
+  visibleHistoryId = signal<string | null>(null);
+  downloadingTask = signal<string | null>(null);
+
   weekDays = [
     { value: 0, label: 'Lun' },
     { value: 1, label: 'Mar' },
@@ -515,7 +621,6 @@ export class ScheduledTasksComponent implements OnInit, OnDestroy {
 
   ngOnInit() {
     this.loadSchedules();
-    // Rafraîchir toutes les 30 secondes
     this.refreshInterval = setInterval(() => this.loadSchedules(), 30000);
   }
 
@@ -574,8 +679,12 @@ export class ScheduledTasksComponent implements OnInit, OnDestroy {
       return;
     }
 
-    // ✅ CONVERTIR L'HEURE LOCALE EN UTC AVANT D'ENVOYER
-    const utcTime = this.convertLocalTimeToUTC(this.newSchedule.schedule_time);
+    // Convertir l'heure locale en UTC
+    const utcTime = this.convertLocalTimeToUTC(
+      this.newSchedule.schedule_time,
+      this.newSchedule.schedule_date
+    );
+    
     console.log(`🕐 Conversion création: ${this.newSchedule.schedule_time} (local) → ${utcTime} (UTC)`);
     
     // Préparer user_ids si batch-synthesis
@@ -592,10 +701,9 @@ export class ScheduledTasksComponent implements OnInit, OnDestroy {
       this.newSchedule.user_ids = ids;
     }
 
-    // ✅ Créer une copie avec l'heure UTC
     const requestData: ScheduleCreateRequest = {
       ...this.newSchedule,
-      schedule_time: utcTime  // ⚠️ ENVOYER EN UTC
+      schedule_time: utcTime
     };
 
     this.creating.set(true);
@@ -623,11 +731,14 @@ export class ScheduledTasksComponent implements OnInit, OnDestroy {
 
   editSchedule(schedule: ScheduleConfig) {
     this.creatingSchedule.set(false);
-    
     this.currentEditId.set(schedule.schedule_id);
     
-    // ✅ CONVERTIR L'HEURE UTC EN LOCALE pour affichage
-    const localTime = this.convertUTCTimeToLocal(schedule.schedule_time);
+    // Convertir l'heure UTC en locale pour affichage
+    const localTime = this.convertUTCTimeToLocal(
+      schedule.schedule_time,
+      schedule.schedule_date
+    );
+    
     console.log(`🕐 Affichage édition: ${schedule.schedule_time} (UTC) → ${localTime} (local)`);
     
     this.editScheduleData = {
@@ -640,12 +751,11 @@ export class ScheduledTasksComponent implements OnInit, OnDestroy {
       batch_size: schedule.batch_size || 50,
       user_ids: schedule.user_ids || undefined,
       schedule_type: schedule.schedule_type as 'once' | 'daily' | 'weekly' | 'monthly',
-      schedule_time: localTime,  // ⚠️ AFFICHER EN LOCAL
+      schedule_time: localTime,
       schedule_days: schedule.schedule_days || undefined,
       schedule_date: schedule.schedule_date || undefined
     };
     
-    // Préparer la liste d'IDs utilisateurs si batch-synthesis
     if (schedule.task_type === 'batch-synthesis' && schedule.user_ids) {
       this.editUserIdsText = schedule.user_ids.join('\n');
     } else {
@@ -705,8 +815,10 @@ export class ScheduledTasksComponent implements OnInit, OnDestroy {
   }
 
   getScheduleLabel(schedule: ScheduleConfig): string {
-    // ✅ Convertir l'heure UTC en locale pour l'affichage
-    const localTime = this.convertUTCTimeToLocal(schedule.schedule_time);
+    const localTime = this.convertUTCTimeToLocal(
+      schedule.schedule_time,
+      schedule.schedule_date
+    );
     
     if (schedule.schedule_type === 'once') {
       return `Une fois le ${schedule.schedule_date} à ${localTime}`;
@@ -747,9 +859,9 @@ export class ScheduledTasksComponent implements OnInit, OnDestroy {
   }
 
   cancelEdit() {
-  this.editingSchedule.set(false);
-  this.editError.set(null);
-  this.currentEditId.set(null);
+    this.editingSchedule.set(false);
+    this.editError.set(null);
+    this.currentEditId.set(null);
   }
 
   submitEdit() {
@@ -782,8 +894,12 @@ export class ScheduledTasksComponent implements OnInit, OnDestroy {
       return;
     }
 
-    // ✅ CONVERTIR L'HEURE LOCALE EN UTC
-    const utcTime = this.convertLocalTimeToUTC(this.editScheduleData.schedule_time);
+    // Convertir l'heure locale en UTC
+    const utcTime = this.convertLocalTimeToUTC(
+      this.editScheduleData.schedule_time,
+      this.editScheduleData.schedule_date
+    );
+    
     console.log(`🕐 Conversion édition: ${this.editScheduleData.schedule_time} (local) → ${utcTime} (UTC)`);
 
     // Préparer user_ids si batch-synthesis
@@ -802,7 +918,6 @@ export class ScheduledTasksComponent implements OnInit, OnDestroy {
 
     this.editing.set(true);
 
-    // ✅ Construire la requête avec l'heure UTC
     const updateRequest: ScheduleUpdateRequest = {
       name: this.editScheduleData.name,
       description: this.editScheduleData.description,
@@ -812,7 +927,7 @@ export class ScheduledTasksComponent implements OnInit, OnDestroy {
       batch_size: this.editScheduleData.batch_size,
       user_ids: this.editScheduleData.user_ids,
       schedule_type: this.editScheduleData.schedule_type,
-      schedule_time: utcTime,  // ⚠️ ENVOYER EN UTC
+      schedule_time: utcTime,
       schedule_days: this.editScheduleData.schedule_days,
       schedule_date: this.editScheduleData.schedule_date
     };
@@ -820,19 +935,14 @@ export class ScheduledTasksComponent implements OnInit, OnDestroy {
     this.schedulerService.updateSchedule(scheduleId, updateRequest).subscribe({
       next: (schedule) => {
         console.log('✅ Planification modifiée:', schedule);
-        
         this.editing.set(false);
         this.editingSchedule.set(false);
         this.currentEditId.set(null);
-        
         this.loadSchedules();
-        
-        alert(`✅ Planification "${schedule.name}" modifiée avec succès!`);
       },
       error: (err) => {
         console.error('❌ Erreur modification:', err);
         this.editing.set(false);
-        
         const errorMsg = err?.error?.detail || err?.error?.message || err?.message || 'Erreur lors de la modification';
         this.editError.set(errorMsg);
       }
@@ -866,41 +976,115 @@ export class ScheduledTasksComponent implements OnInit, OnDestroy {
   }
 
   /**
-   * Convertit une heure locale (HH:MM) en UTC pour l'API.
-   * Exemple: 19:43 (CET/UTC+1) → 18:43 (UTC)
+   * ✅ CORRIGÉ : Convertit une heure locale en UTC en tenant compte de la date
+   * @param localTime - Heure locale (HH:MM)
+   * @param scheduleDate - Date de planification (YYYY-MM-DD) optionnelle
    */
-  private convertLocalTimeToUTC(localTime: string): string {
+  private convertLocalTimeToUTC(localTime: string, scheduleDate?: string): string {
     const [hours, minutes] = localTime.split(':').map(Number);
     
-    // Créer une date avec l'heure locale d'aujourd'hui
-    const localDate = new Date();
-    localDate.setHours(hours, minutes, 0, 0);
+    // Utiliser la date de planification si disponible, sinon aujourd'hui
+    const date = scheduleDate ? new Date(scheduleDate + 'T00:00:00') : new Date();
+    date.setHours(hours, minutes, 0, 0);
     
-    // Récupérer l'heure UTC
-    const utcHours = localDate.getUTCHours();
-    const utcMinutes = localDate.getUTCMinutes();
+    const utcHours = date.getUTCHours();
+    const utcMinutes = date.getUTCMinutes();
     
-    // Formater en HH:MM
     return `${String(utcHours).padStart(2, '0')}:${String(utcMinutes).padStart(2, '0')}`;
   }
 
   /**
-   * Convertit une heure UTC (HH:MM) en heure locale pour affichage.
-   * Exemple: 18:43 (UTC) → 19:43 (CET/UTC+1)
+   * ✅ CORRIGÉ : Convertit une heure UTC en locale en tenant compte de la date
+   * @param utcTime - Heure UTC (HH:MM)
+   * @param scheduleDate - Date de planification (YYYY-MM-DD) optionnelle
    */
-  private convertUTCTimeToLocal(utcTime: string): string {
+  private convertUTCTimeToLocal(utcTime: string, scheduleDate?: string): string {
     const [hours, minutes] = utcTime.split(':').map(Number);
     
-    // Créer une date UTC
-    const utcDate = new Date();
-    utcDate.setUTCHours(hours, minutes, 0, 0);
+    // Utiliser la date de planification si disponible, sinon aujourd'hui
+    const date = scheduleDate ? new Date(scheduleDate + 'T00:00:00Z') : new Date();
+    date.setUTCHours(hours, minutes, 0, 0);
     
-    // Récupérer l'heure locale
-    const localHours = utcDate.getHours();
-    const localMinutes = utcDate.getMinutes();
+    const localHours = date.getHours();
+    const localMinutes = date.getMinutes();
     
-    // Formater en HH:MM
     return `${String(localHours).padStart(2, '0')}:${String(localMinutes).padStart(2, '0')}`;
   }
 
+ /**
+   * Afficher/masquer l'historique d'une planification
+   */
+  viewHistory(schedule: ScheduleConfig) {
+    const currentlyVisible = this.visibleHistoryId();
+    
+    if (currentlyVisible === schedule.schedule_id) {
+      // Fermer si déjà ouvert
+      this.visibleHistoryId.set(null);
+      this.history.set([]);
+    } else {
+      // Ouvrir et charger l'historique
+      this.visibleHistoryId.set(schedule.schedule_id);
+      this.loadHistory(schedule.schedule_id);
+    }
+  }
+
+  /**
+   * Charge l'historique des exécutions d'une planification
+   */
+  loadHistory(scheduleId: string) {
+    this.loadingHistory.set(true);
+    
+    this.schedulerService.getExecutionHistory(scheduleId, 20).subscribe({
+      next: (data) => {
+        console.log('✅ Historique chargé:', data);
+        this.history.set(data);
+        this.loadingHistory.set(false);
+      },
+      error: (err) => {
+        console.error('❌ Erreur chargement historique:', err);
+        this.loadingHistory.set(false);
+        this.history.set([]);
+      }
+    });
+  }
+
+  /**
+   * Télécharger le fichier Excel d'une exécution terminée
+   */
+  downloadExecution(taskId: string) {
+    this.downloadingTask.set(taskId);
+    
+    this.schedulerService.listOutputFiles().subscribe({
+      next: (files) => {
+        // Trouver le fichier correspondant au task_id
+        const file = files.find(f => f.filename.includes(taskId.substring(0, 8)));
+        
+        if (file) {
+          // Télécharger via l'URL directe
+          const url = this.schedulerService.getOutputFileUrl(file.filename);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = file.filename;
+          a.click();
+        } else {
+          console.error('❌ Fichier non trouvé pour task_id:', taskId);
+          alert('Fichier non trouvé. Il a peut-être été supprimé.');
+        }
+        
+        this.downloadingTask.set(null);
+      },
+      error: (err) => {
+        console.error('❌ Erreur téléchargement:', err);
+        alert('Erreur lors du téléchargement du fichier');
+        this.downloadingTask.set(null);
+      }
+    });
+  }
+
+  /**
+   * Vérifie si l'historique est visible pour une planification
+   */
+  historyVisible(scheduleId: string): boolean {
+    return this.visibleHistoryId() === scheduleId;
+  }
 }

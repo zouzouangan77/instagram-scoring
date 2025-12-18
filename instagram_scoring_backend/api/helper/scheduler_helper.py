@@ -1,3 +1,7 @@
+"""
+Helpers pour la gestion des planifications de tâches.
+ici le fichier  scheduler_helper.py
+"""
 from datetime import datetime, timedelta, timezone
 from typing import List, Optional
 import logging
