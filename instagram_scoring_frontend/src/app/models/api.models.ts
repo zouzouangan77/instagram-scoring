@@ -251,3 +251,69 @@ export interface ApiErrorDetail {
   total_failed?: number;
 }
 
+
+export interface ScheduleConfig {
+  schedule_id: string;
+  name: string;
+  description?: string;
+  task_type: 'batch-synthesis' | 'batch-from-db' | 'massive-batch';
+  target_city: string;
+  limit?: number;
+  offset?: number;
+  batch_size?: number;
+  max_users?: number;
+  wave_size?: number;
+  user_ids?: string[];
+  schedule_type: 'once' | 'daily' | 'weekly' | 'monthly';
+  schedule_time: string; // Format: "HH:MM"
+  schedule_days?: number[]; // 0=Lun, 6=Dim
+  schedule_date?: string; // Format: "YYYY-MM-DD"
+  enabled: boolean;
+  created_at: string;
+  updated_at: string;
+  last_run?: string;
+  next_run?: string;
+}
+
+export interface ScheduleCreateRequest {
+  name: string;
+  description?: string;
+  task_type: 'batch-synthesis' | 'batch-from-db';
+  target_city: string;
+  limit?: number;
+  offset?: number;
+  batch_size?: number;
+  user_ids?: string[];
+  schedule_type: 'once' | 'daily' | 'weekly' | 'monthly';
+  schedule_time: string;
+  schedule_days?: number[];
+  schedule_date?: string;
+}
+
+export interface ScheduleUpdateRequest {
+  name?: string;
+  description?: string;
+  target_city?: string;
+  limit?: number;
+  offset?: number;
+  batch_size?: number;
+  user_ids?: string[];
+  schedule_type?: 'once' | 'daily' | 'weekly' | 'monthly';
+  schedule_time?: string;
+  schedule_days?: number[];
+  schedule_date?: string;
+  enabled?: boolean;
+}
+
+export interface ExecutionHistory {
+  execution_id: string;
+  schedule_id: string;
+  schedule_name: string;
+  task_id: string;
+  status: string;
+  started_at: string;
+  completed_at?: string;
+  result_summary?: any;
+  error?: string;
+}
+

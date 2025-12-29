@@ -13,5 +13,6 @@ from . import scorers_router
 from . import monitoring_router
 from . import admin_router
 from . import data_router
+from . import scheduler_router
 
-__all__ = ['scoring_router', 'scorers_router', 'monitoring_router', 'admin_router', 'data_router']
+__all__ = ['scoring_router', 'scorers_router', 'monitoring_router', 'admin_router', 'data_router', 'scheduler_router']

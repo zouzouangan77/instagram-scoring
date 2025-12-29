@@ -49,5 +49,7 @@ from .batch import *
 from .synthesis import *
 from .cache import *
 from .maintenance import *
+from .synthesis_scheduled import *
+from tasks.scheduler import *
 
 __all__ = ['celery_scoring_manager']

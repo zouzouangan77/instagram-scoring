@@ -18,6 +18,7 @@ logger = logging.getLogger(__name__)
 
 # Routes publiques qui ne nécessitent pas d'authentification
 PUBLIC_ROUTES = {
+    "/api/instagram_scoring/scheduled-tasks/outputs",
     "/api/instagram_scoring/auth/register",
     "/api/instagram_scoring/auth/login",
     "/api/instagram_scoring/auth/refresh",

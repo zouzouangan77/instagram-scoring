@@ -248,7 +248,8 @@ from api.routers import (
     monitoring_router,
     admin_router,
     data_router,
-    auth_router
+    auth_router,
+    scheduler_router
 )
 
 app.include_router(auth_router.router, prefix="/api/instagram_scoring/auth", tags=["Authentication"])
@@ -256,6 +257,7 @@ app.include_router(scoring_router.router, prefix="/api/instagram_scoring/scoring
 app.include_router(scorers_router.router, prefix="/api/instagram_scoring/scorers", tags=["Scorers"])
 app.include_router(monitoring_router.router, prefix="/api/instagram_scoring/monitoring", tags=["Monitoring"])
 app.include_router(admin_router.router, prefix="/api/instagram_scoring/admin", tags=["Admin"])
+app.include_router(scheduler_router.router, prefix="/api/instagram_scoring", tags=["Scheduler"])
 app.include_router(data_router.router)
 
 # Router religieux

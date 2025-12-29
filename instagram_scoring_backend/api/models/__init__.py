@@ -7,6 +7,7 @@ from .monitoring_model import HealthCheckDetail,HealthCheckResponse,MetricStats,
 from .requests_model import ScoreCalculationRequest,BatchScoreRequest,UserDataInput
 from .responses_model import ScoreResponse,BatchScoreResponse,ScoreBreakdown,ScoreComponent,InfluenceAnalysisResponse
 from  .scorers_info_model import ScorerInfo,ScorerMetadata,ScorerListResponse
+from .scheduler_model import ScheduleConfig,ScheduleCreateRequest,ScheduleUpdateRequest, ExecutionHistory
 
 
 __all__ = [
@@ -30,7 +31,11 @@ __all__ = [
     'ScorerMetadata',
     'ScorerListResponse',
     'UserDataInput',
-    'PipelineMetrics'
+    'PipelineMetrics',
+    'ScheduleConfig',
+    'ScheduleCreateRequest',
+    'ScheduleUpdateRequest',
+    'ExecutionHistory',
 
 
 ]
