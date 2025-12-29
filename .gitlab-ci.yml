@@ -292,14 +292,14 @@ deploy:production:docker-transfer:
         echo "🧹 Nettoyage des anciennes images (conservation des 2 dernières + latest)..."
 
         # Backend - garder les 2 dernières + latest
-        docker images $BACKEND_IMAGE \
+        docker images vmi2733911.contaboserver.net/instagram-scraping-scoring-backend \
           --format "{{.Repository}}:{{.Tag}}" | \
           grep -v ":latest" | \
           tail -n +3 | \
           xargs -r docker rmi -f || true
 
         # Frontend - garder les 2 dernières + latest
-        docker images $FRONTEND_IMAGE \
+        docker images vmi2733911.contaboserver.net/instagram-scraping-scoring-frontend \
           --format "{{.Repository}}:{{.Tag}}" | \
           grep -v ":latest" | \
           tail -n +3 | \
@@ -333,10 +333,10 @@ deploy:production:docker-transfer:
         echo ""
         echo "📋 Images restantes:"
         echo "=== Backend ==="
-        docker images $BACKEND_IMAGE
+        docker images vmi2733911.contaboserver.net/instagram-scraping-scoring-backend
         echo ""
         echo "=== Frontend ==="
-        docker images $FRONTEND_IMAGE
+        docker images vmi2733911.contaboserver.net/instagram-scraping-scoring-frontend
 
         echo ""
         echo "📝 Logs récents:"
