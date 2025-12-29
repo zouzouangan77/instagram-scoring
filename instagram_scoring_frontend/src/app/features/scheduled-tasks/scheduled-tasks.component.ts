@@ -410,7 +410,7 @@ import { ExecutionHistory, ScheduleConfig, ScheduleCreateRequest, ScheduleUpdate
                               @if (exec.status === 'SUCCESS' && exec.result_summary?.filename) {
                                 <button 
                                   class="btn-download-small" 
-                                  (click)="downloadExecution(exec)"
+                                  (click)="downloadExecutionViaHttp(exec)"
                                   [disabled]="downloadingTask() === exec.task_id">
                                   @if (downloadingTask() === exec.task_id) {
                                     <svg class="spinner-small" viewBox="0 0 24 24">
@@ -1044,7 +1044,7 @@ export class ScheduledTasksComponent implements OnInit, OnDestroy {
       // ✅ AJOUT : Attendre 500ms que l'historique soit écrit dans Redis
       setTimeout(() => {
         this.loadHistory(schedule.schedule_id);
-      }, 500);
+      }, 2000);
     }
   }
 
@@ -1151,7 +1151,7 @@ export class ScheduledTasksComponent implements OnInit, OnDestroy {
  * Alternative si window.open ne fonctionne pas
  */
   downloadExecutionViaHttp(execution: ExecutionHistory) {
-    console.log(`📥 Téléchargement HTTP:`, execution);
+   console.log(`📥 Téléchargement sécurisé:`, execution);
     
     this.downloadingTask.set(execution.task_id);
     
@@ -1164,36 +1164,43 @@ export class ScheduledTasksComponent implements OnInit, OnDestroy {
       return;
     }
     
-    // Utiliser HttpClient pour télécharger
-    const url = this.schedulerService.getOutputFileUrl(filename);
+    console.log(`📂 Téléchargement de: ${filename}`);
     
-    this.schedulerService['http'].get(url, {
-      responseType: 'blob',
-      observe: 'response'
-    }).subscribe({
-      next: (response) => {
-        console.log('✅ Réponse reçue:', response.headers);
+    // ✅ Utiliser le service qui inclut automatiquement le token JWT via l'intercepteur
+    this.schedulerService.downloadOutputFile(filename).subscribe({
+      next: (blob) => {
+        console.log(`✅ Fichier reçu: ${blob.size} bytes`);
         
-        // Créer un blob et déclencher le téléchargement
-        const blob = response.body;
-        if (blob) {
-          const blobUrl = URL.createObjectURL(blob);
-          const a = document.createElement('a');
-          a.href = blobUrl;
-          a.download = filename;
-          document.body.appendChild(a);
-          a.click();
+        // Créer un blob URL et déclencher le téléchargement
+        const blobUrl = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = blobUrl;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        
+        // Nettoyage après un court délai
+        setTimeout(() => {
           document.body.removeChild(a);
           URL.revokeObjectURL(blobUrl);
-          
-          console.log('✅ Téléchargement terminé');
-        }
+        }, 100);
         
+        console.log('✅ Téléchargement terminé');
         this.downloadingTask.set(null);
       },
       error: (err) => {
-        console.error('❌ Erreur téléchargement HTTP:', err);
-        alert(`Erreur de téléchargement: ${err.status} ${err.statusText}`);
+        console.error('❌ Erreur téléchargement:', err);
+        
+        if (err.status === 401) {
+          alert('Session expirée. Veuillez vous reconnecter.');
+        } else if (err.status === 404) {
+          alert(`Fichier introuvable: ${filename}`);
+        } else if (err.status === 403) {
+          alert('Accès refusé. Vérifiez vos permissions.');
+        } else {
+          alert(`Erreur de téléchargement: ${err.status} ${err.statusText || 'Erreur inconnue'}`);
+        }
+        
         this.downloadingTask.set(null);
       }
     });

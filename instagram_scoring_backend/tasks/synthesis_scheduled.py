@@ -705,27 +705,29 @@ def update_execution_history(
     error: str = None
 ):
     """
-    Met à jour l'historique d'exécution dans Redis.
-    
-    Cette fonction CHARGE l'historique existant et le met à jour,
-    au lieu de créer un nouvel historique.
+    ✅ CORRECTION FINALE : Met à jour l'historique avec clé correcte
     """
     try:
         from src.utils.cache_manager import get_cache_manager
         cache = get_cache_manager()
         
-        history_key = f"scoring_cache:history:{schedule_id}:{execution_id}"
+        # ✅ Clé SANS "scoring_cache:" (ajouté automatiquement par CacheManager)
+        key = f"history:{schedule_id}:{execution_id}"
+        
+        logger.info(f"🔍 Chargement historique : scoring_cache:{key}")
         
         # Charger l'historique existant
-        existing = cache.get(history_key)
+        existing = cache.get(key)
         
         if not existing:
-            logger.warning(f"⚠️ Historique introuvable: {history_key}, création...")
+            logger.warning(f"⚠️ Historique introuvable: {key}, création...")
             existing = {
                 "execution_id": execution_id,
                 "schedule_id": schedule_id,
                 "started_at": started_at.isoformat()
             }
+        else:
+            logger.info(f"✅ Historique existant chargé: {existing.get('status', 'UNKNOWN')}")
         
         # Mettre à jour avec les nouvelles infos
         existing.update({
@@ -737,9 +739,25 @@ def update_execution_history(
         })
         
         # Sauvegarder (30 jours TTL)
-        cache.set(history_key, existing, ttl=86400 * 30)
+        success = cache.set(key, existing, ttl=86400 * 30)
         
-        logger.info(f"✅ Historique mis à jour: {history_key} (status={status})")
+        if success:
+            logger.info(f"✅ Historique mis à jour: scoring_cache:{key} (status={status})")
+        else:
+            logger.error(f"❌ Échec sauvegarde historique: {key}")
+        
+        # ✅ LOG DÉTAILLÉ du result_summary
+        if result_summary:
+            logger.info(f"   📊 result_summary: {result_summary}")
+            filename = result_summary.get('filename', 'N/A')
+            logger.info(f"   📂 filename: {filename}")
+        
+        # ✅ VÉRIFICATION : Relire immédiatement pour confirmer
+        verification = cache.get(key)
+        if verification:
+            logger.info(f"✅ Vérification OK: clé existe et contient status={verification.get('status')}")
+        else:
+            logger.error(f"❌ PROBLÈME : Clé non trouvée après sauvegarde!")
         
     except Exception as e:
         logger.error(f"❌ Erreur MAJ historique: {e}", exc_info=True)

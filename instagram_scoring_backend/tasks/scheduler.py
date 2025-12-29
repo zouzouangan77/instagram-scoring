@@ -1,12 +1,11 @@
 """
-Orchestrateur de planifications - VERSION CORRIGÉE
+Orchestrateur de planifications - VERSION CORRIGÉE avec CacheManager
 """
 from tasks.celery_scoring_manager import celery_scoring_manager
 from celery import Task
 import logging
 from datetime import datetime, timedelta, timezone
 import uuid
-import json
 
 logger = logging.getLogger(__name__)
 
@@ -19,7 +18,6 @@ logger = logging.getLogger(__name__)
 def check_and_run_scheduled_tasks(self: Task):
     """
     Vérifie toutes les planifications et lance celles dont l'heure est venue.
-    Exécuté toutes les 60 secondes par Celery Beat.
     """
     try:
         from src.utils.cache_manager import get_cache_manager
@@ -28,7 +26,8 @@ def check_and_run_scheduled_tasks(self: Task):
         now = datetime.now(timezone.utc)
         logger.info(f"🕐 Vérification planifications: {now.isoformat()}")
         
-        schedule_ids = cache.redis_client.smembers("scoring_cache:schedules:all")
+        # ✅ CORRECTION : Utiliser cache.smembers() au lieu de redis_client direct
+        schedule_ids = cache.smembers("schedules:all")
         
         if not schedule_ids:
             logger.debug("⚠️ Aucune planification active")
@@ -39,21 +38,15 @@ def check_and_run_scheduled_tasks(self: Task):
         
         for schedule_id in schedule_ids:
             try:
-                if isinstance(schedule_id, bytes):
-                    schedule_id = schedule_id.decode('utf-8')
+                # ✅ Plus besoin de decode, cache.smembers() le fait déjà
                 
-                # Charger la planification
-                key = f"scoring_cache:schedule:{schedule_id}"
-                data_str = cache.redis_client.get(key)
+                # ✅ CORRECTION : Utiliser cache.get() au lieu de redis_client.get()
+                data = cache.get(f"schedule:{schedule_id}")
 
-                if not data_str:
+                if not data:
                     logger.warning(f"⚠️ {schedule_id} introuvable")
                     continue
 
-                if isinstance(data_str, bytes):
-                    data_str = data_str.decode('utf-8')
-
-                data = json.loads(data_str)
                 schedule_name = data.get('name', schedule_id)
                 
                 # Vérifier si actif
@@ -89,13 +82,13 @@ def check_and_run_scheduled_tasks(self: Task):
                     
                     logger.info(f"🚀 EXÉCUTION: {schedule_name} (écart: {time_diff:.0f}s)")
                     
-                    # ✅ CORRECTION : Créer execution_id AVANT de lancer la tâche
+                    # Créer execution_id
                     execution_id = str(uuid.uuid4())
                     
-                    # ✅ Sauvegarder historique initial
+                    # Sauvegarder historique initial
                     save_execution_history(schedule_id, data, execution_id, cache)
                     
-                    # ✅ Lancer la tâche EN PASSANT execution_id
+                    # Lancer la tâche
                     task_result = execute_scheduled_task(data, execution_id)
                     
                     if task_result:
@@ -103,7 +96,6 @@ def check_and_run_scheduled_tasks(self: Task):
                         update_schedule_after_execution(schedule_id, data, cache)
                     else:
                         logger.error(f"❌ Échec: {schedule_name}")
-                        # Marquer l'historique comme échoué
                         update_execution_history_failure(schedule_id, execution_id, "Échec lancement tâche", cache)
                 
             except Exception as e:
@@ -121,13 +113,6 @@ def check_and_run_scheduled_tasks(self: Task):
 def execute_scheduled_task(schedule_data: dict, execution_id: str) -> dict:
     """
     Lance la tâche planifiée selon son type.
-    
-    ✅ CORRECTION : Passe execution_id à la tâche Celery
-    
-    Types supportés:
-    - massive-batch: Traitement par vagues pour millions d'utilisateurs
-    - batch-from-db: Batch standard depuis DB
-    - batch-synthesis: Batch avec IDs fournis
     """
     try:
         task_type = schedule_data.get('task_type')
@@ -137,14 +122,14 @@ def execute_scheduled_task(schedule_data: dict, execution_id: str) -> dict:
         
         logger.info(f"🎯 Lancement: type={task_type}, ville={target_city}, exec_id={execution_id}")
         
-        # 🌊 NOUVEAU - Traitement massif par vagues
+        # Traitement massif par vagues
         if task_type == 'massive-batch':
             from tasks.synthesis_scheduled import generate_massive_batch_with_progress
             
             task = generate_massive_batch_with_progress.delay(
                 target_city=target_city,
                 schedule_id=schedule_id,
-                execution_id=execution_id,  # ✅ PASSER execution_id
+                execution_id=execution_id,
                 schedule_name=schedule_name,
                 max_users=schedule_data.get('max_users'),
                 wave_size=schedule_data.get('wave_size', 1000)
@@ -162,7 +147,7 @@ def execute_scheduled_task(schedule_data: dict, execution_id: str) -> dict:
                 offset=schedule_data.get('offset', 0),
                 target_city=target_city,
                 schedule_id=schedule_id,
-                execution_id=execution_id,  # ✅ PASSER execution_id
+                execution_id=execution_id,
                 batch_size=schedule_data.get('batch_size', 50),
                 schedule_name=schedule_name
             )
@@ -184,7 +169,7 @@ def execute_scheduled_task(schedule_data: dict, execution_id: str) -> dict:
                 user_ids=user_ids,
                 target_city=target_city,
                 schedule_id=schedule_id,
-                execution_id=execution_id,  # ✅ PASSER execution_id
+                execution_id=execution_id,
                 schedule_name=schedule_name
             )
             
@@ -202,16 +187,14 @@ def execute_scheduled_task(schedule_data: dict, execution_id: str) -> dict:
 
 def save_execution_history(schedule_id: str, schedule_data: dict, execution_id: str, cache):
     """
-    ✅ CORRECTION : Signature modifiée pour recevoir execution_id
-    
-    Enregistre l'exécution dans l'historique (TTL 30 jours).
+    ✅ CORRECTION : Enregistre avec CacheManager
     """
     try:
         history_entry = {
             'execution_id': execution_id,
             'schedule_id': schedule_id,
             'schedule_name': schedule_data.get('name'),
-            'task_id': None,  # Sera rempli par la tâche Celery
+            'task_id': None,
             'task_type': schedule_data.get('task_type'),
             'status': 'STARTED',
             'started_at': datetime.now(timezone.utc).isoformat(),
@@ -220,21 +203,22 @@ def save_execution_history(schedule_id: str, schedule_data: dict, execution_id: 
             'error': None
         }
         
-        key = f"scoring_cache:history:{schedule_id}:{execution_id}"
+        # ✅ Clé SANS "scoring_cache:" (ajouté automatiquement)
+        key = f"history:{schedule_id}:{execution_id}"
         cache.set(key, history_entry, ttl=30 * 24 * 3600)
         
-        logger.info(f"✅ Historique initial sauvegardé: {key}")
+        logger.info(f"✅ Historique initial sauvegardé: scoring_cache:{key}")
         
     except Exception as e:
-        logger.error(f"❌ Erreur historique: {e}")
+        logger.error(f"❌ Erreur historique: {e}", exc_info=True)
 
 
 def update_execution_history_failure(schedule_id: str, execution_id: str, error_msg: str, cache):
     """
-    ✅ NOUVEAU : Met à jour l'historique en cas d'échec au lancement
+    ✅ CORRECTION : Met à jour avec CacheManager
     """
     try:
-        key = f"scoring_cache:history:{schedule_id}:{execution_id}"
+        key = f"history:{schedule_id}:{execution_id}"
         existing = cache.get(key)
         
         if existing:
@@ -243,18 +227,15 @@ def update_execution_history_failure(schedule_id: str, execution_id: str, error_
             existing['error'] = error_msg
             
             cache.set(key, existing, ttl=30 * 24 * 3600)
-            logger.info(f"✅ Historique échec mis à jour: {key}")
+            logger.info(f"✅ Historique échec mis à jour: scoring_cache:{key}")
         
     except Exception as e:
-        logger.error(f"❌ Erreur MAJ historique échec: {e}")
+        logger.error(f"❌ Erreur MAJ historique échec: {e}", exc_info=True)
 
 
 def update_schedule_after_execution(schedule_id: str, schedule_data: dict, cache):
     """
-    Met à jour next_run après exécution.
-    
-    Pour 'once': désactive la planification
-    Pour les autres: calcule le prochain run
+    ✅ CORRECTION : Met à jour avec CacheManager
     """
     try:
         now = datetime.now(timezone.utc)
@@ -297,9 +278,9 @@ def update_schedule_after_execution(schedule_id: str, schedule_data: dict, cache
                     next_run = now.replace(month=now.month + 1, day=1, hour=hour, minute=minute, second=0, microsecond=0)
                 schedule_data['next_run'] = next_run.isoformat()
         
-        # Sauvegarder
-        key = f"scoring_cache:schedule:{schedule_id}"
-        cache.redis_client.set(key, json.dumps(schedule_data))
+        # ✅ Sauvegarder avec CacheManager (pas JSON direct)
+        key = f"schedule:{schedule_id}"
+        cache.set(key, schedule_data)
         
         logger.info(f"✅ Mise à jour: next_run={schedule_data.get('next_run')}")
         

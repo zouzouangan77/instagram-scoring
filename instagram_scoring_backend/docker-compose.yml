@@ -129,6 +129,7 @@ services:
       - ./tasks:/app/tasks:ro
       - ./api:/app/api:ro
       - ./configs:/app/configs:ro
+      - ./scheduled_outputs:/app/scheduled_outputs
     depends_on:
       postgres:
         condition: service_healthy
@@ -174,6 +175,7 @@ services:
       - ./tasks:/app/tasks:ro
       - ./api:/app/api:ro
       - ./configs:/app/configs:ro
+      - ./scheduled_outputs:/app/scheduled_outputs
     depends_on:
       postgres:
         condition: service_healthy
@@ -220,6 +222,7 @@ services:
       - ./tasks:/app/tasks:ro
       - ./api:/app/api:ro
       - ./configs:/app/configs:ro
+      - ./scheduled_outputs:/app/scheduled_outputs
     depends_on:
       postgres:
         condition: service_healthy
@@ -252,6 +255,7 @@ services:
       - "${FLOWER_PORT:-5555}:5555"
     volumes:
       - ./tasks:/app/tasks:ro
+      - ./scheduled_outputs:/app/scheduled_outputs
     depends_on:
       redis:
         condition: service_healthy

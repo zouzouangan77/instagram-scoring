@@ -266,20 +266,13 @@ async def toggle_schedule(schedule_id: str):
 
 
 @router.get("/scheduled-tasks/{schedule_id}/history", 
-            response_model=List[ExecutionHistory],
-            summary="Historique d'une planification")
+            response_model=List[ExecutionHistory])
 async def get_schedule_history(
     schedule_id: str,
-    limit: int = Query(10, ge=1, le=100, description="Nombre max de résultats")
+    limit: int = Query(10, ge=1, le=100)
 ):
     """
-    Récupère l'historique des exécutions d'une planification.
-    
-    ⚠️ IMPORTANT : L'historique est stocké dans Redis avec le pattern :
-       scoring_cache:history:{schedule_id}:{execution_id}
-    
-    Si aucune entrée n'est trouvée, vérifiez que la tâche Celery 
-    sauvegarde bien l'historique après chaque exécution.
+    ✅ CORRECTION FINALE : Scan avec CacheManager.keys()
     """
     try:
         from src.utils.cache_manager import get_cache_manager
@@ -287,73 +280,54 @@ async def get_schedule_history(
         
         logger.info(f"🔍 Recherche historique pour schedule_id={schedule_id}")
         
-        # Pattern pour trouver les historiques
-        pattern = f"scoring_cache:history:{schedule_id}:*"
+        # ✅ Utiliser cache.keys() qui gère le préfixe automatiquement
+        pattern = f"history:{schedule_id}:*"
+        history_keys = cache.keys(pattern)
         
-        # Scanner Redis avec logs détaillés
-        history_keys = []
-        cursor = 0
-        scan_count = 0
+        logger.info(f"✅ Scan terminé : {len(history_keys)} clés trouvées")
         
-        while True:
-            cursor, keys = cache.redis_client.scan(cursor, match=pattern, count=100)
-            history_keys.extend(keys)
-            scan_count += 1
-            
-            logger.debug(f"📊 Scan #{scan_count}: {len(keys)} clés trouvées (cursor={cursor})")
-            
-            if cursor == 0:
-                break
-        
-        logger.info(f"✅ Scan Redis terminé : {len(history_keys)} clés trouvées")
-        
-        # Si aucune clé trouvée, essayer un pattern alternatif
+        # Si aucune clé, déboguer
         if len(history_keys) == 0:
-            logger.warning(f"⚠️ Aucune clé trouvée avec pattern : {pattern}")
+            logger.warning(f"⚠️ Aucune clé avec pattern: {pattern}")
             
-            # Essayer de lister quelques clés pour déboguer
-            all_keys_sample = cache.redis_client.keys("scoring_cache:history:*")[:10]
-            if all_keys_sample:
-                logger.info(f"📋 Exemples de clés existantes : {[k.decode() for k in all_keys_sample[:5]]}")
-            else:
-                logger.warning("❌ Aucune clé d'historique trouvée dans Redis")
+            # Lister toutes les clés d'historique
+            all_history = cache.keys("history:*")
+            logger.info(f"📋 Total clés d'historique: {len(all_history)}")
+            
+            if all_history:
+                samples = all_history[:5]
+                logger.info(f"   Exemples: {samples}")
         
         # Charger les entrées
         history_entries = []
-        failed_count = 0
         
         for key in history_keys:
             try:
-                key_str = key.decode('utf-8') if isinstance(key, bytes) else key
-                entry_data = cache.get(key_str)
+                # ✅ Utiliser cache.get() directement (pas besoin de retirer le préfixe)
+                entry_data = cache.get(key)
                 
                 if entry_data:
-                    # Créer l'objet ExecutionHistory
                     entry = ExecutionHistory(**entry_data)
                     history_entries.append(entry)
-                    logger.debug(f"✅ Entrée chargée : {entry.execution_id} ({entry.status})")
+                    
+                    # Log détaillé
+                    filename = entry.result_summary.get('filename') if entry.result_summary else 'N/A'
+                    logger.debug(f"✅ {entry.execution_id}: {entry.status} | filename={filename}")
                 else:
-                    logger.warning(f"⚠️ Clé vide : {key_str}")
-                    failed_count += 1
+                    logger.warning(f"⚠️ Clé vide : {key}")
                     
             except Exception as e:
-                logger.error(f"❌ Erreur chargement clé {key}: {e}")
-                failed_count += 1
-        
-        if failed_count > 0:
-            logger.warning(f"⚠️ {failed_count} entrées n'ont pas pu être chargées")
+                logger.error(f"❌ Erreur chargement {key}: {e}")
         
         # Trier par date (plus récent d'abord)
         history_entries.sort(key=lambda x: x.started_at, reverse=True)
-        
-        # Limiter
         history_entries = history_entries[:limit]
         
-        logger.info(f"📜 {len(history_entries)} entrées d'historique retournées (limit={limit})")
+        logger.info(f"📜 {len(history_entries)} entrées retournées")
         
-        # Log détaillé des résultats
+        # Log des résultats
         if history_entries:
-            for entry in history_entries[:3]:  # Afficher les 3 premiers
+            for entry in history_entries[:3]:
                 result_summary = entry.result_summary or {}
                 filename = result_summary.get('filename', 'N/A')
                 logger.debug(f"  - {entry.execution_id}: {entry.status} | filename={filename}")
@@ -361,7 +335,7 @@ async def get_schedule_history(
         return history_entries
         
     except Exception as e:
-        logger.error(f"❌ Erreur historique pour {schedule_id}: {e}", exc_info=True)
+        logger.error(f"❌ Erreur: {e}", exc_info=True)
         raise HTTPException(500, str(e))
 
 

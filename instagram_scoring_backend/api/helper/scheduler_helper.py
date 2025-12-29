@@ -13,100 +13,68 @@ logger = logging.getLogger(__name__)
 
 def calculate_next_run(config: ScheduleConfig) -> Optional[str]:
     """
-    Calcule la prochaine date d'exécution EN UTC.
-    
-    CRITIQUE : Toujours utiliser UTC pour éviter les problèmes de timezone.
+    Calcule la prochaine exécution selon le type de planification.
     """
     try:
-        # ✅ TOUJOURS utiliser UTC
         now = datetime.now(timezone.utc)
         
+        # Parser l'heure (HH:MM)
         time_parts = config.schedule_time.split(':')
         hour, minute = int(time_parts[0]), int(time_parts[1])
         
+        # Type 'once' : Date spécifique
         if config.schedule_type == 'once':
             if not config.schedule_date:
+                logger.error("❌ schedule_date requis pour type 'once'")
                 return None
             
-            # Parser la date et ajouter l'heure
-            target_date = datetime.fromisoformat(config.schedule_date)
-            
-            # ✅ Créer en UTC
-            next_run = target_date.replace(
-                hour=hour, 
-                minute=minute, 
-                second=0, 
-                microsecond=0,
-                tzinfo=timezone.utc
-            )
+            # Combiner date + heure en UTC
+            next_run = datetime.fromisoformat(f"{config.schedule_date}T{config.schedule_time}:00")
+            next_run = next_run.replace(tzinfo=timezone.utc)
             
             if next_run <= now:
+                logger.warning(f"⚠️ Date passée: {next_run}")
                 return None
             
             return next_run.isoformat()
         
+        # Type 'daily' : Tous les jours à l'heure spécifiée
         elif config.schedule_type == 'daily':
-            # ✅ Créer en UTC
-            next_run = now.replace(
-                hour=hour, 
-                minute=minute, 
-                second=0, 
-                microsecond=0
-            )
+            next_run = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
             
             if next_run <= now:
                 next_run += timedelta(days=1)
             
             return next_run.isoformat()
         
+        # Type 'weekly' : Jours spécifiques de la semaine
         elif config.schedule_type == 'weekly':
             if not config.schedule_days:
+                logger.error("❌ schedule_days requis pour type 'weekly'")
                 return None
             
-            # Chercher le prochain jour dans les 8 prochains jours
-            for i in range(8):
+            # Chercher le prochain jour correspondant
+            for i in range(1, 8):
                 check_date = now + timedelta(days=i)
-                check_weekday = check_date.weekday()
-                
-                if check_weekday in config.schedule_days:
-                    # ✅ Créer en UTC
-                    next_run = check_date.replace(
-                        hour=hour, 
-                        minute=minute, 
-                        second=0, 
-                        microsecond=0
-                    )
-                    
-                    if next_run > now:
-                        return next_run.isoformat()
+                if check_date.weekday() in config.schedule_days:
+                    next_run = check_date.replace(hour=hour, minute=minute, second=0, microsecond=0)
+                    return next_run.isoformat()
             
+            logger.error("❌ Aucun jour valide trouvé pour weekly")
             return None
         
+        # Type 'monthly' : Le 1er du mois à l'heure spécifiée
         elif config.schedule_type == 'monthly':
-            # ✅ Créer en UTC
             if now.month == 12:
-                next_run = now.replace(
-                    year=now.year + 1, 
-                    month=1, 
-                    day=1, 
-                    hour=hour, 
-                    minute=minute, 
-                    second=0, 
-                    microsecond=0
-                )
+                next_run = now.replace(year=now.year + 1, month=1, day=1, hour=hour, minute=minute, second=0, microsecond=0)
             else:
-                next_run = now.replace(
-                    month=now.month + 1, 
-                    day=1, 
-                    hour=hour, 
-                    minute=minute, 
-                    second=0, 
-                    microsecond=0
-                )
+                next_run = now.replace(month=now.month + 1, day=1, hour=hour, minute=minute, second=0, microsecond=0)
             
             return next_run.isoformat()
         
-        return None
+        else:
+            logger.error(f"❌ Type de planification inconnu: {config.schedule_type}")
+            return None
         
     except Exception as e:
         logger.error(f"❌ Erreur calcul next_run: {e}", exc_info=True)
@@ -114,101 +82,112 @@ def calculate_next_run(config: ScheduleConfig) -> Optional[str]:
 
 
 async def save_schedule(config: ScheduleConfig) -> bool:
-    """Sauvegarde une planification dans Redis EN JSON."""
+    """
+    ✅ CORRECTION : Sauvegarde avec CacheManager (pickle)
+    """
     try:
         from src.utils.cache_manager import get_cache_manager
         cache = get_cache_manager()
         
-        # Convertir en dict puis JSON
-        schedule_dict = config.dict()
-        schedule_json = json.dumps(schedule_dict)
+        # Convertir en dict
+        config_dict = config.model_dump()
         
         # Sauvegarder la planification
-        key = f"scoring_cache:schedule:{config.schedule_id}"
-        cache.redis_client.set(key, schedule_json)
+        key = f"schedule:{config.schedule_id}"
+        success = cache.set(key, config_dict)
         
-        # Ajouter à l'index global
-        cache.redis_client.sadd("scoring_cache:schedules:all", config.schedule_id)
+        if not success:
+            logger.error(f"❌ Échec sauvegarde planification: {config.name}")
+            return False
+        
+        # Ajouter à la liste des planifications actives
+        cache.sadd("schedules:all", config.schedule_id)
         
         logger.info(f"✅ Planification sauvegardée: {config.name} (next_run: {config.next_run})")
-        
         return True
         
     except Exception as e:
-        logger.error(f"❌ Erreur sauvegarde: {e}", exc_info=True)
+        logger.error(f"❌ Erreur sauvegarde planification: {e}", exc_info=True)
         return False
 
 
 async def load_schedule(schedule_id: str) -> Optional[ScheduleConfig]:
-    """Charge une planification depuis Redis EN JSON."""
+    """
+    ✅ CORRECTION : Chargement avec CacheManager
+    """
     try:
         from src.utils.cache_manager import get_cache_manager
         cache = get_cache_manager()
         
-        key = f"scoring_cache:schedule:{schedule_id}"
-        data_str = cache.redis_client.get(key)
+        key = f"schedule:{schedule_id}"
+        data = cache.get(key)
         
-        if not data_str:
-            logger.warning(f"⚠️ Planification {schedule_id} introuvable")
+        if not data:
+            logger.warning(f"⚠️ Planification introuvable: {schedule_id}")
             return None
         
-        # Decoder si bytes
-        if isinstance(data_str, bytes):
-            data_str = data_str.decode('utf-8')
-        
-        # Parser JSON
-        data = json.loads(data_str)
-        
-        return ScheduleConfig(**data)
+        # Convertir en objet ScheduleConfig
+        config = ScheduleConfig(**data)
+        return config
         
     except Exception as e:
-        logger.error(f"❌ Erreur chargement {schedule_id}: {e}", exc_info=True)
+        logger.error(f"❌ Erreur chargement planification {schedule_id}: {e}", exc_info=True)
         return None
 
 
 async def load_all_schedules() -> List[ScheduleConfig]:
-    """Charge toutes les planifications."""
+    """
+    ✅ CORRECTION : Chargement de toutes les planifications
+    """
     try:
         from src.utils.cache_manager import get_cache_manager
         cache = get_cache_manager()
         
-        schedule_ids = cache.redis_client.smembers("scoring_cache:schedules:all")
+        # Récupérer tous les IDs
+        schedule_ids = cache.smembers("schedules:all")
         
         if not schedule_ids:
-            logger.warning("⚠️ Aucun ID dans l'index Redis")
+            logger.info("📋 Aucune planification trouvée")
             return []
         
         schedules = []
         
         for schedule_id in schedule_ids:
-            if isinstance(schedule_id, bytes):
-                schedule_id = schedule_id.decode('utf-8')
-            
-            schedule = await load_schedule(schedule_id)
-            if schedule:
-                schedules.append(schedule)
+            config = await load_schedule(schedule_id)
+            if config:
+                schedules.append(config)
         
         logger.info(f"✅ {len(schedules)} planifications chargées")
         return schedules
         
     except Exception as e:
-        logger.error(f"❌ Erreur chargement all: {e}", exc_info=True)
+        logger.error(f"❌ Erreur chargement planifications: {e}", exc_info=True)
         return []
 
 
 async def delete_schedule_data(schedule_id: str) -> bool:
-    """Supprime une planification de Redis."""
+    """
+    ✅ CORRECTION : Suppression avec CacheManager
+    """
     try:
         from src.utils.cache_manager import get_cache_manager
         cache = get_cache_manager()
         
-        key = f"scoring_cache:schedule:{schedule_id}"
-        cache.redis_client.delete(key)
-        cache.redis_client.srem("scoring_cache:schedules:all", schedule_id)
+        # Supprimer la planification
+        key = f"schedule:{schedule_id}"
+        cache.delete(key)
+        
+        # Retirer de la liste active
+        cache.srem("schedules:all", schedule_id)
+        
+        # Supprimer l'historique (optionnel)
+        history_keys = cache.keys(f"history:{schedule_id}:*")
+        for history_key in history_keys:
+            cache.delete(history_key)
         
         logger.info(f"✅ Planification supprimée: {schedule_id}")
         return True
         
     except Exception as e:
-        logger.error(f"❌ Erreur suppression: {e}", exc_info=True)
+        logger.error(f"❌ Erreur suppression planification: {e}", exc_info=True)
         return False

@@ -95,9 +95,28 @@ export class SchedulerService extends ApiBaseService {
     return this.get('/scheduled-tasks/outputs');
   }
   /**
-   * ✅ NOUVEAU : Télécharger un fichier généré
+   * ✅ NOUVEAU : Télécharger un fichier Excel de manière sécurisée
+   * Le token JWT sera automatiquement ajouté par l'intercepteur
+   * 
+   * @param filename - Nom du fichier Excel (ex: "test_1_rouen_20251229_120112.xlsx")
+   * @returns Observable<Blob> - Fichier binaire
+   */
+  downloadOutputFile(filename: string): Observable<Blob> {
+    // Utiliser l'URL complète
+    const url = `${this.baseUrl}/scheduled-tasks/outputs/${filename}`;
+    
+    // Faire une requête GET avec responseType: 'blob'
+    return this.http.get(url, {
+      responseType: 'blob'
+    });
+  }
+
+  /**
+   * Obtenir l'URL complète d'un fichier (pour affichage uniquement)
+   * ⚠️ Ne pas utiliser pour télécharger, utiliser downloadOutputFile() à la place
+   * 
    * @param filename - Nom du fichier Excel
-   * @returns URL de téléchargement
+   * @returns URL complète
    */
   getOutputFileUrl(filename: string): string {
     return `${this.baseUrl}/scheduled-tasks/outputs/${filename}`;
