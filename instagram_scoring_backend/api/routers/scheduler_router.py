@@ -265,36 +265,83 @@ async def toggle_schedule(schedule_id: str):
         raise HTTPException(500, str(e))
 
 
-@router.get("/scheduled-tasks/{schedule_id}/history", response_model=List[ExecutionHistory],
+@router.get("/scheduled-tasks/{schedule_id}/history", 
+            response_model=List[ExecutionHistory],
             summary="Historique d'une planification")
 async def get_schedule_history(
     schedule_id: str,
     limit: int = Query(10, ge=1, le=100, description="Nombre max de résultats")
 ):
-    """Récupère l'historique des exécutions d'une planification."""
+    """
+    Récupère l'historique des exécutions d'une planification.
+    
+    ⚠️ IMPORTANT : L'historique est stocké dans Redis avec le pattern :
+       scoring_cache:history:{schedule_id}:{execution_id}
+    
+    Si aucune entrée n'est trouvée, vérifiez que la tâche Celery 
+    sauvegarde bien l'historique après chaque exécution.
+    """
     try:
         from src.utils.cache_manager import get_cache_manager
         cache = get_cache_manager()
         
+        logger.info(f"🔍 Recherche historique pour schedule_id={schedule_id}")
+        
         # Pattern pour trouver les historiques
         pattern = f"scoring_cache:history:{schedule_id}:*"
         
-        # Scanner Redis
+        # Scanner Redis avec logs détaillés
         history_keys = []
         cursor = 0
+        scan_count = 0
+        
         while True:
             cursor, keys = cache.redis_client.scan(cursor, match=pattern, count=100)
             history_keys.extend(keys)
+            scan_count += 1
+            
+            logger.debug(f"📊 Scan #{scan_count}: {len(keys)} clés trouvées (cursor={cursor})")
+            
             if cursor == 0:
                 break
         
+        logger.info(f"✅ Scan Redis terminé : {len(history_keys)} clés trouvées")
+        
+        # Si aucune clé trouvée, essayer un pattern alternatif
+        if len(history_keys) == 0:
+            logger.warning(f"⚠️ Aucune clé trouvée avec pattern : {pattern}")
+            
+            # Essayer de lister quelques clés pour déboguer
+            all_keys_sample = cache.redis_client.keys("scoring_cache:history:*")[:10]
+            if all_keys_sample:
+                logger.info(f"📋 Exemples de clés existantes : {[k.decode() for k in all_keys_sample[:5]]}")
+            else:
+                logger.warning("❌ Aucune clé d'historique trouvée dans Redis")
+        
         # Charger les entrées
         history_entries = []
+        failed_count = 0
+        
         for key in history_keys:
-            key_str = key.decode('utf-8') if isinstance(key, bytes) else key
-            entry = cache.get(key_str)
-            if entry:
-                history_entries.append(ExecutionHistory(**entry))
+            try:
+                key_str = key.decode('utf-8') if isinstance(key, bytes) else key
+                entry_data = cache.get(key_str)
+                
+                if entry_data:
+                    # Créer l'objet ExecutionHistory
+                    entry = ExecutionHistory(**entry_data)
+                    history_entries.append(entry)
+                    logger.debug(f"✅ Entrée chargée : {entry.execution_id} ({entry.status})")
+                else:
+                    logger.warning(f"⚠️ Clé vide : {key_str}")
+                    failed_count += 1
+                    
+            except Exception as e:
+                logger.error(f"❌ Erreur chargement clé {key}: {e}")
+                failed_count += 1
+        
+        if failed_count > 0:
+            logger.warning(f"⚠️ {failed_count} entrées n'ont pas pu être chargées")
         
         # Trier par date (plus récent d'abord)
         history_entries.sort(key=lambda x: x.started_at, reverse=True)
@@ -302,11 +349,19 @@ async def get_schedule_history(
         # Limiter
         history_entries = history_entries[:limit]
         
-        logger.info(f"📜 {len(history_entries)} entrées d'historique récupérées")
+        logger.info(f"📜 {len(history_entries)} entrées d'historique retournées (limit={limit})")
+        
+        # Log détaillé des résultats
+        if history_entries:
+            for entry in history_entries[:3]:  # Afficher les 3 premiers
+                result_summary = entry.result_summary or {}
+                filename = result_summary.get('filename', 'N/A')
+                logger.debug(f"  - {entry.execution_id}: {entry.status} | filename={filename}")
+        
         return history_entries
         
     except Exception as e:
-        logger.error(f"❌ Erreur historique: {e}", exc_info=True)
+        logger.error(f"❌ Erreur historique pour {schedule_id}: {e}", exc_info=True)
         raise HTTPException(500, str(e))
 
 
@@ -317,7 +372,10 @@ async def list_scheduled_outputs():
     try:
         output_dir = Path("/app/scheduled_outputs")
         
+        logger.info(f"📋 Liste des fichiers dans : {output_dir}")
+        
         if not output_dir.exists():
+            logger.warning(f"⚠️ Dossier outputs n'existe pas : {output_dir}")
             return []
         
         files = []
@@ -334,7 +392,7 @@ async def list_scheduled_outputs():
                 'download_url': f"/api/instagram_scoring/scheduled-tasks/outputs/{file_path.name}"
             })
         
-        logger.info(f"📋 {len(files)} fichiers trouvés")
+        logger.info(f"✅ {len(files)} fichiers trouvés")
         return files
         
     except Exception as e:
@@ -345,20 +403,37 @@ async def list_scheduled_outputs():
 @router.get("/scheduled-tasks/outputs/{filename}",
             summary="Télécharger un fichier généré")
 async def download_scheduled_output(filename: str):
-    """Télécharge un fichier Excel généré automatiquement."""
+    """
+    Télécharge un fichier Excel généré automatiquement.
+    
+    SÉCURITÉ :
+    - Vérifie que le fichier est dans /app/scheduled_outputs
+    - Accepte uniquement les fichiers .xlsx
+    - Interdit les path traversal (../)
+    """
     try:
         output_dir = Path("/app/scheduled_outputs")
         file_path = output_dir / filename
         
+        logger.info(f"📥 Demande téléchargement : {filename}")
+        logger.debug(f"   Chemin complet : {file_path}")
+        
         # Sécurité : vérifier que le fichier est dans le bon dossier
         if not file_path.resolve().is_relative_to(output_dir.resolve()):
+            logger.error(f"🚫 Tentative d'accès hors dossier : {file_path}")
             raise HTTPException(403, "Accès interdit")
         
+        # Vérifier l'existence
         if not file_path.exists():
-            raise HTTPException(404, "Fichier introuvable")
+            logger.error(f"❌ Fichier introuvable : {file_path}")
+            raise HTTPException(404, f"Fichier introuvable : {filename}")
         
+        # Vérifier que c'est un fichier .xlsx
         if not file_path.is_file() or file_path.suffix != '.xlsx':
-            raise HTTPException(400, "Fichier invalide")
+            logger.error(f"❌ Fichier invalide (non .xlsx) : {file_path}")
+            raise HTTPException(400, "Fichier invalide (doit être .xlsx)")
+        
+        logger.info(f"✅ Téléchargement autorisé : {filename} ({file_path.stat().st_size} bytes)")
         
         return FileResponse(
             path=file_path,
@@ -369,5 +444,53 @@ async def download_scheduled_output(filename: str):
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"❌ Erreur téléchargement: {e}", exc_info=True)
+        logger.error(f"❌ Erreur téléchargement {filename}: {e}", exc_info=True)
+        raise HTTPException(500, str(e))
+    
+
+# ✅ Endpoint de debug pour vérifier Redis
+@router.get("/scheduled-tasks/debug/redis-keys",
+            summary="[DEBUG] Lister les clés Redis d'historique")
+async def debug_redis_keys(
+    pattern: str = Query("scoring_cache:history:*", description="Pattern de recherche")
+):
+    """
+    Endpoint de debug pour voir les clés Redis disponibles.
+    
+    ⚠️ À RETIRER EN PRODUCTION
+    """
+    try:
+        from src.utils.cache_manager import get_cache_manager
+        cache = get_cache_manager()
+        
+        # Scanner toutes les clés matchant le pattern
+        all_keys = []
+        cursor = 0
+        
+        while True:
+            cursor, keys = cache.redis_client.scan(cursor, match=pattern, count=1000)
+            all_keys.extend([k.decode('utf-8') if isinstance(k, bytes) else k for k in keys])
+            if cursor == 0:
+                break
+        
+        logger.info(f"🔍 Debug Redis : {len(all_keys)} clés trouvées pour pattern={pattern}")
+        
+        # Retourner les clés et un échantillon de données
+        samples = []
+        for key in all_keys[:5]:  # Limite à 5 exemples
+            data = cache.get(key)
+            samples.append({
+                'key': key,
+                'data': data
+            })
+        
+        return {
+            'pattern': pattern,
+            'total_keys': len(all_keys),
+            'keys': all_keys[:50],  # Limite à 50 clés
+            'samples': samples
+        }
+        
+    except Exception as e:
+        logger.error(f"❌ Erreur debug: {e}", exc_info=True)
         raise HTTPException(500, str(e))

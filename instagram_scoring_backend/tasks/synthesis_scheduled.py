@@ -155,26 +155,34 @@ def append_to_excel(output_path: Path, new_syntheses: List[Dict[str, Any]], targ
 def generate_massive_batch_with_progress(
     self: Task,
     target_city: str,
+    schedule_id: str,  # ✅ AJOUTÉ
     schedule_name: str = "massive_batch",
     max_users: int = None,
     wave_size: int = WAVE_SIZE
 ) -> Dict[str, Any]:
     """
-    🌊 Traitement massif par vagues avec progress bar.
+    🌊 Traitement massif par vagues avec progress bar et historique.
     
     Architecture:
     - Traite par vagues de `wave_size` utilisateurs
     - Sauvegarde incrémentale après chaque vague
     - Progress bar temps réel via self.update_state()
+    - Sauvegarde de l'historique d'exécution dans Redis
     - Peut traiter des millions d'utilisateurs
     """
+    from src.utils.cache_manager import get_cache_manager
+    from datetime import datetime, timezone
+    import uuid
+    
+    execution_id = str(uuid.uuid4())
+    started_at = datetime.now(timezone.utc)
+    
     try:
         # ✅ UTILISER TES SERVICES AU LIEU DE SQLALCHEMY
         from db_data.services.user_service import UserService
         from db_data.repositories.user_repository import UserRepository
         from db_data.loader.data_loader import InstagramDataLoader, LoaderConfig, DatabaseConfig
         from db_data.database import get_database_config
-        from src.utils.cache_manager import get_cache_manager
         
         # Setup services
         db_config_dict = get_database_config()
@@ -200,7 +208,39 @@ def generate_massive_batch_with_progress(
         logger.info(f"📊 Total utilisateurs: {total_users}")
         
         if total_users == 0:
-            return {'status': 'SUCCESS', 'message': 'Aucun utilisateur', 'total_users': 0}
+            completed_at = datetime.now(timezone.utc)
+            
+            # ✅ SAUVEGARDER DANS L'HISTORIQUE (même si 0 users)
+            cache = get_cache_manager()
+            
+            execution_history = {
+                "execution_id": execution_id,
+                "schedule_id": schedule_id,
+                "task_id": self.request.id,
+                "status": "SUCCESS",
+                "started_at": started_at.isoformat(),
+                "completed_at": completed_at.isoformat(),
+                "result_summary": {
+                    "filename": None,
+                    "total_users": 0,
+                    "processed": 0,
+                    "failed": 0,
+                    "total_waves": 0
+                },
+                "error": None
+            }
+            
+            history_key = f"scoring_cache:history:{schedule_id}:{execution_id}"
+            cache.set(history_key, execution_history, ttl=86400 * 30)
+            
+            logger.info(f"✅ Historique sauvegardé (0 users): {history_key}")
+            
+            return {
+                'status': 'SUCCESS',
+                'execution_id': execution_id,
+                'message': 'Aucun utilisateur',
+                'total_users': 0
+            }
         
         # Calculer nombre de vagues
         total_waves = (total_users + wave_size - 1) // wave_size
@@ -308,10 +348,40 @@ def generate_massive_batch_with_progress(
             )
         
         # Résultat final
+        completed_at = datetime.now(timezone.utc)
+        
         logger.info(f"✅ Traitement massif terminé: {processed_count} OK, {failed_count} KO")
+        
+        # ✅ SAUVEGARDER L'HISTORIQUE DANS REDIS
+        cache = get_cache_manager()
+        
+        execution_history = {
+            "execution_id": execution_id,
+            "schedule_id": schedule_id,
+            "task_id": self.request.id,
+            "status": "SUCCESS",
+            "started_at": started_at.isoformat(),
+            "completed_at": completed_at.isoformat(),
+            "result_summary": {
+                "filename": filename,
+                "output_file": str(output_path),
+                "total_users": total_users,
+                "processed": processed_count,
+                "failed": failed_count,
+                "total_waves": total_waves,
+                "timestamp": timestamp
+            },
+            "error": None
+        }
+        
+        history_key = f"scoring_cache:history:{schedule_id}:{execution_id}"
+        cache.set(history_key, execution_history, ttl=86400 * 30)  # 30 jours
+        
+        logger.info(f"✅ Historique massif sauvegardé: {history_key}")
         
         return {
             'status': 'SUCCESS',
+            'execution_id': execution_id,
             'output_file': str(output_path),
             'filename': filename,
             'total_users': total_users,
@@ -323,12 +393,34 @@ def generate_massive_batch_with_progress(
         
     except Exception as e:
         logger.error(f"❌ Erreur traitement massif: {e}", exc_info=True)
+        
+        completed_at = datetime.now(timezone.utc)
+        
+        # ✅ SAUVEGARDER L'ERREUR DANS L'HISTORIQUE
+        cache = get_cache_manager()
+        
+        execution_history = {
+            "execution_id": execution_id,
+            "schedule_id": schedule_id,
+            "task_id": self.request.id,
+            "status": "FAILURE",
+            "started_at": started_at.isoformat(),
+            "completed_at": completed_at.isoformat(),
+            "result_summary": None,
+            "error": str(e)
+        }
+        
+        history_key = f"scoring_cache:history:{schedule_id}:{execution_id}"
+        cache.set(history_key, execution_history, ttl=86400 * 30)
+        
+        logger.error(f"❌ Erreur massif sauvegardée dans historique: {history_key}")
+        
         return {
             'status': 'ERROR',
+            'execution_id': execution_id,
             'error': str(e),
             'timestamp': datetime.now().isoformat()
         }
-
 
 @celery_scoring_manager.task(
     name='tasks.synthesis_scheduled.generate_batch_synthesis_and_save',
@@ -339,9 +431,17 @@ def generate_batch_synthesis_and_save(
     self: Task,
     user_ids: List[str],
     target_city: str,
+    schedule_id: str,  # ✅ AJOUTÉ
     schedule_name: str = "batch_synthesis"
 ) -> Dict[str, Any]:
-    """Version optimisée avec progress tracking."""
+    """Version optimisée avec progress tracking et sauvegarde historique."""
+    from src.utils.cache_manager import get_cache_manager
+    from datetime import datetime, timezone
+    import uuid
+    
+    execution_id = str(uuid.uuid4())
+    started_at = datetime.now(timezone.utc)
+    
     try:
         total_users = len(user_ids)
         logger.info(f"🚀 Génération: {schedule_name} ({total_users} users)")
@@ -418,8 +518,37 @@ def generate_batch_synthesis_and_save(
         
         logger.info(f"✅ Fichier sauvegardé: {output_path}")
         
+        completed_at = datetime.now(timezone.utc)
+        
+        # ✅ SAUVEGARDER L'HISTORIQUE DANS REDIS
+        cache = get_cache_manager()
+        
+        execution_history = {
+            "execution_id": execution_id,
+            "schedule_id": schedule_id,
+            "task_id": self.request.id,
+            "status": "SUCCESS",
+            "started_at": started_at.isoformat(),
+            "completed_at": completed_at.isoformat(),
+            "result_summary": {
+                "filename": filename,
+                "output_file": str(output_path),
+                "successful": result_data.get('successful', len(syntheses)),
+                "failed": result_data.get('failed', 0),
+                "total_users": total_users,
+                "chord_id": chord_id
+            },
+            "error": None
+        }
+        
+        history_key = f"scoring_cache:history:{schedule_id}:{execution_id}"
+        cache.set(history_key, execution_history, ttl=86400 * 30)  # 30 jours
+        
+        logger.info(f"✅ Historique sauvegardé: {history_key}")
+        
         return {
             'status': 'SUCCESS',
+            'execution_id': execution_id,
             'output_file': str(output_path),
             'filename': filename,
             'total_users': total_users,
@@ -431,8 +560,31 @@ def generate_batch_synthesis_and_save(
         
     except Exception as e:
         logger.error(f"❌ Erreur: {e}", exc_info=True)
+        
+        completed_at = datetime.now(timezone.utc)
+        
+        # ✅ SAUVEGARDER L'ERREUR DANS L'HISTORIQUE
+        cache = get_cache_manager()
+        
+        execution_history = {
+            "execution_id": execution_id,
+            "schedule_id": schedule_id,
+            "task_id": self.request.id,
+            "status": "FAILURE",
+            "started_at": started_at.isoformat(),
+            "completed_at": completed_at.isoformat(),
+            "result_summary": None,
+            "error": str(e)
+        }
+        
+        history_key = f"scoring_cache:history:{schedule_id}:{execution_id}"
+        cache.set(history_key, execution_history, ttl=86400 * 30)
+        
+        logger.error(f"❌ Erreur sauvegardée dans historique: {history_key}")
+        
         return {
             'status': 'ERROR',
+            'execution_id': execution_id,
             'error': str(e),
             'timestamp': datetime.now().isoformat()
         }
@@ -448,10 +600,18 @@ def generate_batch_synthesis_from_db_and_save(
     limit: int,
     offset: int,
     target_city: str,
+    schedule_id: str,  # ✅ AJOUTÉ
     batch_size: int = 50,
     schedule_name: str = "batch_from_db"
 ) -> Dict[str, Any]:
-    """Batch depuis DB avec progress."""
+    """Batch depuis DB avec progress et sauvegarde historique."""
+    from src.utils.cache_manager import get_cache_manager
+    from datetime import datetime, timezone
+    import uuid
+    
+    execution_id = str(uuid.uuid4())
+    started_at = datetime.now(timezone.utc)
+    
     try:
         logger.info(f"🚀 Batch DB: {schedule_name} (limit={limit})")
         
@@ -505,8 +665,38 @@ def generate_batch_synthesis_from_db_and_save(
         
         logger.info(f"✅ Fichier DB sauvegardé: {output_path}")
         
+        completed_at = datetime.now(timezone.utc)
+        
+        # ✅ SAUVEGARDER L'HISTORIQUE DANS REDIS
+        cache = get_cache_manager()
+        
+        execution_history = {
+            "execution_id": execution_id,
+            "schedule_id": schedule_id,
+            "task_id": self.request.id,
+            "status": "SUCCESS",
+            "started_at": started_at.isoformat(),
+            "completed_at": completed_at.isoformat(),
+            "result_summary": {
+                "filename": filename,
+                "output_file": str(output_path),
+                "successful": result_data.get('successful', len(syntheses)),
+                "failed": result_data.get('failed', 0),
+                "limit": limit,
+                "offset": offset,
+                "chord_id": chord_id
+            },
+            "error": None
+        }
+        
+        history_key = f"scoring_cache:history:{schedule_id}:{execution_id}"
+        cache.set(history_key, execution_history, ttl=86400 * 30)  # 30 jours
+        
+        logger.info(f"✅ Historique sauvegardé: {history_key}")
+        
         return {
             'status': 'SUCCESS',
+            'execution_id': execution_id,
             'output_file': str(output_path),
             'filename': filename,
             'limit': limit,
@@ -519,15 +709,62 @@ def generate_batch_synthesis_from_db_and_save(
         
     except TimeoutError as e:
         logger.error(f"⏱️ Timeout DB: {e}")
+        
+        completed_at = datetime.now(timezone.utc)
+        
+        # ✅ SAUVEGARDER LE TIMEOUT DANS L'HISTORIQUE
+        cache = get_cache_manager()
+        
+        execution_history = {
+            "execution_id": execution_id,
+            "schedule_id": schedule_id,
+            "task_id": self.request.id,
+            "status": "TIMEOUT",
+            "started_at": started_at.isoformat(),
+            "completed_at": completed_at.isoformat(),
+            "result_summary": None,
+            "error": str(e)
+        }
+        
+        history_key = f"scoring_cache:history:{schedule_id}:{execution_id}"
+        cache.set(history_key, execution_history, ttl=86400 * 30)
+        
+        logger.error(f"⏱️ Timeout sauvegardé dans historique: {history_key}")
+        
         return {
             'status': 'TIMEOUT',
+            'execution_id': execution_id,
             'error': str(e),
             'timestamp': datetime.now().isoformat()
         }
+        
     except Exception as e:
         logger.error(f"❌ Erreur DB: {e}", exc_info=True)
+        
+        completed_at = datetime.now(timezone.utc)
+        
+        # ✅ SAUVEGARDER L'ERREUR DANS L'HISTORIQUE
+        cache = get_cache_manager()
+        
+        execution_history = {
+            "execution_id": execution_id,
+            "schedule_id": schedule_id,
+            "task_id": self.request.id,
+            "status": "FAILURE",
+            "started_at": started_at.isoformat(),
+            "completed_at": completed_at.isoformat(),
+            "result_summary": None,
+            "error": str(e)
+        }
+        
+        history_key = f"scoring_cache:history:{schedule_id}:{execution_id}"
+        cache.set(history_key, execution_history, ttl=86400 * 30)
+        
+        logger.error(f"❌ Erreur sauvegardée dans historique: {history_key}")
+        
         return {
             'status': 'ERROR',
+            'execution_id': execution_id,
             'error': str(e),
             'timestamp': datetime.now().isoformat()
         }

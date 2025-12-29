@@ -133,6 +133,7 @@ def execute_scheduled_task(schedule_data: dict) -> dict:
             
             task = generate_massive_batch_with_progress.delay(
                 target_city=target_city,
+                schedule_id=schedule_data.get('schedule_id'),
                 schedule_name=schedule_name,
                 max_users=schedule_data.get('max_users'),
                 wave_size=schedule_data.get('wave_size', 1000)
@@ -149,6 +150,7 @@ def execute_scheduled_task(schedule_data: dict) -> dict:
                 limit=schedule_data.get('limit', 500),
                 offset=schedule_data.get('offset', 0),
                 target_city=target_city,
+                schedule_id=schedule_data.get('schedule_id'),
                 batch_size=schedule_data.get('batch_size', 50),
                 schedule_name=schedule_name
             )
@@ -169,6 +171,7 @@ def execute_scheduled_task(schedule_data: dict) -> dict:
             task = generate_batch_synthesis_and_save.delay(
                 user_ids=user_ids,
                 target_city=target_city,
+                schedule_id=schedule_data.get('schedule_id'), 
                 schedule_name=schedule_name
             )
             

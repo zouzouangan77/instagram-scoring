@@ -408,7 +408,7 @@ import { ExecutionHistory, ScheduleConfig, ScheduleCreateRequest, ScheduleUpdate
                                 @if (exec.status === 'SUCCESS') {
                                   <button 
                                     class="btn-download-small" 
-                                    (click)="downloadExecution(exec.task_id)"
+                                    (click)="downloadExecution(exec)"
                                     [disabled]="downloadingTask() === exec.task_id">
                                     @if (downloadingTask() === exec.task_id) {
                                       <svg class="spinner-small" viewBox="0 0 24 24">
@@ -1034,52 +1034,179 @@ export class ScheduledTasksComponent implements OnInit, OnDestroy {
   loadHistory(scheduleId: string) {
     this.loadingHistory.set(true);
     
+    console.log(`📜 Chargement historique pour schedule_id: ${scheduleId}`);
+    
     this.schedulerService.getExecutionHistory(scheduleId, 20).subscribe({
       next: (data) => {
-        console.log('✅ Historique chargé:', data);
+        console.log(`✅ Historique reçu: ${data.length} entrées`, data);
+        
+        // Log détaillé de chaque entrée
+        data.forEach((exec, idx) => {
+          const filename = exec.result_summary?.filename || 'N/A';
+          console.log(`  [${idx}] ${exec.execution_id} - ${exec.status} - filename: ${filename}`);
+        });
+        
         this.history.set(data);
         this.loadingHistory.set(false);
       },
       error: (err) => {
         console.error('❌ Erreur chargement historique:', err);
+        console.error('   Status:', err.status);
+        console.error('   Message:', err.message);
+        console.error('   Full error:', err);
+        
         this.loadingHistory.set(false);
         this.history.set([]);
+        
+        // Afficher une alerte à l'utilisateur
+        alert(`Erreur de chargement de l'historique: ${err.message || 'Erreur inconnue'}`);
       }
     });
   }
 
   /**
    * Télécharger le fichier Excel d'une exécution terminée
+   * Utilise result_summary.filename de l'historique d'exécution
    */
-  downloadExecution(taskId: string) {
-    this.downloadingTask.set(taskId);
+  downloadExecution(execution: ExecutionHistory) {
+    console.log(`📥 Tentative téléchargement:`, execution);
     
-    this.schedulerService.listOutputFiles().subscribe({
-      next: (files) => {
-        // Trouver le fichier correspondant au task_id
-        const file = files.find(f => f.filename.includes(taskId.substring(0, 8)));
+    this.downloadingTask.set(execution.task_id);
+    
+    // ✅ Vérifier result_summary
+    if (!execution.result_summary) {
+      console.error('❌ Pas de result_summary:', execution);
+      alert('Erreur : Aucun résultat disponible pour cette exécution');
+      this.downloadingTask.set(null);
+      return;
+    }
+    
+    // ✅ Extraire le filename
+    const filename = execution.result_summary.filename;
+    console.log(`📂 Filename extrait: ${filename}`);
+    
+    if (!filename) {
+      console.error('❌ Pas de filename dans result_summary:', execution.result_summary);
+      alert('Erreur : Nom de fichier non disponible dans l\'historique');
+      this.downloadingTask.set(null);
+      return;
+    }
+    
+    try {
+      // ✅ Construire l'URL complète
+      const url = this.schedulerService.getOutputFileUrl(filename);
+      console.log(`🔗 URL de téléchargement: ${url}`);
+      
+      // ✅ Méthode 1 : Utiliser window.open (plus fiable)
+      // Ouvre dans un nouvel onglet, puis se ferme automatiquement
+      window.open(url, '_blank');
+      
+      // Alternative : Méthode 2 avec <a> tag
+      /*
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      a.target = '_blank';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      */
+      
+      console.log(`✅ Téléchargement lancé: ${filename}`);
+      
+      // Reset après un court délai
+      setTimeout(() => {
+        this.downloadingTask.set(null);
+      }, 1000);
+      
+    } catch (error) {
+      console.error('❌ Erreur lors du téléchargement:', error);
+      alert(`Erreur de téléchargement: ${error}`);
+      this.downloadingTask.set(null);
+    }
+  }
+
+  /**
+ * ✅ NOUVELLE MÉTHODE : Téléchargement via HTTP
+ * Alternative si window.open ne fonctionne pas
+ */
+  downloadExecutionViaHttp(execution: ExecutionHistory) {
+    console.log(`📥 Téléchargement HTTP:`, execution);
+    
+    this.downloadingTask.set(execution.task_id);
+    
+    const filename = execution.result_summary?.filename;
+    
+    if (!filename) {
+      console.error('❌ Pas de filename');
+      alert('Nom de fichier non disponible');
+      this.downloadingTask.set(null);
+      return;
+    }
+    
+    // Utiliser HttpClient pour télécharger
+    const url = this.schedulerService.getOutputFileUrl(filename);
+    
+    this.schedulerService['http'].get(url, {
+      responseType: 'blob',
+      observe: 'response'
+    }).subscribe({
+      next: (response) => {
+        console.log('✅ Réponse reçue:', response.headers);
         
-        if (file) {
-          // Télécharger via l'URL directe
-          const url = this.schedulerService.getOutputFileUrl(file.filename);
+        // Créer un blob et déclencher le téléchargement
+        const blob = response.body;
+        if (blob) {
+          const blobUrl = URL.createObjectURL(blob);
           const a = document.createElement('a');
-          a.href = url;
-          a.download = file.filename;
+          a.href = blobUrl;
+          a.download = filename;
+          document.body.appendChild(a);
           a.click();
-        } else {
-          console.error('❌ Fichier non trouvé pour task_id:', taskId);
-          alert('Fichier non trouvé. Il a peut-être été supprimé.');
+          document.body.removeChild(a);
+          URL.revokeObjectURL(blobUrl);
+          
+          console.log('✅ Téléchargement terminé');
         }
         
         this.downloadingTask.set(null);
       },
       error: (err) => {
-        console.error('❌ Erreur téléchargement:', err);
-        alert('Erreur lors du téléchargement du fichier');
+        console.error('❌ Erreur téléchargement HTTP:', err);
+        alert(`Erreur de téléchargement: ${err.status} ${err.statusText}`);
         this.downloadingTask.set(null);
       }
     });
   }
+
+  /**
+ * ✅ MÉTHODE DE DEBUG : Vérifier les clés Redis
+ */
+  debugRedisKeys() {
+    console.log('🔍 Debug Redis...');
+    
+    // Appel à l'endpoint de debug
+    this.schedulerService['http'].get(
+      `${this.schedulerService['baseUrl']}/scheduled-tasks/debug/redis-keys`
+    ).subscribe({
+      next: (data: any) => {
+        console.log('✅ Clés Redis trouvées:', data);
+        console.table(data.keys);
+        
+        if (data.samples && data.samples.length > 0) {
+          console.log('📊 Exemples de données:');
+          data.samples.forEach((sample: any, idx: number) => {
+            console.log(`  [${idx}] ${sample.key}:`, sample.data);
+          });
+        }
+      },
+      error: (err) => {
+        console.error('❌ Erreur debug Redis:', err);
+      }
+    });
+  }
+
+  
 
   /**
    * Vérifie si l'historique est visible pour une planification
