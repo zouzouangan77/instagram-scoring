@@ -382,60 +382,68 @@ import { ExecutionHistory, ScheduleConfig, ScheduleCreateRequest, ScheduleUpdate
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
                   </svg>
                 </button>
-
-                @if (historyVisible(schedule.schedule_id)) {
-                  <div class="history-section">
-                    <h4 class="history-title">Historique des exécutions</h4>
-                    
-                    @if (loadingHistory()) {
-                      <div class="history-loading">Chargement...</div>
-                    } @else if (history().length === 0) {
-                      <div class="history-empty">Aucune exécution pour l'instant</div>
-                    } @else {
-                      <div class="history-list">
-                        @for (exec of history(); track exec.execution_id) {
-                          <div class="history-item">
-                            <div class="history-header">
-                              <span class="history-date">{{ formatDateTime(exec.started_at) }}</span>
-                              <span class="badge" [class]="'badge-' + exec.status">{{ exec.status }}</span>
-                            </div>
-                            
-                            @if (exec.task_id) {
-                              <div class="history-task-id">
-                                <code>{{ exec.task_id }}</code>
-                                
-                                <!-- ✅ NOUVEAU : Bouton téléchargement -->
-                                @if (exec.status === 'SUCCESS') {
-                                  <button 
-                                    class="btn-download-small" 
-                                    (click)="downloadExecution(exec)"
-                                    [disabled]="downloadingTask() === exec.task_id">
-                                    @if (downloadingTask() === exec.task_id) {
-                                      <svg class="spinner-small" viewBox="0 0 24 24">
-                                        <circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
-                                      </svg>
-                                    } @else {
-                                      <svg fill="none" viewBox="0 0 24 24" stroke="currentColor" class="w-4 h-4">
-                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
-                                      </svg>
-                                    }
-                                    Télécharger Excel
-                                  </button>
-                                }
-                              </div>
-                            }
-
-                            @if (exec.error) {
-                              <div class="history-error">❌ {{ exec.error }}</div>
-                            }
-                          </div>
-                        }
-                      </div>
-                    }
-                  </div>
-                }
-
               </div>
+
+               @if (historyVisible(schedule.schedule_id)) {
+                <div class="history-section">
+                  <h4 class="history-title">Historique des exécutions</h4>
+                  
+                  @if (loadingHistory()) {
+                    <div class="history-loading">Chargement...</div>
+                  } @else if (history().length === 0) {
+                    <div class="history-empty">Aucune exécution trouvée</div>
+                  } @else {
+                    <div class="history-list">
+                      @for (exec of history(); track exec.execution_id) {
+                        <div class="history-item">
+                          <div class="history-header">
+                            <span class="history-date">{{ formatDateTime(exec.started_at) }}</span>
+                            <span class="badge" [class]="'badge-' + exec.status.toLowerCase()">
+                              {{ exec.status }}
+                            </span>
+                          </div>
+                          
+                          @if (exec.task_id) {
+                            <div class="history-task-id">
+                              <code>{{ exec.task_id }}</code>
+                              
+                              @if (exec.status === 'SUCCESS' && exec.result_summary?.filename) {
+                                <button 
+                                  class="btn-download-small" 
+                                  (click)="downloadExecution(exec)"
+                                  [disabled]="downloadingTask() === exec.task_id">
+                                  @if (downloadingTask() === exec.task_id) {
+                                    <svg class="spinner-small" viewBox="0 0 24 24">
+                                      <circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                                    </svg>
+                                  } @else {
+                                    <svg fill="none" viewBox="0 0 24 24" stroke="currentColor" class="w-4 h-4">
+                                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" 
+                                            d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+                                    </svg>
+                                  }
+                                  {{ exec.result_summary.filename }}
+                                </button>
+                              }
+                            </div>
+                          }
+
+                          @if (exec.result_summary) {
+                            <div class="history-summary">
+                              <span>✅ {{ exec.result_summary.successful || 0 }} réussis</span>
+                              <span>❌ {{ exec.result_summary.failed || 0 }} échecs</span>
+                            </div>
+                          }
+
+                          @if (exec.error) {
+                            <div class="history-error">❌ {{ exec.error }}</div>
+                          }
+                        </div>
+                      }
+                    </div>
+                  }
+                </div>
+                }
             </div>
           }
         }
@@ -580,6 +588,16 @@ import { ExecutionHistory, ScheduleConfig, ScheduleCreateRequest, ScheduleUpdate
       stroke-dasharray: 50;
       stroke-dashoffset: 25;
     }
+    .history-summary { 
+      @apply flex gap-3 text-xs mt-2; 
+    }
+    .history-summary span { 
+      @apply px-2 py-1 bg-slate-100 rounded; 
+    }
+    .badge-success { @apply bg-green-100 text-green-800; }
+    .badge-failure { @apply bg-red-100 text-red-800; }
+    .badge-started { @apply bg-blue-100 text-blue-800; }
+    .badge-timeout { @apply bg-orange-100 text-orange-800; }
   `,
 })
 export class ScheduledTasksComponent implements OnInit, OnDestroy {
@@ -1018,13 +1036,15 @@ export class ScheduledTasksComponent implements OnInit, OnDestroy {
     const currentlyVisible = this.visibleHistoryId();
     
     if (currentlyVisible === schedule.schedule_id) {
-      // Fermer si déjà ouvert
       this.visibleHistoryId.set(null);
       this.history.set([]);
     } else {
-      // Ouvrir et charger l'historique
       this.visibleHistoryId.set(schedule.schedule_id);
-      this.loadHistory(schedule.schedule_id);
+      
+      // ✅ AJOUT : Attendre 500ms que l'historique soit écrit dans Redis
+      setTimeout(() => {
+        this.loadHistory(schedule.schedule_id);
+      }, 500);
     }
   }
 

@@ -1,5 +1,5 @@
 """
-Orchestrateur de planifications - VERSION OPTIMISÉE
+Orchestrateur de planifications - VERSION CORRIGÉE
 """
 from tasks.celery_scoring_manager import celery_scoring_manager
 from celery import Task
@@ -89,15 +89,22 @@ def check_and_run_scheduled_tasks(self: Task):
                     
                     logger.info(f"🚀 EXÉCUTION: {schedule_name} (écart: {time_diff:.0f}s)")
                     
-                    # Lancer la tâche
-                    task_result = execute_scheduled_task(data)
+                    # ✅ CORRECTION : Créer execution_id AVANT de lancer la tâche
+                    execution_id = str(uuid.uuid4())
+                    
+                    # ✅ Sauvegarder historique initial
+                    save_execution_history(schedule_id, data, execution_id, cache)
+                    
+                    # ✅ Lancer la tâche EN PASSANT execution_id
+                    task_result = execute_scheduled_task(data, execution_id)
                     
                     if task_result:
                         executed_count += 1
-                        save_execution_history(schedule_id, data, task_result)
                         update_schedule_after_execution(schedule_id, data, cache)
                     else:
                         logger.error(f"❌ Échec: {schedule_name}")
+                        # Marquer l'historique comme échoué
+                        update_execution_history_failure(schedule_id, execution_id, "Échec lancement tâche", cache)
                 
             except Exception as e:
                 logger.error(f"❌ Erreur {schedule_id}: {e}", exc_info=True)
@@ -111,9 +118,11 @@ def check_and_run_scheduled_tasks(self: Task):
         raise
 
 
-def execute_scheduled_task(schedule_data: dict) -> dict:
+def execute_scheduled_task(schedule_data: dict, execution_id: str) -> dict:
     """
     Lance la tâche planifiée selon son type.
+    
+    ✅ CORRECTION : Passe execution_id à la tâche Celery
     
     Types supportés:
     - massive-batch: Traitement par vagues pour millions d'utilisateurs
@@ -124,8 +133,9 @@ def execute_scheduled_task(schedule_data: dict) -> dict:
         task_type = schedule_data.get('task_type')
         target_city = schedule_data.get('target_city')
         schedule_name = schedule_data.get('name', 'unnamed')
+        schedule_id = schedule_data.get('schedule_id')
         
-        logger.info(f"🎯 Lancement: type={task_type}, ville={target_city}")
+        logger.info(f"🎯 Lancement: type={task_type}, ville={target_city}, exec_id={execution_id}")
         
         # 🌊 NOUVEAU - Traitement massif par vagues
         if task_type == 'massive-batch':
@@ -133,14 +143,15 @@ def execute_scheduled_task(schedule_data: dict) -> dict:
             
             task = generate_massive_batch_with_progress.delay(
                 target_city=target_city,
-                schedule_id=schedule_data.get('schedule_id'),
+                schedule_id=schedule_id,
+                execution_id=execution_id,  # ✅ PASSER execution_id
                 schedule_name=schedule_name,
                 max_users=schedule_data.get('max_users'),
                 wave_size=schedule_data.get('wave_size', 1000)
             )
             
-            logger.info(f"✅ Massive batch lancé: {task.id}")
-            return {'task_id': task.id, 'task_type': 'massive-batch'}
+            logger.info(f"✅ Massive batch lancé: task_id={task.id}, exec_id={execution_id}")
+            return {'task_id': task.id, 'execution_id': execution_id, 'task_type': 'massive-batch'}
         
         # Batch standard depuis DB
         elif task_type == 'batch-from-db':
@@ -150,13 +161,14 @@ def execute_scheduled_task(schedule_data: dict) -> dict:
                 limit=schedule_data.get('limit', 500),
                 offset=schedule_data.get('offset', 0),
                 target_city=target_city,
-                schedule_id=schedule_data.get('schedule_id'),
+                schedule_id=schedule_id,
+                execution_id=execution_id,  # ✅ PASSER execution_id
                 batch_size=schedule_data.get('batch_size', 50),
                 schedule_name=schedule_name
             )
             
-            logger.info(f"✅ Batch DB lancé: {task.id}")
-            return {'task_id': task.id, 'task_type': 'batch-from-db'}
+            logger.info(f"✅ Batch DB lancé: task_id={task.id}, exec_id={execution_id}")
+            return {'task_id': task.id, 'execution_id': execution_id, 'task_type': 'batch-from-db'}
         
         # Batch avec IDs manuels
         elif task_type == 'batch-synthesis':
@@ -171,12 +183,13 @@ def execute_scheduled_task(schedule_data: dict) -> dict:
             task = generate_batch_synthesis_and_save.delay(
                 user_ids=user_ids,
                 target_city=target_city,
-                schedule_id=schedule_data.get('schedule_id'), 
+                schedule_id=schedule_id,
+                execution_id=execution_id,  # ✅ PASSER execution_id
                 schedule_name=schedule_name
             )
             
-            logger.info(f"✅ Batch manuel lancé: {task.id}")
-            return {'task_id': task.id, 'task_type': 'batch-synthesis'}
+            logger.info(f"✅ Batch manuel lancé: task_id={task.id}, exec_id={execution_id}")
+            return {'task_id': task.id, 'execution_id': execution_id, 'task_type': 'batch-synthesis'}
         
         else:
             logger.error(f"❌ Type inconnu: {task_type}")
@@ -187,20 +200,19 @@ def execute_scheduled_task(schedule_data: dict) -> dict:
         return None
 
 
-def save_execution_history(schedule_id: str, schedule_data: dict, task_result: dict):
-    """Enregistre l'exécution dans l'historique (TTL 30 jours)."""
+def save_execution_history(schedule_id: str, schedule_data: dict, execution_id: str, cache):
+    """
+    ✅ CORRECTION : Signature modifiée pour recevoir execution_id
+    
+    Enregistre l'exécution dans l'historique (TTL 30 jours).
+    """
     try:
-        from src.utils.cache_manager import get_cache_manager
-        cache = get_cache_manager()
-        
-        execution_id = str(uuid.uuid4())
-        
         history_entry = {
             'execution_id': execution_id,
             'schedule_id': schedule_id,
             'schedule_name': schedule_data.get('name'),
-            'task_id': task_result.get('task_id'),
-            'task_type': task_result.get('task_type'),
+            'task_id': None,  # Sera rempli par la tâche Celery
+            'task_type': schedule_data.get('task_type'),
             'status': 'STARTED',
             'started_at': datetime.now(timezone.utc).isoformat(),
             'completed_at': None,
@@ -211,10 +223,30 @@ def save_execution_history(schedule_id: str, schedule_data: dict, task_result: d
         key = f"scoring_cache:history:{schedule_id}:{execution_id}"
         cache.set(key, history_entry, ttl=30 * 24 * 3600)
         
-        logger.info(f"✅ Historique sauvegardé: {execution_id}")
+        logger.info(f"✅ Historique initial sauvegardé: {key}")
         
     except Exception as e:
         logger.error(f"❌ Erreur historique: {e}")
+
+
+def update_execution_history_failure(schedule_id: str, execution_id: str, error_msg: str, cache):
+    """
+    ✅ NOUVEAU : Met à jour l'historique en cas d'échec au lancement
+    """
+    try:
+        key = f"scoring_cache:history:{schedule_id}:{execution_id}"
+        existing = cache.get(key)
+        
+        if existing:
+            existing['status'] = 'FAILED'
+            existing['completed_at'] = datetime.now(timezone.utc).isoformat()
+            existing['error'] = error_msg
+            
+            cache.set(key, existing, ttl=30 * 24 * 3600)
+            logger.info(f"✅ Historique échec mis à jour: {key}")
+        
+    except Exception as e:
+        logger.error(f"❌ Erreur MAJ historique échec: {e}")
 
 
 def update_schedule_after_execution(schedule_id: str, schedule_data: dict, cache):
