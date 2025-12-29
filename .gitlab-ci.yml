@@ -15,7 +15,7 @@ variables:
   PYTHON_VERSION: "3.12"
   DEPLOY_SERVER: "vmi2733911.contaboserver.net"
   DEPLOY_USER: "admin"
-  DEPLOY_PATH: "/home/user-app/infra-contabo/instagram-scraping-scoring"
+  DEPLOY_PATH: "/home/user-app/infra-contabo/instagram-scraping"
   APP_DNS: "instagram-scoring.qxy.fr"
 
 # Cache pour accélérer les builds
