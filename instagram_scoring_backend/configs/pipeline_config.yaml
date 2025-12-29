@@ -1,0 +1,171 @@
+# pipeline_config.yaml
+# Configuration du pipeline de scoring avec exécution par phases
+
+scoring_pipeline:
+  version: "2.0"
+  
+  # ✅ ORDRE D'EXÉCUTION PAR PHASES
+  # Remplace le tri topologique automatique du registre
+  execution_order:
+    
+    # Phase 1: Métriques de profil (sans dépendances, exécution parallèle)
+    - phase: "profile_metrics"
+      description: "Métriques de base du profil Instagram"
+      scorers:
+        - "influence"      # Followers, engagement
+        - "authority"      # Vérifié, qualité du compte
+        - "activity"       # Fréquence de publication
+      parallel: true       # Exécution parallèle de cette phase
+    
+    # Phase 2: Analyse de contenu (sans dépendances, exécution parallèle)
+    - phase: "content_analysis"
+      description: "Analyse du contenu des posts et de la bio"
+      scorers:
+        - "religious"      # Contenu religieux/spirituel
+        - "sentiment"      # Tonalité émotionnelle
+        - "quality"        # Qualité du contenu
+        - "authenticity"   # Authenticité du compte
+      parallel: true
+    
+    # Phase 3: Métriques démographiques (sans dépendances, exécution parallèle)
+    - phase: "demographics"
+      description: "Analyse démographique et géographique"
+      scorers:
+        - "geographic"     # Localisation (Rouen, etc.)
+        - "student"        # Profil étudiant
+      parallel: true
+    
+    # Phase 4: Scores composites (DÉPENDENT des phases précédentes, exécution séquentielle)
+    - phase: "composites"
+      description: "Scores composites calculés à partir des scores de base"
+      scorers:
+        - "gospelreceptivity"  # Dépend de: religious + sentiment
+      parallel: false  # Séquentiel car dépend des phases précédentes
+  
+  # ✅ CONFIGURATION DE LA SYNTHÈSE D'ÉVANGÉLISATION
+  synthesis_config:
+    enabled: true
+    
+    # Ville cible (peut être overridé par variable d'environnement)
+    # Format: ${ENV_VAR:default_value}
+    target_city: "${CITY:rouen}"
+    
+    # Métriques additionnelles à extraire
+    extract_metrics:
+      - source: "user_dto"
+        fields:
+          - "nbFollowers"
+          - "nbFollowings"
+          - "nbPublications"
+          - "externalUrl"
+          - "isVerified"
+          - "isPrivate"
+      
+      - source: "json_data"
+        path: "data.user"
+        fields:
+          - "is_business_account"
+          - "is_professional_account"
+      
+      - source: "calculated"
+        metrics:
+          - "posts_per_week"
+          - "ratio"  # followers/following
+    
+    # ✅ EXPORT AUTOMATIQUE DES SYNTHÈSES
+    auto_export:
+      enabled: false  # Désactivé par défaut, activer en production
+      formats:
+        - type: "json"
+          path: "output/syntheses/evangelization_{timestamp}.json"
+        
+        - type: "csv"
+          path: "output/syntheses/evangelization_{timestamp}.csv"
+          columns: "summary"  # Utilise les colonnes définies dans scoring_config
+  
+  # ✅ GESTION D'ERREURS
+  error_handling:
+    # Comportement si un scorer échoue
+    on_scorer_failure:
+      strategy: "continue"  # continue | stop | skip_user
+      log_level: "error"
+      fallback_score: 0.0   # Score par défaut si échec
+    
+    # Comportement si la synthèse échoue
+    on_synthesis_failure:
+      strategy: "skip_user"  # skip_user | return_partial | fail
+      log_level: "error"
+      create_minimal: true   # Créer une synthèse minimale en cas d'échec
+  
+  # ✅ CONFIGURATION DE PERFORMANCE
+  performance:
+    # Exécuter les phases en parallèle (si parallel: true)
+    parallel_phases: true
+    max_workers: 4
+    
+    # Batch processing
+    batch_size: 100
+    
+    # Cache
+    cache_scores: true
+    cache_ttl_seconds: 3600  # 1 heure
+    
+    # Timeouts
+    timeout_seconds: 300  # 5 minutes max par utilisateur
+    scorer_timeout: 30    # 30 secondes max par scorer
+  
+  # ✅ MONITORING ET ALERTES
+  monitoring:
+    # Tracking des durées
+    track_phase_duration: true
+    track_scorer_duration: true
+    track_synthesis_duration: true
+    
+    # Logging des statistiques
+    log_statistics: true
+    log_interval_users: 100  # Log tous les 100 utilisateurs en batch
+    
+    # Alertes de performance
+    alert_on_slow_processing: true
+    slow_threshold_seconds: 10  # Alerte si > 10s par utilisateur
+    
+    # Métriques détaillées
+    detailed_metrics: true
+    export_metrics: false  # Exporter les métriques dans un fichier
+    metrics_path: "output/metrics/pipeline_metrics_{timestamp}.json"
+
+
+# ✅ CONFIGURATION PAR ENVIRONNEMENT
+# Ces valeurs peuvent être overridées selon l'environnement
+
+development:
+  scoring_pipeline:
+    performance:
+      parallel_phases: true
+      max_workers: 2
+      batch_size: 10
+    monitoring:
+      detailed_metrics: true
+      log_statistics: true
+
+production:
+  scoring_pipeline:
+    performance:
+      parallel_phases: true
+      max_workers: 8
+      batch_size: 500
+    monitoring:
+      detailed_metrics: false
+      log_statistics: false
+    synthesis_config:
+      auto_export:
+        enabled: true
+
+testing:
+  scoring_pipeline:
+    performance:
+      parallel_phases: false  # Séquentiel pour tests
+      max_workers: 1
+      batch_size: 5
+    monitoring:
+      detailed_metrics: true

@@ -1,0 +1,14 @@
+# Normalisation des fins de ligne
+*.py text eol=lf
+*.sh text eol=lf
+*.bat text eol=crlf
+
+# Traiter les fichiers YAML comme du texte
+*.yaml text
+
+# Indiquer le langage principal du projet
+*.py linguist-language=Python
+
+# Forcer certains fichiers à être traités comme binaires
+*.pkl binary
+*.h5 binary

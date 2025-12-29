@@ -1,0 +1,25 @@
+fastapi==0.121.1
+uvicorn==0.38.0
+pydantic==2.12.4
+pydantic[email]==2.12.4
+PyYAML==6.0.3
+markdown-it-py==4.0.0
+psycopg2-binary==2.9.11
+redis==7.0.1
+numpy==2.3.4
+pandas==2.2.3
+python-dotenv==1.2.1
+requests==2.32.5
+spacy==3.8.8
+transformers==4.57.1
+vaderSentiment==3.3.2
+textstat==0.7.11
+celery==5.4.0
+flower==2.0.1
+openpyxl>=3.1.0
+# Authentification et sécurité
+PyJWT==2.10.0
+python-jose[cryptography]==3.3.0
+passlib[bcrypt]==1.7.4
+bcrypt==4.1.2
+cryptography==42.0.4
