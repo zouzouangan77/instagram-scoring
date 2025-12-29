@@ -16,7 +16,7 @@ variables:
   DEPLOY_SERVER: "vmi2733911.contaboserver.net"
   DEPLOY_USER: "admin"
   DEPLOY_PATH: "/home/user-app/infra-contabo/instagram-scraping"
-  APP_DNS: "instagram-scoring.qxy.fr"
+  APP_DNS: "instagram-scraping-scoring.qxy.fr"
 
 # Cache pour accélérer les builds
 .pnpm_cache: &pnpm_cache
@@ -337,10 +337,6 @@ deploy:production:docker-transfer:
         echo ""
         echo "=== Frontend ==="
         docker images vmi2733911.contaboserver.net/instagram-scraping-scoring-frontend
-
-        echo ""
-        echo "📝 Logs récents:"
-        docker-compose logs --tail=30
       EOF
   environment:
     name: production
