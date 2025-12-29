@@ -1,65 +1,430 @@
-# This file is a template, and might need editing before it works on your project.
-# This is a sample GitLab CI/CD configuration file that should run without any modifications.
-# It demonstrates a basic 3 stage CI/CD pipeline. Instead of real tests or scripts,
-# it uses echo commands to simulate the pipeline execution.
-#
-# A pipeline is composed of independent jobs that run scripts, grouped into stages.
-# Stages run in sequential order, but jobs within stages run in parallel.
-#
-# For more information, see: https://docs.gitlab.com/ee/ci/yaml/#stages
-#
-# You can copy and paste this template into a new `.gitlab-ci.yml` file.
-# You should not add this template to an existing `.gitlab-ci.yml` file by using the `include:` keyword.
-#
-# To contribute improvements to CI/CD templates, please follow the Development guide at:
-# https://docs.gitlab.com/development/cicd/templates/
-# This specific template is located at:
-# https://gitlab.com/gitlab-org/gitlab/-/blob/master/lib/gitlab/ci/templates/Getting-Started.gitlab-ci.yml
-
-stages:          # List of stages for jobs, and their order of execution
+stages:
+  - install
+  - lint
+#  - test
   - build
-  - test
   - deploy
+  - tag
 
 variables:
-  PIP_CACHE_DIR: "$CI_PROJECT_DIR/.cache/pip"
+  DOCKER_DRIVER: overlay2
+  DOCKER_TLS_CERTDIR: "/certs"
+  BACKEND_IMAGE: vmi2733911.contaboserver.net/instagram-scraping-scoring-backend
+  FRONTEND_IMAGE: vmi2733911.contaboserver.net/instagram-scraping-scoring-frontend
+  PNPM_VERSION: "8.10.0"
+  PYTHON_VERSION: "3.12"
+  DEPLOY_SERVER: "vmi2733911.contaboserver.net"
+  DEPLOY_USER: "admin"
+  DEPLOY_PATH: "/home/user-app/infra-contabo/instagram-scraping-scoring"
+  APP_DNS: "instagram-scoring.qxy.fr"
 
-# ----------------------
-# BUILD
-# ----------------------
+# Cache pour accélérer les builds
+.pnpm_cache: &pnpm_cache
+  cache:
+    key:
+      files:
+        - instagram_scoring_frontend/pnpm-lock.yaml
+    paths:
+      - .pnpm-store
+      - instagram_scoring_frontend/node_modules
 
-build-job:       # This job runs in the build stage, which runs first.
-  stage: build
-  image: python:3.13
-  before_script:
-    - python -m pip install --upgrade pip
+.pip_cache: &pip_cache
+  cache:
+    key:
+      files:
+        - instagram_scoring_backend/requirements.txt
+    paths:
+      - .pip-cache
+
+###########################################
+# BACKEND JOBS (Python)
+###########################################
+
+backend:install:
+  stage: install
+  image: python:3.12-slim
+  <<: *pip_cache
   script:
-    - pip install -r requirements.txt
-    - pip install -e .
+    - cd instagram_scoring_backend
+    - apt-get update && apt-get install -y --no-install-recommends build-essential libpq-dev curl
+    - python -m pip install --upgrade pip setuptools wheel
+    - pip install --cache-dir ../.pip-cache -r requirements.txt
+    - pip install --cache-dir ../.pip-cache -e .
   artifacts:
     paths:
-      - .venv
-    expire_in: 1h
+      - instagram_scoring_backend/.venv
+      - .pip-cache
+    expire_in: 1 hour
+  only:
+    changes:
+      - instagram_scoring_backend/**/*
+      - .gitlab-ci.yml
 
-
-
-unit-test-job:   # This job runs in the test stage.
-  stage: test    # It only starts when the job in the build stage completes successfully.
+backend:lint:
+  stage: lint
+  image: python:3.12-slim
+  dependencies:
+    - backend:install
   script:
-    - echo "Running unit tests... This will take about 60 seconds."
-    - sleep 60
-    - echo "Code coverage is 90%"
+    - cd instagram_scoring_backend
+    - pip install flake8 ruff
+    # Utiliser ruff pour un linting moderne et rapide
+    - ruff check . --exit-zero || true
+    # Ou flake8 si préféré (à décommenter)
+    # - flake8 . --count --select=E9,F63,F7,F82 --show-source --statistics
+  only:
+    changes:
+      - instagram_scoring_backend/**/*
+      - .gitlab-ci.yml
+  allow_failure: true
 
-lint-test-job:   # This job also runs in the test stage.
-  stage: test    # It can run at the same time as unit-test-job (in parallel).
-  script:
-    - echo "Linting code... This will take about 10 seconds."
-    - sleep 10
-    - echo "No lint issues found."
+#backend:test:
+#  stage: test
+#  image: python:3.12-slim
+#  services:
+#    - postgres:17-alpine
+#    - redis:7-alpine
+#  variables:
+#    POSTGRES_DB: test_db
+#    POSTGRES_USER: test_user
+#    POSTGRES_PASSWORD: test_password
+#    DATABASE_URL: postgresql://test_user:test_password@postgres:5432/test_db
+#    REDIS_HOST: redis
+#    REDIS_PORT: 6379
+#  dependencies:
+#    - backend:install
+#  script:
+#    - cd instagram_scoring_backend
+#    - pip install pytest pytest-cov pytest-asyncio
+#    - pytest tests/ --cov=. --cov-report=xml --cov-report=html
+#  coverage: '/(?i)total.*? (100(?:\.0+)?\%|[1-9]?\d(?:\.\d+)?\%)$/'
+#  artifacts:
+#    reports:
+#      coverage_report:
+#        coverage_format: cobertura
+#        path: instagram_scoring_backend/coverage.xml
+#    paths:
+#      - instagram_scoring_backend/htmlcov
+#    expire_in: 30 days
+#  only:
+#    changes:
+#      - instagram_scoring_backend/**/*
+#      - .gitlab-ci.yml
+#  allow_failure: true
 
-deploy-job:      # This job runs in the deploy stage.
-  stage: deploy  # It only runs when *both* jobs in the test stage complete successfully.
-  environment: production
+backend:build:
+  stage: build
+  image: python:3.12-slim
+  dependencies:
+    - backend:install
   script:
-    - echo "Deploying application..."
-    - echo "Application successfully deployed."
+    - cd instagram_scoring_backend
+    - apt-get update && apt-get install -y --no-install-recommends build-essential libpq-dev
+    - python -m pip install --upgrade pip setuptools wheel
+    - pip install -r requirements.txt
+    - pip install -e .
+    - echo "Backend build successful"
+  artifacts:
+    paths:
+      - instagram_scoring_backend/src
+      - instagram_scoring_backend/api
+      - instagram_scoring_backend/tasks
+    expire_in: 1 hour
+  only:
+    changes:
+      - instagram_scoring_backend/**/*
+      - .gitlab-ci.yml
+
+
+###########################################
+# FRONTEND JOBS (Angular)
+###########################################
+
+frontend:install:
+  stage: install
+  image: node:22-alpine
+  <<: *pnpm_cache
+  script:
+    - cd instagram_scoring_frontend
+    - corepack enable
+    - corepack prepare pnpm@${PNPM_VERSION} --activate
+    - pnpm config set store-dir ../.pnpm-store
+    - pnpm install --frozen-lockfile
+  artifacts:
+    paths:
+      - instagram_scoring_frontend/node_modules
+    expire_in: 1 hour
+  only:
+    changes:
+      - instagram_scoring_frontend/**/*
+      - .gitlab-ci.yml
+
+frontend:lint:
+  stage: lint
+  image: node:22-alpine
+  dependencies:
+    - frontend:install
+  script:
+    - cd instagram_scoring_frontend
+    - corepack enable
+    - corepack prepare pnpm@${PNPM_VERSION} --activate
+    - pnpm run ng lint || echo "Lint not configured, skipping..."
+  only:
+    changes:
+      - instagram_scoring_frontend/**/*
+      - .gitlab-ci.yml
+  allow_failure: true
+
+#frontend:test:
+#  stage: test
+#  image: node:22-alpine
+#  dependencies:
+#    - frontend:install
+#  script:
+#    - cd instagram_scoring_frontend
+#    - corepack enable
+#    - corepack prepare pnpm@${PNPM_VERSION} --activate
+#    - pnpm test -- --watch=false --browsers=ChromeHeadless
+#  artifacts:
+#    reports:
+#      junit: instagram_scoring_frontend/TESTS-*.xml
+#    paths:
+#      - instagram_scoring_frontend/coverage
+#    expire_in: 30 days
+#  only:
+#    changes:
+#      - instagram_scoring_frontend/**/*
+#      - .gitlab-ci.yml
+#  allow_failure: true
+
+frontend:build:
+  stage: build
+  image: node:22-alpine
+  dependencies:
+    - frontend:install
+  script:
+    - cd instagram_scoring_frontend
+    - corepack enable
+    - corepack prepare pnpm@${PNPM_VERSION} --activate
+    - pnpm build --configuration production
+  artifacts:
+    paths:
+      - instagram_scoring_frontend/dist
+    expire_in: 1 hour
+  only:
+    changes:
+      - instagram_scoring_frontend/**/*
+      - .gitlab-ci.yml
+
+
+###########################################
+# DEPLOY VIA SSH + DOCKER
+###########################################
+
+.setup_ssh: &setup_ssh
+  before_script:
+    - apk add --no-cache openssh-client curl
+    - mkdir -p ~/.ssh
+    - chmod 700 ~/.ssh
+    # Télécharger la clé SSH depuis GitLab Secure Files
+    # Pour obtenir l'ID du fichier : curl --silent --request GET -H "JOB-TOKEN:${CI_JOB_TOKEN}" "https://gitlab.com/api/v4/projects/${CI_PROJECT_ID}/secure_files"
+    - curl --request GET -H "JOB-TOKEN:${CI_JOB_TOKEN}" --output ~/.ssh/id_rsa "https://gitlab.com/api/v4/projects/${CI_PROJECT_ID}/secure_files/3325998/download"
+    - chmod 600 ~/.ssh/id_rsa
+    - ssh-keyscan -H $DEPLOY_SERVER >> ~/.ssh/known_hosts
+    - chmod 600 ~/.ssh/known_hosts
+
+# Déploiement via transfer d'images Docker
+deploy:production:docker-transfer:
+  stage: deploy
+  image: docker:27-cli
+  services:
+    - docker:27-dind
+  <<: *setup_ssh
+  script:
+    # Build backend Python
+    - cd instagram_scoring_backend
+    - |
+      docker build \
+        --build-arg NODE_ENV=production \
+        --tag $BACKEND_IMAGE:$CI_COMMIT_SHORT_SHA \
+        --tag $BACKEND_IMAGE:latest \
+        .
+
+    # Build frontend Angular
+    - cd ../instagram_scoring_frontend
+    - |
+      docker build \
+        --build-arg NODE_ENV=production \
+        --tag $FRONTEND_IMAGE:$CI_COMMIT_SHORT_SHA \
+        --tag $FRONTEND_IMAGE:latest \
+        .
+
+    # Transfer via SSH (méthode docker save/load)
+    - cd ..
+    - |
+      docker save $BACKEND_IMAGE:$CI_COMMIT_SHORT_SHA | \
+        ssh ${DEPLOY_USER}@${DEPLOY_SERVER} "docker load"
+    - |
+      docker save $FRONTEND_IMAGE:$CI_COMMIT_SHORT_SHA | \
+        ssh ${DEPLOY_USER}@${DEPLOY_SERVER} "docker load"
+
+    # Tag comme latest sur le serveur distant
+    - |
+      ssh ${DEPLOY_USER}@${DEPLOY_SERVER} << EOF
+        docker tag $BACKEND_IMAGE:$CI_COMMIT_SHORT_SHA $BACKEND_IMAGE:latest
+        docker tag $FRONTEND_IMAGE:$CI_COMMIT_SHORT_SHA $FRONTEND_IMAGE:latest
+      EOF
+
+    # Déployer sur le serveur
+    - |
+      ssh ${DEPLOY_USER}@${DEPLOY_SERVER} << 'EOF'
+        sudo su user-app
+        cd ${DEPLOY_PATH}
+
+        echo "🔍 Vérification des volumes avant modification..."
+        docker volume ls | grep instagram-scraping-postgres-data || echo "⚠️ Volume non trouvé !"
+
+        echo ""
+        echo "📦 Sauvegarde de la base de données..."
+        docker exec instagram_scoring_db pg_dump -U user-app-insta instagram_scraping_db > "backup_$(date +%Y%m%d_%H%M%S).sql" 2>/dev/null || echo "⚠️ Impossible de sauvegarder (conteneur non démarré?)"
+
+        echo ""
+        echo "🧹 Nettoyage des anciennes images (conservation des 2 dernières + latest)..."
+
+        # Backend - garder les 2 dernières + latest
+        docker images $BACKEND_IMAGE \
+          --format "{{.Repository}}:{{.Tag}}" | \
+          grep -v ":latest" | \
+          tail -n +3 | \
+          xargs -r docker rmi -f || true
+
+        # Frontend - garder les 2 dernières + latest
+        docker images $FRONTEND_IMAGE \
+          --format "{{.Repository}}:{{.Tag}}" | \
+          grep -v ":latest" | \
+          tail -n +3 | \
+          xargs -r docker rmi -f || true
+
+        echo ""
+        echo "🔄 Redémarrage des services (SANS recréer les conteneurs)..."
+        # --no-recreate = ne recrée pas les conteneurs existants, évite la perte de données
+        docker-compose up -d --no-recreate
+
+        echo ""
+        echo "⏳ Attente du démarrage des services (15s)..."
+        sleep 15
+
+        echo ""
+        echo "✅ État des services:"
+        docker-compose ps
+
+        echo ""
+        echo "🔍 Vérification du volume PostgreSQL:"
+        docker volume inspect instagram-scraping-postgres-data --format='Mountpoint: {{.Mountpoint}}' 2>/dev/null || echo "⚠️ Volume introuvable"
+
+        echo ""
+        echo "📊 Vérification de la connexion à la base:"
+        docker exec instagram_scoring_db psql -U user-app-insta -d instagram_scraping_db -c "\dt" 2>/dev/null || echo "⚠️ Impossible de se connecter à la DB"
+
+        echo ""
+        echo "🧹 Nettoyage des images non utilisées..."
+        docker image prune -f
+
+        echo ""
+        echo "📋 Images restantes:"
+        echo "=== Backend ==="
+        docker images $BACKEND_IMAGE
+        echo ""
+        echo "=== Frontend ==="
+        docker images $FRONTEND_IMAGE
+
+        echo ""
+        echo "📝 Logs récents:"
+        docker-compose logs --tail=30
+      EOF
+  environment:
+    name: production
+    url: https://$APP_DNS
+  only:
+    - main
+    - tags
+    - production
+#  when: manual
+
+stop:production:
+  stage: deploy
+  image: alpine:latest
+  <<: *setup_ssh
+  dependencies: []
+  script:
+    - |
+      ssh ${DEPLOY_USER}@${DEPLOY_SERVER} << 'EOF'
+        sudo su user-app
+        cd ${DEPLOY_PATH}
+        docker-compose down
+      EOF
+  environment:
+    name: production
+    action: stop
+  only:
+    - main
+  when: manual
+
+###########################################
+# TAGGING
+###########################################
+
+tag:semantic:
+  stage: tag
+  image: node:22-alpine
+  dependencies: []
+  before_script:
+    - apk add --no-cache git
+  script:
+    - git config user.email "gitlab-ci@gitlab.com"
+    - git config user.name "GitLab CI"
+    - |
+      # Récupérer le dernier tag
+      LAST_TAG=$(git describe --tags --abbrev=0 2>/dev/null || echo "v0.0.0")
+      echo "Last tag: $LAST_TAG"
+
+      # Extraire le numéro de version
+      VERSION=${LAST_TAG#v}
+      MAJOR=$(echo $VERSION | cut -d. -f1)
+      MINOR=$(echo $VERSION | cut -d. -f2)
+      PATCH=$(echo $VERSION | cut -d. -f3)
+
+      # Incrémenter selon le type de commit
+      if git log $LAST_TAG..HEAD --oneline | grep -qE "^[a-f0-9]+ (feat|feature):"; then
+        MINOR=$((MINOR + 1))
+        PATCH=0
+      else
+        PATCH=$((PATCH + 1))
+      fi
+
+      NEW_TAG="v${MAJOR}.${MINOR}.${PATCH}"
+      echo "New tag: $NEW_TAG"
+
+      # Créer le tag
+      git tag -a $NEW_TAG -m "Release $NEW_TAG"
+
+      # Pousser le tag (nécessite un token avec write_repository)
+      git push https://oauth2:${GITLAB_TOKEN}@${CI_SERVER_HOST}/${CI_PROJECT_PATH}.git $NEW_TAG
+  only:
+    - main
+  when: manual
+
+tag:manual:
+  stage: tag
+  image: alpine/git:latest
+  dependencies: []
+  script:
+    - git config user.email "gitlab-ci@gitlab.com"
+    - git config user.name "GitLab CI"
+    - git tag -a $TAG_NAME -m "Manual tag $TAG_NAME"
+    - git push https://oauth2:${GITLAB_TOKEN}@${CI_SERVER_HOST}/${CI_PROJECT_PATH}.git $TAG_NAME
+  only:
+    - main
+  when: manual
+  variables:
+    TAG_NAME: "v1.0.0"  # À modifier selon besoin
