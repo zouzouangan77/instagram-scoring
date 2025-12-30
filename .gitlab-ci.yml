@@ -306,17 +306,16 @@ deploy:production:docker-transfer:
           xargs -r docker rmi -f || true
 
         echo ""
-        echo "🔄 Redémarrage des services (SANS recréer les conteneurs)..."
-        # --no-recreate = ne recrée pas les conteneurs existants, évite la perte de données
-        docker-compose up -d --no-recreate
+        echo "Arrêt des services "
+        ./stop.sh --yes
+
+        echo ""
+        echo "🔄 Redémarrage des services"
+        ./start.sh
 
         echo ""
         echo "⏳ Attente du démarrage des services (15s)..."
         sleep 15
-
-        echo ""
-        echo "✅ État des services:"
-        docker-compose ps
 
         echo ""
         echo "🔍 Vérification du volume PostgreSQL:"
