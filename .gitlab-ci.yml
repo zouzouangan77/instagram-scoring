@@ -279,7 +279,7 @@ deploy:production:docker-transfer:
     - |
       ssh ${DEPLOY_USER}@${DEPLOY_SERVER} << 'EOF'
         sudo su user-app
-        cd ${DEPLOY_PATH}
+        cd /home/user-app/infra-contabo/instagram-scraping
 
         echo "🔍 Vérification des volumes avant modification..."
         docker volume ls | grep instagram-scraping-postgres-data || echo "⚠️ Volume non trouvé !"
