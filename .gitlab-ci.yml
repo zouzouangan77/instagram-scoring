@@ -314,10 +314,6 @@ deploy:production:docker-transfer:
         ./start.sh
 
         echo ""
-        echo "⏳ Attente du démarrage des services (15s)..."
-        sleep 15
-
-        echo ""
         echo "🔍 Vérification du volume PostgreSQL:"
         docker volume inspect instagram-scraping-postgres-data --format='Mountpoint: {{.Mountpoint}}' 2>/dev/null || echo "⚠️ Volume introuvable"
 
